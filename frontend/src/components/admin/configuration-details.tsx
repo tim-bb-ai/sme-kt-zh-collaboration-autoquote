@@ -11,7 +11,7 @@ import { formatIsoDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 import type { ExtractionConfiguration, ConfigurationFileFormat } from "@/services/extraction-configuration";
 
-const INLINE_EDIT_CLASS_NAME = "-ml-2.5 max-w-2xl border-transparent bg-transparent px-2.5 hover:bg-card focus-visible:bg-card focus-visible:ring-0";
+const INLINE_EDIT_CLASS_NAME = "-ml-2.5 max-w-2xl border-transparent bg-transparent px-2.5 hover:bg-surface focus-visible:bg-surface focus-visible:ring-0";
 
 interface Props {
     extractionConfiguration: ExtractionConfiguration;
@@ -44,7 +44,7 @@ export const ConfigurationDetails: FunctionComponent<Props> = (props: Props) => 
     };
 
     return (
-        <div className="flex flex-wrap items-end justify-between gap-6">
+        <div className="flex flex-wrap items-end justify-between gap-6 border-b border-border pb-6">
             <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-1.5">
                 <SectionLabel>{t("admin.details.sectionLabel")}</SectionLabel>
                 <label htmlFor="configuration-name" className="sr-only">
@@ -55,7 +55,7 @@ export const ConfigurationDetails: FunctionComponent<Props> = (props: Props) => 
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     onBlur={handleDetailsBlur}
-                    className={cn(INLINE_EDIT_CLASS_NAME, "h-auto py-0.5 font-heading text-4xl font-medium tracking-[-0.02em] text-ink")}
+                    className={cn(INLINE_EDIT_CLASS_NAME, "h-auto py-0.5 font-heading text-3xl font-bold tracking-[-0.02em] text-ink")}
                 />
                 <label htmlFor="configuration-description" className="sr-only">
                     {t("admin.details.descriptionLabel")}

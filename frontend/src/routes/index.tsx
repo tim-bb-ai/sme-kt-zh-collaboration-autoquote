@@ -1,4 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { PlaygroundView } from "@/views/playground-view";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
-export const Route = createFileRoute("/")({ component: PlaygroundView });
+// The tool opens on the quote; there is no other start page.
+export const Route = createFileRoute("/")({
+    beforeLoad: () => {
+        throw redirect({ to: "/offerte", replace: true });
+    },
+});

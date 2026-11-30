@@ -5,7 +5,7 @@ import { ChevronLeft, LoaderCircle, Plus, RefreshCw, Sparkles } from "lucide-rea
 import { cn } from "cn";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { ActionButton, NumberField, Panel, PanelLabel, formatChf, formatQuantity, marginClassName } from "@/components/offer/fields";
+import { ActionButton, AutoTextarea, NumberField, Panel, PanelLabel, formatChf, formatQuantity, marginClassName } from "@/components/offer/fields";
 import { ComponentGroups } from "@/services/extraction";
 import type { CalculationComponent, ComponentGroup, LineCalculation } from "@/services/extraction";
 import { quoteDraftService } from "@/services/quote-draft";
@@ -24,9 +24,6 @@ const BAR_HEADROOM = 1.12;
 const MIN_BAR_PERCENT = 0.8;
 const RATE_FORMAT = new Intl.NumberFormat("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const FACTOR_FORMAT = new Intl.NumberFormat("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const TEXT_AREA_CLASS_NAME =
-    "w-full resize-y rounded-md border border-input bg-white px-2.5 py-1.5 text-sm leading-snug outline-none focus:border-ink focus:ring-2 focus:ring-ink/10";
-
 type PriceMode = "formula" | "manual";
 
 const marginPercent = (price: number | null, cost: number | null): number | null =>
@@ -206,7 +203,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                         </Panel>
                                     </>
                                 )}
-                                <div className="grid gap-4 lg:grid-cols-2">
+                                <div className="flex flex-col gap-4">
                                     <Panel className="flex flex-col gap-2.5">
                                         <div className="flex items-center justify-between gap-3">
                                             <PanelLabel>{t("offer.configurator.offerText")}</PanelLabel>
@@ -217,11 +214,11 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                         </div>
                                         <label className="flex flex-col gap-1">
                                             <span className="text-xs text-muted-foreground">{t("offer.configurator.description")}</span>
-                                            <textarea value={description} rows={6} onChange={(event) => setDescription(event.target.value)} className={TEXT_AREA_CLASS_NAME} />
+                                            <AutoTextarea value={description} rows={3} onChange={(event) => setDescription(event.target.value)} />
                                         </label>
                                         <label className="flex flex-col gap-1">
                                             <span className="text-xs text-muted-foreground">{t("offer.configurator.details")}</span>
-                                            <textarea value={details} rows={2} onChange={(event) => setDetails(event.target.value)} className={TEXT_AREA_CLASS_NAME} />
+                                            <AutoTextarea value={details} rows={1} onChange={(event) => setDetails(event.target.value)} />
                                         </label>
                                     </Panel>
                                     <Panel className="flex flex-col gap-2.5">
@@ -399,9 +396,7 @@ const CostBars: FunctionComponent<CostBarsProps> = ({ calculation, cost, formula
                             {bar.text}
                         </div>
                     </div>
-                    <div className={cn("truncate text-center text-xs", bar.isTotal ? "font-semibold" : "text-muted-foreground")} title={bar.label}>
-                        {bar.label}
-                    </div>
+                    <div className={cn("text-center text-xs leading-tight", bar.isTotal ? "font-semibold" : "text-muted-foreground")}>{bar.label}</div>
                 </div>
             ))}
         </div>
@@ -414,7 +409,7 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
         (first, second) => GROUP_ORDER.indexOf(first.group) - GROUP_ORDER.indexOf(second.group) || first.position - second.position,
     );
     const pending = PENDING_GROUPS.filter((group) => !components.some((component) => component.group === group));
-    const columns = ["group", "reference", "label", "supplier", "purchase", "rate", "purchaseChf", "basis", "perUnit", "factor", "sales", "source"] as const;
+    const columns = ["group", "label", "supplier", "purchase", "rate", "purchaseChf", "basis", "perUnit", "factor", "sales", "source"] as const;
     const rightAligned = new Set<string>(["purchase", "rate", "purchaseChf", "perUnit", "factor", "sales"]);
 
     const factorCell = (component: CalculationComponent): { text: string; title: string } => {
@@ -430,7 +425,7 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
 
     return (
         <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-sm">
+            <table className="w-full min-w-[820px] text-sm">
                 <thead>
                     <tr className="border-b border-border text-left text-[0.7rem] tracking-[0.06em] text-muted-foreground uppercase">
                         {columns.map((column) => (
@@ -448,8 +443,10 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
                         return (
                             <tr key={`${component.position}-${component.reference}`} className="border-b border-border" title={component.note}>
                                 <td className="px-2 py-2 font-semibold whitespace-nowrap">{t(`offer.configurator.groups.${component.group}`)}</td>
-                                <td className="px-2 py-2 whitespace-nowrap">{component.reference}</td>
-                                <td className="max-w-[16rem] truncate px-2 py-2">{component.label}</td>
+                                <td className="min-w-[12rem] px-2 py-2">
+                                    <div>{component.label}</div>
+                                    <div className="text-xs [overflow-wrap:anywhere] text-muted-foreground">{component.reference}</div>
+                                </td>
                                 <td className="px-2 py-2 whitespace-nowrap" title={component.supplier_name}>
                                     {component.supplier || "–"}
                                 </td>
@@ -471,7 +468,6 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
                     {pending.map((group) => (
                         <tr key={group} className="border-b border-border text-muted-foreground">
                             <td className="px-2 py-2 font-semibold whitespace-nowrap text-ink">{t(`offer.configurator.groups.${group}`)}</td>
-                            <td className="px-2 py-2">–</td>
                             <td className="px-2 py-2" colSpan={6}>
                                 {group === ComponentGroups.CUSTOMS
                                     ? [
@@ -490,7 +486,7 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
                         </tr>
                     ))}
                     <tr className="bg-[#fafafa] font-semibold">
-                        <td className="px-2 py-2" colSpan={8}>
+                        <td className="px-2 py-2" colSpan={7}>
                             {t("offer.configurator.total")}
                         </td>
                         <td className="px-2 py-2 text-right">{calculation.cost_price !== null ? formatChf(calculation.cost_price) : "–"}</td>
@@ -509,7 +505,7 @@ const VariantChips: FunctionComponent<{ article: ShopArticleInfo; onPick: (colou
     const selected = article.variants.find((variant) => variant.sku === article.selected_variant);
     return (
         <>
-            <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto">
+            <div className="flex flex-wrap gap-1.5">
                 {article.variants.map((variant) => (
                     <button
                         key={variant.sku}

@@ -1,7 +1,5 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import LanguageDetector from "i18next-browser-languagedetector";
-import { isOneOf } from "@/lib/guards";
 import * as en from "./en";
 import * as fr from "./fr";
 import * as de from "./de";
@@ -32,29 +30,21 @@ export const resources = {
     it,
 };
 
+// The tool is used by bb's sales team, so the interface is always German. The other languages stay for the customer documents.
 export const initTranslation = () => {
-    // Keeps <html lang> in step with the switcher, so screen readers pronounce the text in the right language.
     i18n.on("languageChanged", (language) => {
         document.documentElement.lang = language;
     });
-    i18n.use(LanguageDetector)
-        .use(initReactI18next)
-        .init({
-            detection: {
-                caches: ["localStorage"],
-                convertDetectedLanguage: (language) => {
-                    const shortLanguage = language.split("-")[0];
-                    return isOneOf(Object.values(Languages), shortLanguage) ? shortLanguage : Languages.EN;
-                },
-            },
-            defaultNS,
-            resources,
-            ns: [defaultNS],
-            fallbackLng: Languages.EN,
-            returnEmptyString: false,
-            returnNull: false,
-            interpolation: {
-                escapeValue: false,
-            },
-        });
+    i18n.use(initReactI18next).init({
+        lng: Languages.DE,
+        defaultNS,
+        resources,
+        ns: [defaultNS],
+        fallbackLng: Languages.DE,
+        returnEmptyString: false,
+        returnNull: false,
+        interpolation: {
+            escapeValue: false,
+        },
+    });
 };

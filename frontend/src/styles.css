@@ -76,28 +76,28 @@ body {
     --color-bb-grau-dunkel: #4b4b4b;
 }
 
-/* SDSC design system: lavender-grey background, 4px radius. The brand colours (--primary, --ink) and the optional brand font
-   (--brand-font) come from branding/branding.json. */
+/* bb look: white ground, neutral greys and black ink, with the bb CI colours as accents; 4px radius. The brand colours (--primary,
+   --ink) and the optional brand font (--brand-font) come from branding/branding.json. */
 :root {
-    --background: #f4f3f8;
+    --background: #ffffff;
     --foreground: #000000;
     --card: #ffffff;
     --card-foreground: #000000;
     --popover: #ffffff;
     --popover-foreground: #000000;
     --primary-foreground: #ffffff;
-    --secondary: #f0f0f6;
+    --secondary: #f3f3f3;
     --secondary-foreground: var(--ink);
-    --muted: #f0f0f6;
+    --muted: #f3f3f3;
     --muted-foreground: #525252;
-    --accent: #f0f0f6;
+    --accent: #f3f3f3;
     --accent-foreground: var(--ink);
     --destructive: #dc2626;
     --border: #e5e5e5;
     --input: #c9c9c9;
     --ring: var(--primary);
-    --surface: #f0f0f6;
-    --highlight: #dddeec;
+    --surface: #f3f3f3;
+    --highlight: #e4e4e4;
     --warning: #f59e0b;
     --warning-foreground: #000000;
     --radius: 0.25rem;

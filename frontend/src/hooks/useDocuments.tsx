@@ -25,6 +25,8 @@ interface DocumentsContextValue {
     startIndexing: () => Promise<void>;
     deleteIndex: () => Promise<boolean>;
     saveProduct: (productId: Product["id"] | null, productInput: ProductInput) => Promise<boolean>;
+    // Loads the index status and the products again, e.g. after the catalogue was imported.
+    reload: () => Promise<void>;
 }
 
 const DocumentsContext = createContext<DocumentsContextValue>({
@@ -38,6 +40,7 @@ const DocumentsContext = createContext<DocumentsContextValue>({
     startIndexing: async () => {},
     deleteIndex: async () => false,
     saveProduct: async () => false,
+    reload: async () => {},
 });
 
 const toIndexingNotice = (indexing: DocumentIndexing, t: TFunction): Notice => {
@@ -171,8 +174,8 @@ export const DocumentsProvider: FunctionComponent<Props> = (props: Props) => {
     );
 
     const value = useMemo(
-        () => ({ indexStatus, products, isLoading, isIndexing, isSaving, notice, dismissNotice, startIndexing, deleteIndex, saveProduct }),
-        [indexStatus, products, isLoading, isIndexing, isSaving, notice, dismissNotice, startIndexing, deleteIndex, saveProduct],
+        () => ({ indexStatus, products, isLoading, isIndexing, isSaving, notice, dismissNotice, startIndexing, deleteIndex, saveProduct, reload }),
+        [indexStatus, products, isLoading, isIndexing, isSaving, notice, dismissNotice, startIndexing, deleteIndex, saveProduct, reload],
     );
 
     return <DocumentsContext.Provider value={value}>{children}</DocumentsContext.Provider>;

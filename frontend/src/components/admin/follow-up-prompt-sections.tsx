@@ -46,9 +46,9 @@ export const FollowUpPromptSections: FunctionComponent<Props> = (props: Props) =
     };
 
     return (
-        <section aria-labelledby="prompt-sections-title" className="flex flex-col gap-4 rounded-lg bg-card p-6">
+        <section aria-labelledby="prompt-sections-title" className="flex flex-col gap-4 rounded-lg border border-border bg-card p-6">
             <div className="flex flex-wrap items-baseline gap-2.5">
-                <h2 id="prompt-sections-title" className="text-2xl leading-snug">
+                <h2 id="prompt-sections-title" className="text-xl font-bold">
                     {t("admin.followUp.sections.title")}
                 </h2>
                 <span className="text-sm text-muted-foreground">{t("admin.followUp.sections.hint")}</span>

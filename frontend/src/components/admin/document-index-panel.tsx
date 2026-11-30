@@ -1,4 +1,4 @@
-import type { FunctionComponent } from "react";
+import type { FunctionComponent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Progress } from "@/components/ui/progress";
 import { getIndexingPercentage } from "@/lib/document-index";
@@ -7,10 +7,12 @@ import type { DocumentIndexStatus } from "@/services/document-index";
 
 interface Props {
     indexStatus: DocumentIndexStatus;
+    meta: string;
+    actions: ReactNode;
 }
 
 export const DocumentIndexPanel: FunctionComponent<Props> = (props: Props) => {
-    const { indexStatus } = props;
+    const { indexStatus, meta, actions } = props;
     const { t } = useTranslation();
 
     const runningIndexing = indexStatus.indexing?.state === IndexingStates.RUNNING ? indexStatus.indexing : null;
@@ -20,16 +22,21 @@ export const DocumentIndexPanel: FunctionComponent<Props> = (props: Props) => {
             label: t(`admin.documents.categories.${category}`),
             count: indexStatus.document_counts[category],
         })),
-        { key: "products", label: t("admin.documents.productsStat"), count: indexStatus.product_count },
     ];
 
     return (
-        <section aria-labelledby="document-index-title" className="flex flex-col gap-4 rounded-lg bg-card p-6">
-            <div className="flex flex-wrap items-baseline gap-2.5">
-                <h2 id="document-index-title" className="text-2xl leading-snug">
-                    {t("admin.documents.index.title")}
-                </h2>
-                <span className="text-sm text-muted-foreground">{t("admin.documents.index.pending", { count: indexStatus.pending_file_count })}</span>
+        <section aria-labelledby="document-index-title" className="flex flex-col gap-4 rounded-lg border border-border bg-card p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="flex max-w-2xl flex-col gap-1">
+                    <h2 id="document-index-title" className="text-xl font-bold">
+                        {t("admin.documents.title")}
+                    </h2>
+                    <p className="text-sm text-muted-foreground">{t("admin.documents.description")}</p>
+                    <span className="text-xs text-muted-foreground">
+                        {meta} · {t("admin.documents.index.pending", { count: indexStatus.pending_file_count })}
+                    </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">{actions}</div>
             </div>
             {runningIndexing !== null && (
                 <div className="flex flex-col gap-2">
@@ -39,11 +46,11 @@ export const DocumentIndexPanel: FunctionComponent<Props> = (props: Props) => {
                     </span>
                 </div>
             )}
-            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {stats.map((stat) => (
-                    <div key={stat.key} className="flex flex-col gap-1 rounded-lg bg-background p-4">
-                        <dt className="text-xs font-medium tracking-[0.05em] text-muted-foreground uppercase">{stat.label}</dt>
-                        <dd className="font-heading text-3xl font-medium text-ink">{stat.count}</dd>
+                    <div key={stat.key} className="flex flex-col gap-1 rounded-lg bg-surface p-4">
+                        <dt className="text-xs font-semibold tracking-[0.05em] text-muted-foreground uppercase">{stat.label}</dt>
+                        <dd className="font-heading text-2xl font-bold text-ink">{stat.count}</dd>
                     </div>
                 ))}
             </dl>

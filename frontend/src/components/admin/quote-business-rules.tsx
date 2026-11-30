@@ -32,9 +32,9 @@ export const QuoteBusinessRules: FunctionComponent<Props> = (props: Props) => {
     };
 
     return (
-        <section aria-labelledby="business-rules-title" className="flex flex-col gap-4 rounded-lg bg-card p-6">
+        <section aria-labelledby="business-rules-title" className="flex flex-col gap-4 rounded-lg border border-border bg-card p-6">
             <div className="flex flex-wrap items-baseline gap-2.5">
-                <h2 id="business-rules-title" className="text-2xl leading-snug">
+                <h2 id="business-rules-title" className="text-xl font-bold">
                     {t("admin.quoteConfiguration.businessRules.title")}
                 </h2>
                 <span className="text-sm text-muted-foreground">{t("admin.quoteConfiguration.businessRules.hint")}</span>

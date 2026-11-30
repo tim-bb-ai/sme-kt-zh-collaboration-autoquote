@@ -3,6 +3,7 @@ import type { FunctionComponent } from "react";
 import { DatabaseZapIcon, LoaderCircleIcon, Trash2Icon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
+import { CatalogueSourcesPanel } from "@/components/admin/catalogue-sources-panel";
 import { DocumentIndexPanel } from "@/components/admin/document-index-panel";
 import { ProductDialog } from "@/components/admin/product-dialog";
 import { ProductsTable } from "@/components/admin/products-table";
@@ -25,7 +26,7 @@ interface EditingProduct {
 
 export const DocumentsEditor: FunctionComponent = () => {
     const { t } = useTranslation();
-    const { indexStatus, products, isLoading, isIndexing, isSaving, notice, dismissNotice, startIndexing, deleteIndex } = useDocuments();
+    const { indexStatus, products, isLoading, isIndexing, isSaving, notice, dismissNotice, startIndexing, deleteIndex, reload } = useDocuments();
     const [editingProduct, setEditingProduct] = useState<EditingProduct | null>(null);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
 
@@ -61,10 +62,15 @@ export const DocumentsEditor: FunctionComponent = () => {
             {notice !== null && <NoticeBanner message={notice.message} isError={notice.type === NoticeTypes.ERROR} dismissLabel={t("common.dismiss")} onDismiss={dismissNotice} />}
             {indexStatus !== null && (
                 <>
-                    <AdminPageHeader
-                        sectionLabel={t("admin.documents.sectionLabel")}
-                        title={t("admin.documents.title")}
-                        description={t("admin.documents.description")}
+                    <AdminPageHeader sectionLabel={t("admin.articles.sectionLabel")} title={t("admin.articles.title")} description={t("admin.articles.description")} />
+                    <CatalogueSourcesPanel onImported={reload} />
+                    <ProductsTable
+                        products={products}
+                        onSelectProduct={handleSelectProduct}
+                        onAddProduct={() => setEditingProduct({ productId: null, productInput: createEmptyProductInput() })}
+                    />
+                    <DocumentIndexPanel
+                        indexStatus={indexStatus}
                         meta={meta}
                         actions={
                             <>
@@ -72,18 +78,12 @@ export const DocumentsEditor: FunctionComponent = () => {
                                     <Trash2Icon />
                                     {t("admin.documents.deleteIndex")}
                                 </Button>
-                                <Button disabled={isBusy} onClick={() => void startIndexing()}>
+                                <Button variant="outline" disabled={isBusy} onClick={() => void startIndexing()}>
                                     {isIndexing ? <LoaderCircleIcon aria-hidden="true" className="animate-spin" /> : <DatabaseZapIcon />}
                                     {isIndexing ? t("admin.documents.indexing", { percentage: indexingPercentage }) : t("admin.documents.index.run")}
                                 </Button>
                             </>
                         }
-                    />
-                    <DocumentIndexPanel indexStatus={indexStatus} />
-                    <ProductsTable
-                        products={products}
-                        onSelectProduct={handleSelectProduct}
-                        onAddProduct={() => setEditingProduct({ productId: null, productInput: createEmptyProductInput() })}
                     />
                     {editingProduct !== null && (
                         <ProductDialog

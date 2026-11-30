@@ -19,10 +19,10 @@ export const FieldsTable: FunctionComponent<Props> = (props: Props) => {
     const { t } = useTranslation();
 
     return (
-        <section aria-labelledby="fields-title" className="flex flex-col gap-4 rounded-lg bg-card p-6">
+        <section aria-labelledby="fields-title" className="flex flex-col gap-4 rounded-lg border border-border bg-card p-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-baseline gap-2.5">
-                    <h2 id="fields-title" className="text-2xl leading-snug">
+                    <h2 id="fields-title" className="text-xl font-bold">
                         {t("admin.fields.title")}
                     </h2>
                     <span className="text-sm text-muted-foreground">{t("admin.fields.hint")}</span>
@@ -47,7 +47,7 @@ export const FieldsTable: FunctionComponent<Props> = (props: Props) => {
                             onClick={() => onSelectField(field.key)}
                             className={cn(
                                 COLUMNS_CLASS_NAME,
-                                "w-full cursor-pointer items-center border-t border-border p-3 text-left hover:bg-background focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
+                                "w-full cursor-pointer items-center border-t border-border p-3 text-left hover:bg-bb-blau-25/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
                             )}
                         >
                             <span className="flex min-w-0 flex-col">

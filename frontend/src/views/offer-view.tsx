@@ -55,10 +55,10 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
             <header className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border bg-white/95 px-4 py-3 backdrop-blur sm:-mx-10 sm:px-10">
                 <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-3">
-                        <h1 className="truncate text-2xl font-bold">{draft?.title || firstMail?.subject || t("offer.title")}</h1>
+                        <h1 className="text-2xl font-bold">{draft?.title || firstMail?.subject || t("offer.title")}</h1>
                         {draft !== null && draft.number !== "" && <span className="text-sm text-muted-foreground">{t("offer.toolbar.number", { number: draft.number })}</span>}
                     </div>
-                    {customerLine !== "" && <div className="truncate text-sm text-muted-foreground">{customerLine}</div>}
+                    {customerLine !== "" && <div className="text-sm text-muted-foreground">{customerLine}</div>}
                     {lastHandover !== undefined && (
                         <div className="truncate text-xs text-muted-foreground" title={lastHandover.folder}>
                             {t("offer.erp.handedOver", { date: formatHandoverTime(lastHandover.created_at), total: formatChf(lastHandover.total) })}
@@ -121,8 +121,8 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                 </div>
             )}
 
-            <div className="grid items-start gap-5 lg:grid-cols-[300px_1fr]">
-                <aside className="flex flex-col gap-4 lg:sticky lg:top-24">
+            <div className="grid items-start gap-6 lg:grid-cols-[300px_minmax(0,1fr)]">
+                <aside className="flex flex-col gap-4">
                     <InboxPanel workspace={workspace} />
                     <PipelinePanel workspace={workspace} openReviewCount={openReviewCount} />
                     <ReviewPanel workspace={workspace} />
@@ -143,7 +143,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                     ) : (
                         <>
                             <CustomerBlock workspace={workspace} />
-                            <div className="flex items-center justify-between gap-3 pt-1">
+                            <div className="flex items-center justify-between gap-3 pt-3">
                                 <PanelLabel>{t("offer.positions.label")}</PanelLabel>
                                 <div className="flex gap-2">
                                     {hasQuote && (

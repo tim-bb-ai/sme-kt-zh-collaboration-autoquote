@@ -2,6 +2,6 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/admin/")({
     beforeLoad: () => {
-        throw redirect({ to: "/admin/entity-extraction", replace: true });
+        throw redirect({ to: "/admin/artikel", replace: true });
     },
 });

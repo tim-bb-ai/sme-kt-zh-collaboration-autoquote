@@ -100,7 +100,7 @@ const ReviewEntry: FunctionComponent<{ item: ReviewItem; workspace: QuoteWorkspa
                         >
                             <Plus className="mt-0.5 size-3.5 shrink-0" />
                             <span className="min-w-0 flex-1">
-                                <span className="block truncate text-xs font-medium">{suggestion.name}</span>
+                                <span className="block text-xs font-medium">{suggestion.name}</span>
                                 <span className="block text-[0.7rem] text-muted-foreground">
                                     {suggestion.product_reference}
                                     {suggestion.price !== null && ` · ${t("offer.review.shopPrice", { price: formatChf(suggestion.price) })}`}

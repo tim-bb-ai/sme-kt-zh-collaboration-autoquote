@@ -8,14 +8,15 @@ import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 // The customer of the quote as its own block (Tim, 30.11.2026: not small as in the mockup). The customer number is typed in by hand,
 // everything else comes from the mail and can be changed.
 
+// Ordered so that the long fields (company, salutation, street) get two of the four columns.
 const FIELDS: { key: keyof DraftCustomer; wide?: boolean }[] = [
     { key: "company", wide: true },
     { key: "contact" },
-    { key: "salutation" },
-    { key: "street" },
-    { key: "postal_city" },
+    { key: "salutation", wide: true },
     { key: "email" },
     { key: "phone" },
+    { key: "street", wide: true },
+    { key: "postal_city", wide: true },
 ];
 
 export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ workspace }) => {
@@ -29,7 +30,7 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
 
     return (
         <section className="rounded-lg border border-border bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-2.5">
                 <PanelLabel>{t("offer.customer.label")}</PanelLabel>
                 {customer.number.trim() === "" && <span className="rounded bg-bb-gelb-50 px-2 py-0.5 text-xs">{t("offer.customer.numberMissing")}</span>}
             </div>
@@ -47,7 +48,7 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                         label={t(`offer.customer.fields.${field.key}`)}
                         value={customer[field.key]}
                         onCommit={save(field.key)}
-                        className={field.wide === true ? "lg:col-span-2" : undefined}
+                        className={field.wide === true ? "sm:col-span-2" : undefined}
                         inputClassName={field.key === "company" ? "font-semibold" : undefined}
                     />
                 ))}

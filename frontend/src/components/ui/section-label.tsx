@@ -9,10 +9,5 @@ interface Props {
 export const SectionLabel: FunctionComponent<Props> = (props: Props) => {
     const { children, className } = props;
 
-    return (
-        <span className={cn("text-[0.8rem] font-medium tracking-[0.05em] text-muted-foreground uppercase", className)}>
-            <span aria-hidden="true">〇 </span>
-            {children}
-        </span>
-    );
+    return <span className={cn("text-xs font-semibold tracking-[0.05em] text-muted-foreground uppercase", className)}>{children}</span>;
 };

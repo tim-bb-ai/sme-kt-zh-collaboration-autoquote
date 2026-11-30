@@ -93,13 +93,11 @@ export const InboxPanel: FunctionComponent<Props> = ({ workspace }) => {
             {fileError !== null && <p className="text-xs text-destructive">{fileError}</p>}
             {mails.map((mail, mailIndex) => (
                 <div key={mail.id} className="flex flex-col gap-1.5">
-                    <div className="flex items-center gap-2 rounded-md bg-bb-blau-25 px-2 py-1.5">
-                        <span className="rounded bg-ink px-1.5 py-0.5 text-[0.65rem] font-bold text-white">{extensionOf(mail.file_name)}</span>
+                    <div className="flex items-start gap-2 rounded-md bg-bb-blau-25 px-2 py-1.5">
+                        <span className="mt-0.5 rounded bg-ink px-1.5 py-0.5 text-[0.65rem] font-bold text-white">{extensionOf(mail.file_name)}</span>
                         <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm font-medium" title={mail.subject}>
-                                {mail.subject || mail.file_name}
-                            </div>
-                            <div className="truncate text-xs text-muted-foreground">
+                            <div className="text-sm font-medium [overflow-wrap:anywhere]">{mail.subject || mail.file_name}</div>
+                            <div className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
                                 {mailIndex === 0 ? t("offer.inbox.firstMail") : t("offer.inbox.furtherMail", { number: mailIndex + 1 })} · {mail.sender_name || mail.sender_email}
                             </div>
                         </div>
@@ -140,13 +138,13 @@ interface AttachmentRowProps {
 const AttachmentRow: FunctionComponent<AttachmentRowProps> = ({ attachment, href, options, disabled, onChange }) => {
     const { t } = useTranslation();
     return (
-        <div className={cn("flex items-center gap-2 rounded-md px-2 py-1.5", CATEGORY_CLASS_NAMES[attachment.category])}>
-            <span className="rounded bg-ink px-1.5 py-0.5 text-[0.65rem] font-bold text-white">{extensionOf(attachment.file_name)}</span>
+        <div className={cn("flex items-start gap-2 rounded-md px-2 py-1.5", CATEGORY_CLASS_NAMES[attachment.category])}>
+            <span className="mt-0.5 rounded bg-ink px-1.5 py-0.5 text-[0.65rem] font-bold text-white">{extensionOf(attachment.file_name)}</span>
             <a
                 href={href}
                 target="_blank"
                 rel="noreferrer"
-                className="min-w-0 flex-1 truncate text-sm hover:underline"
+                className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere] hover:underline"
                 title={`${attachment.file_name}${attachment.reason ? ` · ${attachment.reason}` : ""}`}
             >
                 {attachment.file_name}
@@ -157,7 +155,7 @@ const AttachmentRow: FunctionComponent<AttachmentRowProps> = ({ attachment, href
                 aria-label={t("offer.inbox.categoryLabel")}
                 title={attachment.category_source === "salesperson" ? t("offer.inbox.bySalesperson") : attachment.reason}
                 onChange={(event) => onChange(event.target.value as AttachmentCategory)}
-                className="max-w-[7.5rem] cursor-pointer rounded border border-transparent bg-white/70 px-1 py-0.5 text-xs font-medium hover:border-input"
+                className="max-w-[7.5rem] shrink-0 cursor-pointer rounded border border-transparent bg-white/70 px-1 py-0.5 text-xs font-medium hover:border-input"
             >
                 {options.map((option) => (
                     <option key={option.value} value={option.value}>

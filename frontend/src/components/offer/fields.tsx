@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import type { FunctionComponent, KeyboardEvent, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { FunctionComponent, KeyboardEvent, ReactNode, RefObject, TextareaHTMLAttributes } from "react";
 import { cn } from "cn";
 
 // Small building blocks of the one-screen quote view: amounts, labels and fields that save when they lose focus.
@@ -25,7 +25,7 @@ export const marginClassName = (percent: number | null): string => {
 };
 
 export const PanelLabel: FunctionComponent<{ children: ReactNode; className?: string }> = ({ children, className }) => (
-    <div className={cn("text-[0.7rem] font-medium tracking-[0.08em] text-muted-foreground uppercase", className)}>{children}</div>
+    <div className={cn("text-[0.7rem] font-semibold tracking-[0.08em] text-bb-grau-dunkel uppercase", className)}>{children}</div>
 );
 
 export const Panel: FunctionComponent<{ children: ReactNode; className?: string }> = ({ children, className }) => (
@@ -33,7 +33,42 @@ export const Panel: FunctionComponent<{ children: ReactNode; className?: string 
 );
 
 const FIELD_CLASS_NAME =
-    "w-full rounded-md border border-input bg-white px-2.5 py-1.5 text-sm text-foreground outline-none transition-colors focus:border-ink focus:ring-2 focus:ring-ink/10 disabled:opacity-60";
+    "w-full rounded-md border border-input bg-white px-2.5 py-1.5 text-sm text-foreground outline-none transition-colors hover:border-bb-grau-hell focus:border-ink focus:ring-2 focus:ring-ink/10 disabled:opacity-60";
+
+// Grows a text area with its text, so a field always shows the whole text (Tim, 30.11.2026: rather scroll longer than cut text).
+// It measures again when the text changes and when the field gets wider or narrower.
+export const useAutoHeight = (ref: RefObject<HTMLTextAreaElement | null>, text: string) => {
+    useLayoutEffect(() => {
+        const element = ref.current;
+        if (element === null) {
+            return;
+        }
+        const resize = () => {
+            element.style.height = "auto";
+            const borders = element.offsetHeight - element.clientHeight;
+            element.style.height = `${element.scrollHeight + borders}px`;
+        };
+        resize();
+        let width = element.offsetWidth;
+        const observer = new ResizeObserver(() => {
+            if (element.offsetWidth !== width) {
+                width = element.offsetWidth;
+                resize();
+            }
+        });
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, [ref, text]);
+};
+
+const LINE_BREAKS = /[\r\n]+/g;
+
+// A text area that is always as high as its text.
+export const AutoTextarea: FunctionComponent<TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }> = ({ className, rows = 1, ...props }) => {
+    const ref = useRef<HTMLTextAreaElement>(null);
+    useAutoHeight(ref, props.value);
+    return <textarea ref={ref} rows={rows} {...props} className={cn(FIELD_CLASS_NAME, "resize-none overflow-hidden leading-snug", className)} />;
+};
 
 interface TextFieldProps {
     value: string;
@@ -48,8 +83,9 @@ interface TextFieldProps {
 }
 
 // Keeps what is typed locally and saves once, on leaving the field or on Enter (single line); Escape restores the saved value.
+// Every field wraps and grows with its text; a single-line field keeps its text on one line of data (no line breaks).
 export const TextField: FunctionComponent<TextFieldProps> = (props) => {
-    const { value, onCommit, label, placeholder, multiline = false, rows = 2, className, inputClassName, disabled } = props;
+    const { value, onCommit, label, placeholder, multiline = false, rows, className, inputClassName, disabled } = props;
     const [text, setText] = useState(value);
 
     useEffect(() => setText(value), [value]);
@@ -59,10 +95,11 @@ export const TextField: FunctionComponent<TextFieldProps> = (props) => {
             onCommit(text);
         }
     };
-    const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
         if (event.key === "Escape") {
             setText(value);
         } else if (event.key === "Enter" && !multiline) {
+            event.preventDefault();
             event.currentTarget.blur();
         }
     };
@@ -70,28 +107,16 @@ export const TextField: FunctionComponent<TextFieldProps> = (props) => {
     return (
         <label className={cn("flex min-w-0 flex-col gap-1", className)}>
             {label !== undefined && <span className="text-xs text-muted-foreground">{label}</span>}
-            {multiline ? (
-                <textarea
-                    value={text}
-                    rows={rows}
-                    placeholder={placeholder}
-                    disabled={disabled}
-                    onChange={(event) => setText(event.target.value)}
-                    onBlur={commit}
-                    onKeyDown={onKeyDown}
-                    className={cn(FIELD_CLASS_NAME, "resize-y leading-snug", inputClassName)}
-                />
-            ) : (
-                <input
-                    value={text}
-                    placeholder={placeholder}
-                    disabled={disabled}
-                    onChange={(event) => setText(event.target.value)}
-                    onBlur={commit}
-                    onKeyDown={onKeyDown}
-                    className={cn(FIELD_CLASS_NAME, inputClassName)}
-                />
-            )}
+            <AutoTextarea
+                value={text}
+                rows={rows ?? (multiline ? 2 : 1)}
+                placeholder={placeholder}
+                disabled={disabled}
+                onChange={(event) => setText(multiline ? event.target.value : event.target.value.replace(LINE_BREAKS, " "))}
+                onBlur={commit}
+                onKeyDown={onKeyDown}
+                className={inputClassName}
+            />
         </label>
     );
 };

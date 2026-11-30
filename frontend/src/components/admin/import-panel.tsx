@@ -75,10 +75,10 @@ export const ImportPanel: FunctionComponent<Props> = (props: Props) => {
     };
 
     return (
-        <section aria-labelledby="import-title" className="flex flex-col gap-5 rounded-lg bg-card p-6">
+        <section aria-labelledby="import-title" className="flex flex-col gap-5 rounded-lg border border-border bg-card p-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex max-w-2xl flex-col gap-1">
-                    <h2 id="import-title" className="text-2xl leading-snug">
+                    <h2 id="import-title" className="text-xl font-bold">
                         {isXlsx ? t("admin.importPanel.xlsxTitle") : t("admin.importPanel.jsonTitle")}
                     </h2>
                     <p className="text-[0.95rem] text-muted-foreground">{isXlsx ? t("admin.importPanel.xlsxHelp") : t("admin.importPanel.jsonHelp")}</p>

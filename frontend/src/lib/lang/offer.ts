@@ -129,6 +129,9 @@ export const offerEn = {
         image: "Image",
         imageLater: "Images for the quote follow later",
         detailsPlaceholder: "Details for the quote, e.g. finishing and logo",
+        descriptionLabel: "Description",
+        detailsLabel: "Addition for the quote",
+        priceLabel: "Price",
         colour: "Colour",
         colourStandard: "Standard",
         finishing: "Finishing",
@@ -155,6 +158,7 @@ export const offerEn = {
         freeDescription: "New position",
     },
     texts: {
+        label: "4 · Closing and texts",
         title: "Title",
         scope: "Introduction",
         terms: "Terms",
@@ -210,7 +214,7 @@ export const offerEn = {
         columns: {
             group: "Group",
             reference: "Article",
-            label: "Description",
+            label: "Description and article",
             supplier: "Suppl.",
             purchase: "Purchase",
             rate: "Rate",
@@ -395,6 +399,9 @@ export const offerDe: typeof offerEn = {
         image: "Bild",
         imageLater: "Bilder für die Offerte folgen später",
         detailsPlaceholder: "Zusatz für die Offerte, z. B. Veredelung und Logo",
+        descriptionLabel: "Bezeichnung",
+        detailsLabel: "Zusatz für die Offerte",
+        priceLabel: "Preis",
         colour: "Farbe",
         colourStandard: "Standard",
         finishing: "Veredelung",
@@ -421,6 +428,7 @@ export const offerDe: typeof offerEn = {
         freeDescription: "Neue Position",
     },
     texts: {
+        label: "4 · Abschluss und Texte",
         title: "Titel",
         scope: "Einleitung",
         terms: "Konditionen",
@@ -476,7 +484,7 @@ export const offerDe: typeof offerEn = {
         columns: {
             group: "Gruppe",
             reference: "Artikel",
-            label: "Bezeichnung",
+            label: "Bezeichnung und Artikel",
             supplier: "Lief.",
             purchase: "EK",
             rate: "Kurs",

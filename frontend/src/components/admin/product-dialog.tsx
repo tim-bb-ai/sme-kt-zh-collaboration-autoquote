@@ -100,7 +100,7 @@ export const ProductDialog: FunctionComponent<Props> = (props: Props) => {
                     {specEntries.length > 0 && (
                         <div className="flex flex-col gap-2">
                             <span className="text-sm font-medium">{t("admin.productDialog.spec")}</span>
-                            <dl className="grid grid-cols-[minmax(120px,1fr)_2fr] gap-x-4 gap-y-1.5 rounded-lg bg-background p-4 text-sm">
+                            <dl className="grid grid-cols-[minmax(120px,1fr)_2fr] gap-x-4 gap-y-1.5 rounded-lg bg-surface p-4 text-sm">
                                 {specEntries.map(([name, value]) => (
                                     <div key={name} className="contents">
                                         <dt className="text-muted-foreground">{name}</dt>
