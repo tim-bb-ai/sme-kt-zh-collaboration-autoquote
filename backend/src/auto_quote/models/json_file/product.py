@@ -63,3 +63,16 @@ class JSONFileProductDatabase(ProductDatabase):
 
     async def delete_products(self, product_ids: list[str]) -> None:
         self.store.delete_records(product_ids)
+
+    async def apply_product_changes(self, created: list[ProductInput], updated: dict[str, ProductInput], deleted: list[str]) -> None:
+        timestamp = get_current_timestamp()
+        records: dict[str, Product] = {}
+        for product_input in created:
+            product_id = generate_id()
+            records[product_id] = Product(
+                id=product_id, **product_input.model_dump(), create_timestamp=timestamp, update_timestamp=timestamp
+            )
+        for product_id, product_input in updated.items():
+            product = await self.get_product_by_id(product_id)
+            records[product_id] = product.model_copy(update={**product_input.model_dump(), "update_timestamp": timestamp})
+        self.store.save_records(records=records, deleted_ids=deleted)

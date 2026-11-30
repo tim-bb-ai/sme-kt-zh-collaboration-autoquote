@@ -1,10 +1,11 @@
+from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel
 
 from auto_quote.models.extraction import ExtractedField
 from auto_quote.models.product import Product
-from auto_quote.models.quote import CURRENCY, Quote, QuoteLanguage, QuoteLine, QuoteLineType
+from auto_quote.models.quote import CURRENCY, MissingProduct, Quote, QuoteLanguage, QuoteLine, QuoteLineType
 from auto_quote.models.quote_configuration import QuoteConfigurationInput
 from auto_quote.utils.extraction_prompt import format_understood_fields
 from auto_quote.utils.json_schema import build_strict_object
@@ -24,6 +25,13 @@ class _LLMProductLine(BaseModel):
     product_reference: str
     quantity: float
     details: str
+    finishing: str
+    finishing_sides: int
+
+
+# Prices a product line from the online shop or the supplier price lists (product, quantity, finishing id, printed sides, details with
+# the chosen colour); None leaves the catalogue price.
+LinePricer = Callable[[Product, float, str, int, str], float | None]
 
 
 class _LLMExtraLine(BaseModel):
@@ -43,6 +51,8 @@ class _LLMQuote(BaseModel):
     terms: str
     product_lines: list[_LLMProductLine]
     extra_lines: list[_LLMExtraLine]
+    missing_products: list[MissingProduct]
+    questions_for_sales: list[str]
     language: QuoteLanguage
 
 
@@ -55,6 +65,17 @@ def build_quote_tool() -> dict[str, Any]:
                 "type": "string",
                 "description": "Customer-specific addition printed below the catalogue description (e.g. the finishing), "
                 "worded as the business rules say. Empty if there is none.",
+            },
+            "finishing": {
+                "type": "string",
+                "description": "For products listing finishing options: the id of the option that fits the request (e.g. the printing "
+                "technique and number of colours). For online shop products (spec Veredelungen) the technique code; two positions with "
+                "different techniques as codeA+codeB. Empty without finishing or for other products.",
+            },
+            "finishing_sides": {
+                "type": "integer",
+                "description": "Number of printed sides or positions for the finishing, e.g. 1 for one-sided printing, 2 for front and "
+                "back with the same technique; 0 without finishing.",
             },
         }
     )
@@ -87,10 +108,27 @@ def build_quote_tool() -> dict[str, Any]:
                 "terms": {"type": "string", "description": "Validity and payment terms from the business rules."},
                 "product_lines": {"type": "array", "items": product_line_json_schema},
                 "extra_lines": {"type": "array", "items": extra_line_json_schema},
+                "missing_products": {
+                    "type": "array",
+                    "description": "Products the request asks for that the catalogue does not have. Not printed; the salesperson looks "
+                    "for them. Empty if every product was found.",
+                    "items": build_strict_object(
+                        properties={
+                            "description": {"type": "string", "description": "The product as the customer describes it."},
+                            "quantity": {"type": "number", "description": "Requested quantity, 0 if not given."},
+                        }
+                    ),
+                },
+                "questions_for_sales": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Questions to the salesperson (in German) where the request is unclear and you did not want to guess, "
+                    "e.g. which of several products in the attachments is meant. Not printed. Empty if nothing is unclear.",
+                },
                 "language": {
                     "type": "string",
                     "enum": list(QuoteLanguage),
-                    "description": "Language of the request, in which the quote text is written. The PDF labels follow it.",
+                    "description": "Language of the request. The quote texts are written in German and translated into it for the customer.",
                 },
             }
         ),
@@ -99,8 +137,14 @@ def build_quote_tool() -> dict[str, Any]:
 
 
 def build_quote_prompt(
-    configuration: QuoteConfigurationInput, request: str, products: str, similar_offers: str, adjustment: str | None
+    configuration: QuoteConfigurationInput,
+    request: str,
+    products: str,
+    similar_offers: str,
+    adjustment: str | None,
+    finishings: str = "",
 ) -> str:
+    finishing_section = f"\n\nFinishing options by supplier (id: label):\n<finishings>\n{finishings}\n</finishings>" if finishings else ""
     adjustment_section = f"\n\n{adjustment}" if adjustment is not None else ""
     return (
         f"Build a quote for the customer request below by calling the {BUILD_QUOTE_TOOL_NAME} tool once.\n\n"
@@ -110,14 +154,26 @@ def build_quote_prompt(
         f"so use the catalogue prices and the rates from the business rules as they are. Never mention the margin.\n\n"
         f"How to build the quote:\n"
         f"- Product lines: catalogue products that have a price, by their product_reference, with the quantity the request needs. "
-        f"The catalogue description is printed as it is; put anything specific to this request (e.g. the finishing) in details.\n"
-        f"- Extra lines: everything else the request needs (work rated by the business rules, products missing from the catalogue "
-        f"or without a price), with a description, quantity, unit and unit price taken from the business rules or estimated from the similar offers.\n"
-        f"- Language: write the title, scope of work, terms and line descriptions in the language of the request, and give it as language.\n"
+        f"The catalogue description is printed as it is; put anything specific to this request (e.g. the finishing) in details. "
+        f"For a product from a supplier price list (it names its finishing options), also give the finishing option and the printed "
+        f"sides: the tool calculates its price for the quantity, so its catalogue price is only the article alone for one piece. "
+        f"Online shop products (spec Quelle: Onlineshop) list their finishings as Veredelungen (code: label [print positions]): give "
+        f"the code as finishing and the number of positions as finishing sides; the tool prices them as the shop does, with setup and "
+        f"handling included. Without a finishing in the request, leave finishing empty. "
+        f"The colours of a product are one product: name the chosen colours in details.\n"
+        f"- Extra lines: everything else the request needs (work rated by the business rules, catalogue products without a price), "
+        f"with a description, quantity, unit and unit price taken from the business rules or estimated from the similar offers.\n"
+        f"- Missing products: a product the customer asks for that is not in the catalogue goes to missing_products, not into an "
+        f"extra line with an estimated price.\n"
+        f"- Stay with the customer's original request. Where it is unclear which product or variant is meant (e.g. the attachments show "
+        f"several products and the mail names one, or several articles fit equally), do not guess: leave that product out and ask "
+        f"the salesperson in questions_for_sales.\n"
+        f"- Language: write the title, scope of work, terms and line descriptions in German, the language the salespeople work in, "
+        f"and give the language of the request as language; the quote is translated into it when it goes to the customer.\n"
         f"- Scope of work: inspired by the similar past offers. Never mention prices in it.\n"
         f"- Never invent requirements the request does not state.\n\n"
         f"Customer request:\n<request>\n{request}\n</request>\n\n"
-        f"Product catalogue:\n<products>\n{products}\n</products>\n\n"
+        f"Product catalogue:\n<products>\n{products}\n</products>{finishing_section}\n\n"
         f"Similar past offers:\n<offers>\n{similar_offers}\n</offers>"
         f"{adjustment_section}"
     )
@@ -132,7 +188,9 @@ def format_quote_request(message: str, extracted_fields: list[ExtractedField]) -
 def format_quote_adjustment(quote: Quote, feedback: str, extra_margin_percentage: float) -> str:
     margin_factor = _get_margin_factor(extra_margin_percentage)
     product_lines = [
-        f"- {line.product_reference} × {line.quantity:g}" + (f" | details: {line.details}" if line.details else "")
+        f"- {line.product_reference} × {line.quantity:g}"
+        + (f" | details: {line.details}" if line.details else "")
+        + (f" | finishing: {line.finishing}, {line.finishing_sides} sides" if line.finishing else "")
         for line in quote.lines
         if line.type == QuoteLineType.PRODUCT
     ]
@@ -141,6 +199,8 @@ def format_quote_adjustment(quote: Quote, feedback: str, extra_margin_percentage
         for line in quote.lines
         if line.type == QuoteLineType.EXTRA
     ]
+    missing_products = [f"- {product.description} × {product.quantity:g}" for product in quote.missing_products]
+    questions = [f"- {question}" for question in quote.questions_for_sales]
     return (
         f"Current quote:\n"
         f"- Customer: {quote.customer}\n"
@@ -151,7 +211,9 @@ def format_quote_adjustment(quote: Quote, feedback: str, extra_margin_percentage
         f"- Scope of work: {quote.scope_of_work}\n"
         f"- Terms: {quote.terms}\n"
         f"Product lines:\n{'\n'.join(product_lines) or '- None'}\n"
-        f"Extra lines:\n{'\n'.join(extra_lines) or '- None'}\n\n"
+        f"Extra lines:\n{'\n'.join(extra_lines) or '- None'}\n"
+        f"Missing products:\n{'\n'.join(missing_products) or '- None'}\n"
+        f"Questions for the salesperson:\n{'\n'.join(questions) or '- None'}\n\n"
         f"Feedback from the person reviewing the quote:\n<feedback>\n{feedback}\n</feedback>\n\n"
         f"Call the {BUILD_QUOTE_TOOL_NAME} tool with the whole adjusted quote: apply the feedback and keep everything it does not mention."
     )
@@ -162,7 +224,9 @@ def format_product_catalogue(products: list[Product]) -> str:
 
 
 # Prices come from the catalogue, never from the model; anything the catalogue cannot price becomes an extra line.
-def parse_quote_result(result: dict[str, Any], products: list[Product], extra_margin_percentage: float) -> Quote:
+def parse_quote_result(
+    result: dict[str, Any], products: list[Product], extra_margin_percentage: float, line_pricer: LinePricer | None = None
+) -> Quote:
     llm_quote = _LLMQuote.model_validate(result)
     products_by_reference = {normalize_product_reference(product.product_reference): product for product in products}
     margin_factor = _get_margin_factor(extra_margin_percentage)
@@ -172,6 +236,7 @@ def parse_quote_result(result: dict[str, Any], products: list[Product], extra_ma
             product_line=product_line,
             product=products_by_reference.get(normalize_product_reference(product_line.product_reference)),
             margin_factor=margin_factor,
+            line_pricer=line_pricer,
         )
         for product_line in llm_quote.product_lines
     ]
@@ -198,6 +263,8 @@ def parse_quote_result(result: dict[str, Any], products: list[Product], extra_ma
         lines=lines,
         total=round(sum(line.total for line in lines), PRICE_DECIMALS),
         language=llm_quote.language,
+        missing_products=[product for product in llm_quote.missing_products if product.description.strip()],
+        questions_for_sales=[question.strip() for question in llm_quote.questions_for_sales if question.strip()],
     )
 
 
@@ -209,13 +276,15 @@ def _get_margin_factor(extra_margin_percentage: float) -> float:
 def _describe_product(product: Product) -> str:
     price = f"{CURRENCY} {product.unit_price:.2f} per {product.unit or 'unit'}" if product.unit_price is not None else "no price"
     spec = "; ".join(f"{key}: {value}" for key, value in product.spec.items())
-    # Line breaks in a description only shape the PDF; the prompt lists one product per line.
-    description = " ".join(product.description.split())
+    # The prompt lists one product per line, so the lines of a description (title, "Farben: …", …) are joined with " / ".
+    description = " / ".join(" ".join(line.split()) for line in product.description.splitlines() if line.strip())
     return f"- {product.product_reference} | {description} | {price}" + (f" | {spec}" if spec else "")
 
 
 # A reference the catalogue does not know or cannot price is kept as an extra line at 0, so the person reviewing the quote notices it.
-def _to_product_line(product_line: _LLMProductLine, product: Product | None, margin_factor: float) -> QuoteLine:
+def _to_product_line(
+    product_line: _LLMProductLine, product: Product | None, margin_factor: float, line_pricer: LinePricer | None = None
+) -> QuoteLine:
     if product is None:
         return _build_line(
             line_type=QuoteLineType.EXTRA,
@@ -227,15 +296,23 @@ def _to_product_line(product_line: _LLMProductLine, product: Product | None, mar
             margin_factor=margin_factor,
             details=product_line.details.strip(),
         )
+    finishing = product_line.finishing.strip()
+    finishing_sides = max(product_line.finishing_sides, 0) if finishing else 0
+    calculated_price = (
+        line_pricer(product, product_line.quantity, finishing, finishing_sides, product_line.details) if line_pricer is not None else None
+    )
+    unit_price = calculated_price if calculated_price is not None else product.unit_price
     return _build_line(
-        line_type=QuoteLineType.PRODUCT if product.unit_price is not None else QuoteLineType.EXTRA,
+        line_type=QuoteLineType.PRODUCT if unit_price is not None else QuoteLineType.EXTRA,
         product_reference=product.product_reference,
         description=product.description,
         quantity=product_line.quantity,
         unit=product.unit,
-        base_unit_price=product.unit_price or 0,
+        base_unit_price=unit_price or 0,
         margin_factor=margin_factor,
         details=product_line.details.strip(),
+        finishing=finishing if calculated_price is not None else "",
+        finishing_sides=finishing_sides if calculated_price is not None else 0,
     )
 
 
@@ -248,6 +325,8 @@ def _build_line(
     base_unit_price: float,
     margin_factor: float,
     details: str = "",
+    finishing: str = "",
+    finishing_sides: int = 0,
 ) -> QuoteLine:
     unit_price = round(base_unit_price * margin_factor, PRICE_DECIMALS)
     return QuoteLine(
@@ -259,4 +338,6 @@ def _build_line(
         unit_price=unit_price,
         total=round(unit_price * quantity, PRICE_DECIMALS),
         details=details,
+        finishing=finishing,
+        finishing_sides=finishing_sides,
     )

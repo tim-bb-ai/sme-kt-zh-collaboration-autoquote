@@ -1,3 +1,5 @@
+import { offerEn } from "./offer";
+
 import type { app as englishApp } from "./en";
 
 export const app: typeof englishApp = {
@@ -18,6 +20,7 @@ export const app: typeof englishApp = {
     navigation: {
         playground: "Area di prova",
         admin: "Admin",
+        offer: "Offerta",
     },
     playground: {
         sectionLabel: "Area di prova",
@@ -51,6 +54,7 @@ export const app: typeof englishApp = {
                 extraction: "Estrazione",
                 retrieval: "Documenti",
                 quote: "Offerta",
+                calculation: "Calcolo",
                 followUp: "Risposta",
             },
             emptyTitle: "Ancora nulla da mostrare",
@@ -116,6 +120,29 @@ export const app: typeof englishApp = {
                 total: "Totale",
             },
         },
+        calculation: {
+            description:
+                "Calcolo dal basso per ogni posizione dell'offerta, come nel configuratore di prodotti dell'ERP: prezzo d'acquisto × fattori = prezzo lordo, meno lo sconto = importo. Importi in CHF al pezzo.",
+            loading: "Caricamento del calcolo…",
+            loadError: "Impossibile caricare il calcolo.",
+            noData: "Per questa posizione non è registrato alcun calcolo.",
+            quantity: "{{quantity}} pz.",
+            quotedPrice: "Prezzo offerto",
+            costPrice: "Prezzo di costo",
+            calculatedPrice: "Prezzo calcolato",
+            margin: "Margine {{amount}} ({{percent}})",
+            perUnit: "Totale al pezzo",
+            listPrice: "Prezzo di listino {{price}} meno {{discount}} % di sconto fornitore",
+            flat: "Forfait, ripartito sulla quantità",
+            columns: {
+                label: "Descrizione",
+                purchasePrice: "PA",
+                factors: "Fattori",
+                grossPrice: "Prezzo lordo",
+                discount: "Sconto",
+                salesPrice: "Importo",
+            },
+        },
         quoteFeedback: {
             sectionLabel: "Offerta",
             title: "Richiedi modifiche",
@@ -131,6 +158,7 @@ export const app: typeof englishApp = {
             adjust: "Non è stato possibile adattare l'offerta: {{detail}}",
         },
     },
+    offer: offerEn,
     admin: {
         modules: {
             title: "Moduli",

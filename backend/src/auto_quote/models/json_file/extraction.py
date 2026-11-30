@@ -11,6 +11,7 @@ from auto_quote.models.extraction import (
 )
 from auto_quote.models.json_file.store import JSONFileStore
 from auto_quote.models.quote import Quote
+from auto_quote.models.quote_draft import QuoteDraft
 from auto_quote.utils.ids import generate_id
 from auto_quote.utils.time import get_current_timestamp
 
@@ -41,6 +42,19 @@ class JSONFileExtractionDatabase(ExtractionDatabase):
 
     async def get_extraction_by_id(self, extraction_id: str) -> Extraction:
         return self.store.get_record_by_id(extraction_id)
+
+    async def save_extraction(self, extraction: Extraction) -> Extraction:
+        updated_extraction = extraction.model_copy(update={"update_timestamp": get_current_timestamp()})
+        self.store.save_record(record_id=extraction.id, record=updated_extraction)
+        return updated_extraction
+
+    async def save_draft(self, extraction_id: str, draft: QuoteDraft | None) -> Extraction:
+        extraction = await self.get_extraction_by_id(extraction_id)
+        timestamp = get_current_timestamp()
+        stored_draft = draft.model_copy(update={"update_timestamp": timestamp}) if draft is not None else None
+        updated_extraction = extraction.model_copy(update={"draft": stored_draft, "update_timestamp": timestamp})
+        self.store.save_record(record_id=extraction_id, record=updated_extraction)
+        return updated_extraction
 
     async def add_quote_adjustment(
         self, extraction_id: str, adjustment_input: QuoteAdjustmentInput, quote: Quote, follow_up: FollowUp

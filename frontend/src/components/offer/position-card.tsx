@@ -1,0 +1,260 @@
+import { useEffect, useState } from "react";
+import type { FunctionComponent, ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { ArrowDown, ArrowUp, ImageIcon, Replace, SlidersHorizontal, Trash2 } from "lucide-react";
+import { cn } from "cn";
+import { ActionButton, NumberField, SelectField, TextField, formatChf, marginClassName } from "@/components/offer/fields";
+import { PositionConfigurator } from "@/components/offer/position-configurator";
+import { ShopSearchDialog } from "@/components/offer/shop-search-dialog";
+import { PositionSources, quoteDraftService } from "@/services/quote-draft";
+import type { DraftPosition, ShopArticleOptions } from "@/services/quote-draft";
+import type { LineCalculation } from "@/services/extraction";
+import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
+
+const MAX_SIDES = 4;
+const MAX_COMPONENTS_SHOWN = 5;
+
+// Colours and finishings of shop articles, loaded once per article while the page is open.
+const optionsCache = new Map<string, Promise<ShopArticleOptions | null>>();
+
+const loadOptions = (reference: string): Promise<ShopArticleOptions | null> => {
+    let options = optionsCache.get(reference);
+    if (options === undefined) {
+        options = quoteDraftService.getArticleOptions(reference).catch(() => null);
+        optionsCache.set(reference, options);
+    }
+    return options;
+};
+
+const useArticleOptions = (position: DraftPosition): ShopArticleOptions | null => {
+    const [options, setOptions] = useState<ShopArticleOptions | null>(null);
+    const reference = position.source === PositionSources.SHOP ? position.product_reference : null;
+    useEffect(() => {
+        setOptions(null);
+        if (reference === null) {
+            return;
+        }
+        let isCurrent = true;
+        void loadOptions(reference).then((result) => isCurrent && setOptions(result));
+        return () => {
+            isCurrent = false;
+        };
+    }, [reference]);
+    return options;
+};
+
+const marginPercent = (price: number | null, cost: number | null): number | null =>
+    price === null || cost === null || price === 0 ? null : Math.round(((price - cost) / price) * 1000) / 10;
+
+interface Props {
+    position: DraftPosition;
+    number: number;
+    calculation: LineCalculation | undefined;
+    isFirst: boolean;
+    isLast: boolean;
+    workspace: QuoteWorkspace;
+}
+
+export const PositionCard: FunctionComponent<Props> = ({ position, number, calculation, isFirst, isLast, workspace }) => {
+    const { t } = useTranslation();
+    const options = useArticleOptions(position);
+    const [isChangingArticle, setIsChangingArticle] = useState(false);
+    const [isConfiguring, setIsConfiguring] = useState(false);
+    const update = workspace.updatePosition.bind(null, position.id);
+
+    const cost = calculation?.cost_price ?? null;
+    const formulaMargin = marginPercent(position.formula_price, cost);
+    const manualMargin = marginPercent(position.manual_price, cost);
+    const isManual = position.manual_price !== null;
+    const difference = isManual && position.formula_price !== null ? position.manual_price! - position.formula_price : null;
+    const earnings = cost !== null ? (position.unit_price - cost) * position.quantity : null;
+    const hasNoPrice = position.formula_price === null && position.manual_price === null;
+
+    const colourOptions = options?.colours ?? [];
+    const finishingOptions = [
+        { value: "", label: t("offer.positions.noFinishing") },
+        ...(options?.finishings.map((finishing) => ({
+            value: finishing.code,
+            label: finishing.places.length > 0 ? `${finishing.label} (${finishing.places.join(", ")})` : finishing.label,
+        })) ?? []),
+    ];
+    if (position.finishing !== "" && !finishingOptions.some((option) => option.value === position.finishing)) {
+        finishingOptions.push({ value: position.finishing, label: position.finishing });
+    }
+
+    return (
+        <article className={cn("overflow-hidden rounded-lg border bg-white", hasNoPrice ? "border-bb-rot" : "border-border")}>
+            <div className="flex flex-wrap gap-5 p-5">
+                <div
+                    title={t("offer.positions.imageLater")}
+                    className="flex h-28 w-28 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-bb-grau-hell text-center text-[0.7rem] text-muted-foreground"
+                >
+                    <ImageIcon className="size-5" />
+                    {t("offer.positions.image")}
+                </div>
+                <div className="flex min-w-[16rem] flex-1 flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                        <span className="font-semibold text-ink">{t("offer.positions.number", { number })}</span>
+                        {position.product_reference !== null && <span>{position.product_reference}</span>}
+                        <span className="rounded bg-bb-blau-25 px-1.5 py-0.5 text-ink">{t(`offer.positions.sources.${position.source}`)}</span>
+                        {position.note !== "" && <span>{position.note}</span>}
+                    </div>
+                    <TextField value={position.description} multiline rows={2} onCommit={(description) => void update({ description })} inputClassName="font-semibold" />
+                    <TextField value={position.details} multiline rows={2} placeholder={t("offer.positions.detailsPlaceholder")} onCommit={(details) => void update({ details })} />
+                    <div className="grid gap-2 sm:grid-cols-[1fr_2fr_5rem]">
+                        {colourOptions.length > 0 ? (
+                            <SelectField
+                                label={t("offer.positions.colour")}
+                                value={position.color}
+                                options={[{ value: "", label: t("offer.positions.colourStandard") }, ...colourOptions.map((colour) => ({ value: colour, label: colour }))]}
+                                onChange={(color) => void update({ color })}
+                            />
+                        ) : (
+                            <TextField label={t("offer.positions.colour")} value={position.color} onCommit={(color) => void update({ color })} />
+                        )}
+                        <SelectField
+                            label={t("offer.positions.finishing")}
+                            value={position.finishing}
+                            options={finishingOptions}
+                            disabled={options === null && position.finishing === ""}
+                            onChange={(finishing) => void update({ finishing, finishing_sides: finishing === "" ? 0 : Math.max(position.finishing_sides, 1) })}
+                        />
+                        <NumberField
+                            label={t("offer.positions.sides")}
+                            value={position.finishing_sides}
+                            decimals={0}
+                            disabled={position.finishing === ""}
+                            onCommit={(sides) => sides !== null && sides <= MAX_SIDES && void update({ finishing_sides: Math.round(sides) })}
+                        />
+                    </div>
+                </div>
+                <div className="flex w-full flex-col gap-2.5 sm:w-[17rem]">
+                    <div className="grid grid-cols-2 gap-2">
+                        <NumberField
+                            label={t("offer.positions.quantity")}
+                            value={position.quantity}
+                            min={0.0001}
+                            onCommit={(quantity) => quantity !== null && void update({ quantity })}
+                            inputClassName="text-base font-semibold"
+                        />
+                        <NumberField
+                            label={t("offer.positions.manualPrice")}
+                            value={position.manual_price}
+                            allowEmpty
+                            decimals={2}
+                            placeholder={position.formula_price !== null ? formatChf(position.formula_price) : "–"}
+                            onCommit={(price) => void update(price === null ? { clear_manual_price: true } : { manual_price: price })}
+                            inputClassName={cn("text-base font-semibold", isManual && "border-ink")}
+                        />
+                    </div>
+                    <div className="flex rounded-md bg-surface p-1 text-xs">
+                        <button
+                            type="button"
+                            disabled={!isManual}
+                            onClick={() => void update({ clear_manual_price: true })}
+                            title={isManual ? t("offer.positions.useFormula") : undefined}
+                            className={cn("flex flex-1 items-center justify-between gap-1 rounded px-2 py-1.5", !isManual && "bg-white shadow-sm", isManual && "cursor-pointer")}
+                        >
+                            <span>
+                                {t("offer.positions.formula")} {position.formula_price !== null ? formatChf(position.formula_price) : "–"}
+                            </span>
+                            <MarginTag percent={formulaMargin} />
+                        </button>
+                        <div className={cn("flex flex-1 items-center justify-between gap-1 rounded px-2 py-1.5", isManual && "bg-white shadow-sm")}>
+                            <span>
+                                {t("offer.positions.manual")} {isManual ? formatChf(position.manual_price!) : "–"}
+                            </span>
+                            {isManual && <MarginTag percent={manualMargin} />}
+                        </div>
+                    </div>
+                    {difference !== null && difference !== 0 && (
+                        <p className="flex items-center gap-1.5 text-xs">
+                            <span className={cn("size-2 rounded-full", difference < 0 ? "bg-bb-rot" : "bg-bb-gruen")} />
+                            {difference < 0
+                                ? t("offer.positions.belowFormula", { amount: formatChf(-difference) })
+                                : t("offer.positions.aboveFormula", { amount: formatChf(difference) })}
+                        </p>
+                    )}
+                    {hasNoPrice && <p className="text-xs font-medium text-bb-rot">{t("offer.positions.noPrice")}</p>}
+                    <div className="mt-auto flex items-end justify-between border-t border-border pt-2">
+                        <span className="text-xs text-muted-foreground">
+                            {t("offer.positions.total")}
+                            {earnings !== null && ` · ${t("offer.positions.earnings", { amount: formatChf(earnings) })}`}
+                        </span>
+                        <span className="text-xl font-bold tabular-nums">{formatChf(position.total)}</span>
+                    </div>
+                </div>
+            </div>
+            <div className="flex flex-wrap items-stretch gap-x-5 gap-y-2 border-t border-border bg-[#fafafa] px-5 py-3">
+                {calculation?.has_data === true ? (
+                    <>
+                        {calculation.components.slice(0, MAX_COMPONENTS_SHOWN).map((component) => (
+                            <div key={`${component.position}-${component.reference}`} className="min-w-[6rem]">
+                                <div className="truncate text-[0.65rem] tracking-[0.06em] text-muted-foreground uppercase" title={component.label}>
+                                    {component.label}
+                                </div>
+                                <div className="text-sm font-semibold tabular-nums">{formatChf(component.sales_price_per_unit)}</div>
+                            </div>
+                        ))}
+                        {cost !== null && (
+                            <div className="border-l-2 border-ink pl-3">
+                                <div className="text-[0.65rem] tracking-[0.06em] text-muted-foreground uppercase">{t("offer.positions.costPrice")}</div>
+                                <div className="text-sm font-semibold tabular-nums">{formatChf(cost)}</div>
+                            </div>
+                        )}
+                    </>
+                ) : (
+                    <span className="self-center text-xs text-muted-foreground">{t("offer.positions.noCalculation")}</span>
+                )}
+                <div className="ml-auto flex flex-wrap items-center gap-1">
+                    <IconButton title={t("offer.positions.moveUp")} disabled={isFirst} onClick={() => void workspace.movePosition(position.id, -1)}>
+                        <ArrowUp />
+                    </IconButton>
+                    <IconButton title={t("offer.positions.moveDown")} disabled={isLast} onClick={() => void workspace.movePosition(position.id, 1)}>
+                        <ArrowDown />
+                    </IconButton>
+                    <IconButton title={t("offer.positions.changeArticle")} onClick={() => setIsChangingArticle(true)}>
+                        <Replace />
+                    </IconButton>
+                    <IconButton title={t("offer.positions.delete")} onClick={() => void workspace.deletePosition(position.id)}>
+                        <Trash2 />
+                    </IconButton>
+                    <ActionButton onClick={() => setIsConfiguring(true)} title={t("offer.positions.configuratorHint")} className="ml-1">
+                        <SlidersHorizontal />
+                        {t("offer.positions.configurator")}
+                    </ActionButton>
+                </div>
+            </div>
+            {isConfiguring && <PositionConfigurator position={position} number={number} workspace={workspace} onClose={() => setIsConfiguring(false)} />}
+            {isChangingArticle && (
+                <ShopSearchDialog
+                    title={t("offer.positions.changeArticle")}
+                    initialQuery={position.description}
+                    initialQuantity={position.quantity}
+                    onClose={() => setIsChangingArticle(false)}
+                    onPick={(result) => {
+                        setIsChangingArticle(false);
+                        // A new article brings its own description, colours and finishings.
+                        void update({ product_reference: result.product_reference, color: "", finishing: "", finishing_sides: 0 });
+                    }}
+                />
+            )}
+        </article>
+    );
+};
+
+const MarginTag: FunctionComponent<{ percent: number | null }> = ({ percent }) =>
+    percent === null ? null : <span className={cn("rounded px-1 font-semibold tabular-nums", marginClassName(percent))}>{percent.toFixed(1)} %</span>;
+
+const IconButton: FunctionComponent<{ title: string; disabled?: boolean; onClick: () => void; children: ReactNode }> = ({ title, disabled, onClick, children }) => (
+    <button
+        type="button"
+        title={title}
+        aria-label={title}
+        disabled={disabled}
+        onClick={onClick}
+        className="flex size-8 cursor-pointer items-center justify-center rounded-md text-ink hover:bg-surface disabled:cursor-default disabled:opacity-30 [&_svg]:size-4"
+    >
+        {children}
+    </button>
+);

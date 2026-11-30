@@ -20,6 +20,10 @@ def create_extraction_router(extraction_controller: ExtractionController, auth_p
     async def create_extraction(extraction_input: ExtractionInput, user: CurrentUser) -> Extraction:
         return await extraction_controller.create_extraction(extraction_input=extraction_input)
 
+    @router.get(ApiPaths.EXTRACTION)
+    async def get_extraction(extraction_id: str, user: CurrentUser) -> Extraction:
+        return await extraction_controller.get_extraction(extraction_id)
+
     @router.post(ApiPaths.QUOTE_ADJUSTMENTS)
     async def adjust_quote(extraction_id: str, adjustment_input: QuoteAdjustmentInput, user: CurrentUser) -> Extraction:
         return await extraction_controller.adjust_quote(extraction_id=extraction_id, adjustment_input=adjustment_input)

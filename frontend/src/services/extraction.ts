@@ -2,6 +2,7 @@ import { ApiClient } from "@/services/api";
 import type { DownloadedFile } from "@/services/api";
 import type { DocumentCategory } from "@/services/document-index";
 import type { ExtractionField } from "@/services/extraction-configuration";
+import type { QuoteDraft, ReceivedMail } from "@/services/quote-draft";
 
 export const FieldStatuses = {
     FOUND: "FOUND",
@@ -109,8 +110,68 @@ export interface Extraction extends ExtractionInput {
     quote: Quote | null;
     follow_up: FollowUp;
     adjustments: QuoteAdjustment[];
+    // The customer mails of a run started from a mail (see services/quote-draft.ts); empty for pasted text.
+    mails?: ReceivedMail[];
+    draft?: QuoteDraft | null;
     create_timestamp: number;
     update_timestamp: number;
+}
+
+export const ComponentGroups = {
+    ARTICLE: "article",
+    FINISHING: "finishing",
+    ANCILLARY: "ancillary",
+    CUSTOMS: "customs",
+    TRANSPORT: "transport",
+} as const;
+export type ComponentGroup = (typeof ComponentGroups)[keyof typeof ComponentGroups];
+
+// Bottom-up calculation of a quote line (purchase price, factors, discount, margin), as in the ERP product configurator. Amounts in CHF per unit.
+export interface CalculationComponent {
+    position: number;
+    reference: string;
+    label: string;
+    group: ComponentGroup;
+    supplier: string;
+    supplier_name: string;
+    list_price: number | null;
+    supplier_discount_percent: number;
+    flat: boolean;
+    factors: Record<string, number>;
+    discount_percent: number;
+    purchase_price: number;
+    // Given sales price (e.g. the shop's tier price) instead of purchase price × factors; per unit, or for the order when flat.
+    sales_price: number | null;
+    purchase_currency: string;
+    purchase_price_in_currency: number | null;
+    exchange_rate: number | null;
+    source: string;
+    note: string;
+    purchase_price_per_unit: number;
+    // Purchase price per unit in CHF; the cost price (Einstand) is their sum.
+    cost_price_per_unit: number;
+    gross_price_per_unit: number;
+    sales_price_per_unit: number;
+}
+
+export interface LineCalculation {
+    product_reference: string | null;
+    description: string;
+    quantity: number;
+    quoted_price: number;
+    has_data: boolean;
+    note: string;
+    components: CalculationComponent[];
+    cost_price: number | null;
+    calculated_price: number | null;
+    calculated_margin: number | null;
+    calculated_margin_percent: number | null;
+    quoted_margin: number | null;
+    quoted_margin_percent: number | null;
+}
+
+export interface QuoteCalculation {
+    lines: LineCalculation[];
 }
 
 const EXTRACTIONS_PATH = "/extractions";
@@ -125,6 +186,10 @@ class ExtractionService extends ApiClient {
 
     getQuotePdf(extractionId: Extraction["id"]): Promise<DownloadedFile> {
         return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/quote.pdf`);
+    }
+
+    getQuoteCalculation(extractionId: Extraction["id"]): Promise<QuoteCalculation> {
+        return this.get<QuoteCalculation>(`${EXTRACTIONS_PATH}/${extractionId}/quote-calculation`);
     }
 }
 

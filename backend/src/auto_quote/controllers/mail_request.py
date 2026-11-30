@@ -1,0 +1,299 @@
+import mimetypes
+from datetime import date
+from pathlib import Path
+
+from loguru import logger
+
+from auto_quote.controllers.extraction import ExtractionController
+from auto_quote.controllers.translation import TranslationController
+from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType
+from auto_quote.errors import ConflictError, LLMResponseError, NotFoundError
+from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
+from auto_quote.mail.addresses import is_own_address
+from auto_quote.mail.attachments import classify_by_rule, read_attachment_text, safe_file_name
+from auto_quote.mail.reader import IncomingMail, MailReadError, read_mail
+from auto_quote.mail.writer import OutgoingAttachment, build_draft_eml, reply_subject, split_subject
+from auto_quote.models.extraction import (
+    Extraction,
+    ExtractionDatabase,
+    ExtractionInput,
+    FollowUpType,
+    ReplyLanguage,
+    get_latest_follow_up,
+    get_latest_quote,
+)
+from auto_quote.models.quote import QuoteLanguage
+from auto_quote.models.received_mail import AttachmentCategory, CategorySource, ReceivedAttachment, ReceivedMail
+from auto_quote.utils.ids import generate_id
+from auto_quote.utils.json_schema import build_strict_object
+from auto_quote.utils.time import get_current_timestamp
+
+
+# Only these attachments go to the model as text; logos and irrelevant files are listed but not sent.
+TEXT_CATEGORIES = {AttachmentCategory.REQUEST, AttachmentCategory.PRODUCT}
+CATEGORY_LABELS = {
+    AttachmentCategory.REQUEST: "Anfrage",
+    AttachmentCategory.PRODUCT: "Produktinfo",
+    AttachmentCategory.LOGO: "Logo",
+    AttachmentCategory.IRRELEVANT: "irrelevant",
+}
+MAX_ATTACHMENT_CHARS = 8_000
+MAX_EXCERPT_CHARS = 800
+MAX_BODY_EXCERPT_CHARS = 1_500
+CLASSIFICATION_SCHEMA_NAME = "attachment_categories"
+CLASSIFICATION_SYSTEM_PROMPT = (
+    "You sort the attachments of a customer mail to a Swiss promotional products company (bb trading). "
+    "Categories: request (the request itself, e.g. an order form or letter), product (information on a product the customer wants: "
+    "data sheet, product picture, supplier offer, price list), logo (the customer's logo or artwork to print), irrelevant (signature "
+    "images, disclaimers, terms, old documents not about this request). Give a short German reason for each."
+)
+EML_MEDIA_TYPE = "message/rfc822"
+PDF_MEDIA_TYPE = "application/pdf"
+
+
+class MailRequestController:
+    """Starts and continues a run from customer mails as Outlook saves them (.msg) or as .eml: the mail text and the readable request
+    and product attachments become the message the details are read from. The attachments are stored in the data folder and sorted
+    into request, product, logo or irrelevant, first by rules, then by the model; the salesperson can change the category. A further
+    mail (the customer's answer) continues the same run. The reply to the customer comes back as an .eml draft for Outlook."""
+
+    def __init__(
+        self,
+        extraction_controller: ExtractionController,
+        extraction_database: ExtractionDatabase,
+        llm: LLM,
+        requests_folder: Path,
+        document_readers: dict[DocumentType, DocumentReader],
+        # Mail domains of the company itself (see QuoteTemplate.own_mail_domains).
+        own_mail_domains: list[str] | None = None,
+        # Writes the reply in the language of the quote (see TranslationController); None leaves it as the model wrote it.
+        translation_controller: TranslationController | None = None,
+    ):
+        self.extraction_controller = extraction_controller
+        self.translation_controller = translation_controller
+        self.extraction_database = extraction_database
+        self.llm = llm
+        self.requests_folder = requests_folder
+        self.document_readers = document_readers
+        self.own_mail_domains = own_mail_domains or []
+
+    async def create_from_mail(self, file_name: str, data: bytes, reply_language: ReplyLanguage) -> Extraction:
+        mail = await self._receive(file_name, data)
+        extraction = await self.extraction_controller.create_extraction(
+            ExtractionInput(message=self._compose_message([mail]), reply_language=reply_language)
+        )
+        return await self.extraction_database.save_extraction(extraction.model_copy(update={"mails": [mail]}))
+
+    async def add_mail(self, extraction_id: str, file_name: str, data: bytes) -> Extraction:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        mail = await self._receive(file_name, data)
+        mails = [*self._mails_of(extraction), mail]
+        extraction = extraction.model_copy(update={"mails": mails})
+        return await self.extraction_controller.continue_extraction(extraction, self._compose_message(mails))
+
+    # Only the category changes; reading the details again with it is a separate step (reextract), as it costs a model call.
+    async def update_attachment(self, extraction_id: str, attachment_id: str, category: AttachmentCategory) -> Extraction:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        mails = []
+        found = False
+        for mail in extraction.mails:
+            attachments = []
+            for attachment in mail.attachments:
+                if attachment.id == attachment_id:
+                    found = True
+                    attachment = attachment.model_copy(
+                        update={"category": category, "category_source": CategorySource.SALESPERSON, "reason": "vom Verkauf gesetzt"}
+                    )
+                attachments.append(attachment)
+            mails.append(mail.model_copy(update={"attachments": attachments}))
+        if not found:
+            raise NotFoundError("Attachment", attachment_id)
+        return await self.extraction_database.save_extraction(extraction.model_copy(update={"mails": mails}))
+
+    async def reextract(self, extraction_id: str) -> Extraction:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        if not extraction.mails:
+            raise ConflictError(f"Extraction {extraction_id} was not made from a mail")
+        return await self.extraction_controller.continue_extraction(extraction, self._compose_message(extraction.mails))
+
+    async def get_attachment(self, extraction_id: str, attachment_id: str) -> tuple[ReceivedAttachment, bytes]:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        for mail in extraction.mails:
+            for attachment in mail.attachments:
+                if attachment.id == attachment_id:
+                    return attachment, self._attachment_path(mail, attachment).read_bytes()
+        raise NotFoundError("Attachment", attachment_id)
+
+    # The reply to the customer as an Outlook draft: to the customer of the draft or the sender of the mail, as an answer to the last
+    # mail, with the quote PDF attached when the reply is the quote.
+    async def build_follow_up_eml(self, extraction_id: str) -> tuple[str, bytes]:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        follow_up = get_latest_follow_up(extraction)
+        text = follow_up.email
+        if self.translation_controller is not None:
+            text = await self.translation_controller.mail_for_output(extraction, text)
+        subject, body = split_subject(text)
+        last_mail = extraction.mails[-1] if extraction.mails else None
+        # The first mail from outside the company; a mail a salesperson forwarded or typed in has no customer sender.
+        customer_mail = next((mail for mail in extraction.mails if not self._is_own(mail.sender_email)), None)
+        draft = extraction.draft
+        to_email = (draft.customer.email if draft is not None else "") or (customer_mail.sender_email if customer_mail else "")
+        to_name = (draft.customer.contact if draft is not None else "") or (customer_mail.sender_name if customer_mail else "")
+        attachments = []
+        quote = get_latest_quote(extraction)
+        english = quote is not None and quote.language == QuoteLanguage.ENGLISH
+        if follow_up.type == FollowUpType.QUOTE and quote is not None:
+            pdf = await self.extraction_controller.render_quote_pdf(extraction_id)
+            kind = "Quote" if english else "Offerte"
+            name = f"{kind}_{quote.number}.pdf" if quote.number else f"{kind}.pdf"
+            attachments.append(OutgoingAttachment(file_name=name, content_type=PDF_MEDIA_TYPE, data=pdf))
+        eml = build_draft_eml(
+            to_name=to_name,
+            to_email=to_email,
+            subject=reply_subject(
+                last_mail.subject if last_mail else "",
+                fallback=subject or ("Your enquiry" if english else "Ihre Anfrage"),
+                prefix="RE: " if english else "AW: ",
+            ),
+            body=body,
+            attachments=attachments,
+            in_reply_to=last_mail.message_id if last_mail else "",
+        )
+        kind = "Offerte" if follow_up.type == FollowUpType.QUOTE else "Rueckfrage"
+        number = f"_{quote.number}" if quote is not None and quote.number else ""
+        return f"{kind}{number}_{date.today():%Y-%m-%d}.eml", eml
+
+    async def _receive(self, file_name: str, data: bytes) -> ReceivedMail:
+        try:
+            incoming = read_mail(file_name, data)
+        except MailReadError as e:
+            raise ConflictError(str(e)) from e
+        mail_id = generate_id()
+        folder = self.requests_folder / mail_id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"original{Path(file_name).suffix.lower()}").write_bytes(data)
+        attachments = []
+        texts: dict[str, str | None] = {}
+        for index, incoming_attachment in enumerate(incoming.attachments):
+            attachment_id = generate_id()
+            stored_name = f"{index + 1:02d}_{safe_file_name(incoming_attachment.file_name)}"
+            (folder / stored_name).write_bytes(incoming_attachment.data)
+            text = read_attachment_text(incoming_attachment.file_name, incoming_attachment.data, self.document_readers)
+            texts[attachment_id] = text
+            rule = classify_by_rule(incoming_attachment.file_name, len(incoming_attachment.data), incoming_attachment.inline)
+            attachments.append(
+                ReceivedAttachment(
+                    id=attachment_id,
+                    file_name=incoming_attachment.file_name,
+                    content_type=incoming_attachment.content_type or mimetypes.guess_type(incoming_attachment.file_name)[0] or "",
+                    size=len(incoming_attachment.data),
+                    inline=incoming_attachment.inline,
+                    category=rule[0] if rule else AttachmentCategory.PRODUCT,
+                    category_source=CategorySource.RULE if rule else CategorySource.MODEL,
+                    reason=rule[1] if rule else "",
+                    has_text=bool(text),
+                    stored_name=stored_name,
+                )
+            )
+        attachments = await self._classify(incoming, attachments, texts)
+        return ReceivedMail(
+            id=mail_id,
+            file_name=file_name,
+            subject=incoming.subject,
+            sender_name=incoming.sender_name,
+            sender_email=incoming.sender_email,
+            recipients=incoming.recipients,
+            sent_at=incoming.sent_at.isoformat() if incoming.sent_at else "",
+            body=incoming.body,
+            message_id=incoming.message_id,
+            attachments=attachments,
+            create_timestamp=get_current_timestamp(),
+        )
+
+    # One model call for all attachments the rules left open; their names, types and the start of their text go along. Without an
+    # answer they stay "product", so their text is still read.
+    async def _classify(
+        self, incoming: IncomingMail, attachments: list[ReceivedAttachment], texts: dict[str, str | None]
+    ) -> list[ReceivedAttachment]:
+        open_attachments = [attachment for attachment in attachments if attachment.category_source == CategorySource.MODEL]
+        if not open_attachments:
+            return attachments
+        listing = "\n\n".join(
+            f"id: {attachment.id}\nname: {attachment.file_name}\ntype: {attachment.content_type}\nsize: {attachment.size // 1024} KB\n"
+            f"text: {(texts.get(attachment.id) or '(no readable text)')[:MAX_EXCERPT_CHARS]}"
+            for attachment in open_attachments
+        )
+        prompt = (
+            f"Mail subject: {incoming.subject}\nMail text:\n{incoming.body[:MAX_BODY_EXCERPT_CHARS]}\n\nAttachments to sort:\n\n{listing}"
+        )
+        item_schema = build_strict_object(
+            properties={
+                "id": {"type": "string"},
+                "category": {"type": "string", "enum": [category.value for category in AttachmentCategory]},
+                "reason": {"type": "string"},
+            }
+        )
+        schema = build_strict_object(properties={"attachments": {"type": "array", "items": item_schema}})
+        try:
+            result = await self.llm.generate_json(
+                messages=[
+                    LLMMessage(role=LLMRole.SYSTEM, content=CLASSIFICATION_SYSTEM_PROMPT),
+                    LLMMessage(role=LLMRole.USER, content=prompt),
+                ],
+                json_schema=schema,
+                schema_name=CLASSIFICATION_SCHEMA_NAME,
+            )
+            answers = {item["id"]: item for item in result.get("attachments", []) if isinstance(item, dict)}
+        except (LLMResponseError, KeyError, TypeError) as e:
+            logger.warning(f"The attachments could not be sorted by the model: {e}")
+            answers = {}
+        sorted_attachments = []
+        for attachment in attachments:
+            answer = answers.get(attachment.id)
+            if attachment.category_source == CategorySource.MODEL:
+                if answer is not None and answer.get("category") in set(AttachmentCategory):
+                    attachment = attachment.model_copy(
+                        update={"category": AttachmentCategory(answer["category"]), "reason": str(answer.get("reason", ""))}
+                    )
+                else:
+                    attachment = attachment.model_copy(update={"reason": "nicht eingeordnet, bitte prüfen"})
+            sorted_attachments.append(attachment)
+        return sorted_attachments
+
+    # The message the details are read from: every mail with its sender, subject and text, followed by the readable text of its request
+    # and product attachments.
+    def _compose_message(self, mails: list[ReceivedMail]) -> str:
+        parts = []
+        for index, mail in enumerate(mails):
+            heading = "Anfrage des Kunden" if index == 0 else "Weitere Mail des Kunden"
+            if self._is_own(mail.sender_email):
+                sender = "eigene Adresse (weitergeleitet oder vom Verkauf erfasst), der Kunde steht im Text"
+            else:
+                sender = f"{mail.sender_name} <{mail.sender_email}>" if mail.sender_name else mail.sender_email
+            lines = [
+                f"=== {heading}{f' vom {mail.sent_at[:10]}' if mail.sent_at else ''} ===",
+                f"Von: {sender}",
+                f"Betreff: {mail.subject}",
+                "",
+                mail.body,
+            ]
+            for attachment in mail.attachments:
+                if attachment.category not in TEXT_CATEGORIES or not attachment.has_text:
+                    continue
+                data = self._attachment_path(mail, attachment).read_bytes()
+                text = read_attachment_text(attachment.file_name, data, self.document_readers) or ""
+                if len(text) > MAX_ATTACHMENT_CHARS:
+                    text = text[:MAX_ATTACHMENT_CHARS] + "\n[… gekürzt]"
+                lines += ["", f"--- Anhang «{attachment.file_name}» ({CATEGORY_LABELS[attachment.category]}) ---", text]
+            parts.append("\n".join(lines).strip())
+        return "\n\n".join(parts)
+
+    def _is_own(self, email: str) -> bool:
+        return is_own_address(email, self.own_mail_domains)
+
+    def _attachment_path(self, mail: ReceivedMail, attachment: ReceivedAttachment) -> Path:
+        return self.requests_folder / mail.id / attachment.stored_name
+
+    @staticmethod
+    def _mails_of(extraction: Extraction) -> list[ReceivedMail]:
+        return list(extraction.mails)

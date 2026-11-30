@@ -1,3 +1,5 @@
+import { offerEn } from "./offer";
+
 import type { app as englishApp } from "./en";
 
 export const app: typeof englishApp = {
@@ -18,6 +20,7 @@ export const app: typeof englishApp = {
     navigation: {
         playground: "Bac à sable",
         admin: "Admin",
+        offer: "Offre",
     },
     playground: {
         sectionLabel: "Bac à sable",
@@ -51,6 +54,7 @@ export const app: typeof englishApp = {
                 extraction: "Extraction",
                 retrieval: "Documents",
                 quote: "Offre",
+                calculation: "Calcul",
                 followUp: "Suivi",
             },
             emptyTitle: "Rien à afficher pour l'instant",
@@ -117,6 +121,29 @@ export const app: typeof englishApp = {
                 total: "Total",
             },
         },
+        calculation: {
+            description:
+                "Calcul ascendant par position de l'offre, comme dans le configurateur de produits de l'ERP : prix d'achat × facteurs = prix brut, moins le rabais = montant. Montants en CHF par pièce.",
+            loading: "Chargement du calcul…",
+            loadError: "Le calcul n'a pas pu être chargé.",
+            noData: "Aucun calcul n'est enregistré pour cette position.",
+            quantity: "{{quantity}} pce",
+            quotedPrice: "Prix de l'offre",
+            costPrice: "Prix de revient",
+            calculatedPrice: "Prix calculé",
+            margin: "Marge {{amount}} ({{percent}})",
+            perUnit: "Total par pièce",
+            listPrice: "Prix catalogue {{price}} moins {{discount}} % de rabais fournisseur",
+            flat: "Forfait, réparti sur la quantité",
+            columns: {
+                label: "Désignation",
+                purchasePrice: "PA",
+                factors: "Facteurs",
+                grossPrice: "Prix brut",
+                discount: "Rabais",
+                salesPrice: "Montant",
+            },
+        },
         quoteFeedback: {
             sectionLabel: "Offre",
             title: "Demander des modifications",
@@ -132,6 +159,7 @@ export const app: typeof englishApp = {
             adjust: "L'offre n'a pas pu être ajustée : {{detail}}",
         },
     },
+    offer: offerEn,
     admin: {
         modules: {
             title: "Modules",

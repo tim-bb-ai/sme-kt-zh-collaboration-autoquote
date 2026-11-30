@@ -42,6 +42,11 @@ export class ApiClient {
         return response.json();
     }
 
+    protected async patch<T>(path: string, body: unknown): Promise<T> {
+        const response = await this.request(path, { method: "PATCH", ...this.jsonBody(body) });
+        return response.json();
+    }
+
     protected async delete<T>(path: string): Promise<T> {
         const response = await this.request(path, { method: "DELETE" });
         return response.json();

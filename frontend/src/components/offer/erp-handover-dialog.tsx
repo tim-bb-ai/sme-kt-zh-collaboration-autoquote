@@ -1,0 +1,127 @@
+import { useEffect, useState } from "react";
+import type { FunctionComponent } from "react";
+import { useTranslation } from "react-i18next";
+import { LoaderCircle, TriangleAlert } from "lucide-react";
+import { cn } from "cn";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { formatChf, marginClassName } from "@/components/offer/fields";
+import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
+import { quoteDraftService } from "@/services/quote-draft";
+import type { HandoverCheck, HandoverPositionCheck } from "@/services/quote-draft";
+
+interface Props {
+    workspace: QuoteWorkspace;
+    onClose: () => void;
+}
+
+// "Ins enventa übernehmen": checks the quote first (customer number, prices, margin per position), shows what is missing or below
+// the minimum margin, and writes the handover package for the RPA robot only after the salesperson confirms (Bauplan Etappe 7).
+export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose }) => {
+    const { t } = useTranslation();
+    const { extraction, draft } = workspace;
+    const [check, setCheck] = useState<HandoverCheck | null>(null);
+    const [loadError, setLoadError] = useState<string | null>(null);
+    const [isSending, setIsSending] = useState(false);
+
+    useEffect(() => {
+        if (extraction === null) {
+            return;
+        }
+        quoteDraftService
+            .checkHandover(extraction.id)
+            .then(setCheck)
+            .catch((error: unknown) => setLoadError(error instanceof Error ? error.message : String(error)));
+    }, [extraction]);
+
+    const isBlocked = check !== null && check.blocking.length > 0;
+    const hasLowMargin = check !== null && check.low_margin.length > 0;
+
+    const confirm = async () => {
+        setIsSending(true);
+        const isDone = await workspace.handOver(hasLowMargin);
+        setIsSending(false);
+        if (isDone) {
+            onClose();
+        }
+    };
+
+    return (
+        <Dialog open onOpenChange={(isOpen) => !isOpen && onClose()}>
+            <DialogContent className="sm:max-w-[560px]">
+                <div className="flex flex-col gap-1.5">
+                    <DialogTitle>{t("offer.erp.title")}</DialogTitle>
+                    <DialogDescription>
+                        {draft !== null && t("offer.erp.summary", { number: draft.number || "–", count: draft.positions.length, total: formatChf(draft.total) })}
+                    </DialogDescription>
+                </div>
+
+                {check === null && loadError === null && (
+                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                        <LoaderCircle className="size-4 animate-spin" />
+                        {t("offer.erp.checking")}
+                    </div>
+                )}
+                {loadError !== null && <div className="rounded-md bg-bb-rot-25 px-3 py-2 text-sm">{t("offer.error", { message: loadError })}</div>}
+
+                {check !== null && (
+                    <div className="flex flex-col gap-3 text-sm">
+                        {isBlocked && (
+                            <div className="rounded-md bg-bb-rot-25 px-3 py-2">
+                                <div className="font-semibold">{t("offer.erp.blocked")}</div>
+                                <ul className="mt-1 list-disc pl-5">
+                                    {check.blocking.map((reason) => (
+                                        <li key={reason}>{reason}</li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                        {hasLowMargin && (
+                            <div className="rounded-md bg-bb-lachs-25 px-3 py-2">
+                                <div className="flex items-center gap-2 font-semibold">
+                                    <TriangleAlert className="size-4" />
+                                    {t("offer.erp.lowMargin", { percent: check.min_margin_percent })}
+                                </div>
+                                <PositionList items={check.low_margin} />
+                            </div>
+                        )}
+                        {check.unknown_margin.length > 0 && (
+                            <div className="rounded-md border border-border px-3 py-2 text-muted-foreground">
+                                <div>{t("offer.erp.unknownMargin")}</div>
+                                <PositionList items={check.unknown_margin} />
+                            </div>
+                        )}
+                        {!isBlocked && !hasLowMargin && <p>{t("offer.erp.ready")}</p>}
+                        {!isBlocked && <p className="text-xs text-muted-foreground">{t("offer.erp.packageHint")}</p>}
+                    </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
+                    <DialogClose asChild>
+                        <Button variant="text">{t("common.cancel")}</Button>
+                    </DialogClose>
+                    <Button disabled={check === null || isBlocked || isSending} onClick={() => void confirm()}>
+                        {isSending && <LoaderCircle className="animate-spin" />}
+                        {hasLowMargin && !isBlocked ? t("offer.erp.confirmAnyway") : t("offer.erp.confirm")}
+                    </Button>
+                </div>
+            </DialogContent>
+        </Dialog>
+    );
+};
+
+const PositionList: FunctionComponent<{ items: HandoverPositionCheck[] }> = ({ items }) => (
+    <ul className="mt-1.5 flex flex-col gap-1">
+        {items.map((item) => (
+            <li key={item.position_id} className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate">
+                    {item.line_number}. {item.title}
+                </span>
+                <span className="tabular-nums">{formatChf(item.unit_price)}</span>
+                <span className={cn("w-16 rounded px-1.5 text-right font-semibold text-ink tabular-nums", marginClassName(item.margin_percent))}>
+                    {item.margin_percent === null ? "–" : `${item.margin_percent.toFixed(1)} %`}
+                </span>
+            </li>
+        ))}
+    </ul>
+);

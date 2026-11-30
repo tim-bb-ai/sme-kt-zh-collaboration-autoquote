@@ -6,6 +6,7 @@ export const PipelineStages = {
     EXTRACTION: "extraction",
     RETRIEVAL: "retrieval",
     QUOTE: "quote",
+    CALCULATION: "calculation",
     FOLLOW_UP: "followUp",
 } as const;
 

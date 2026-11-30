@@ -1,3 +1,5 @@
+import { offerEn } from "./offer";
+
 export const app = {
     common: {
         loading: "Loading…",
@@ -16,6 +18,7 @@ export const app = {
     navigation: {
         playground: "Playground",
         admin: "Admin",
+        offer: "Quote",
     },
     playground: {
         sectionLabel: "Playground",
@@ -48,6 +51,7 @@ export const app = {
                 extraction: "Extraction",
                 retrieval: "Retrieval",
                 quote: "Quote",
+                calculation: "Calculation",
                 followUp: "Follow-up",
             },
             emptyTitle: "Nothing to show yet",
@@ -113,6 +117,29 @@ export const app = {
                 total: "Total",
             },
         },
+        calculation: {
+            description:
+                "Bottom-up calculation per quote line, as in the ERP product configurator: purchase price × factors = gross price, less discount = amount. Amounts in CHF per unit.",
+            loading: "Loading calculation…",
+            loadError: "The calculation could not be loaded.",
+            noData: "No calculation is stored for this line.",
+            quantity: "{{quantity}} pcs",
+            quotedPrice: "Quoted price",
+            costPrice: "Cost price",
+            calculatedPrice: "Calculated price",
+            margin: "Margin {{amount}} ({{percent}})",
+            perUnit: "Total per unit",
+            listPrice: "List price {{price}} less {{discount}} % supplier discount",
+            flat: "Flat amount, spread over the quantity",
+            columns: {
+                label: "Description",
+                purchasePrice: "Cost",
+                factors: "Factors",
+                grossPrice: "Gross price",
+                discount: "Discount",
+                salesPrice: "Amount",
+            },
+        },
         quoteFeedback: {
             sectionLabel: "Quote",
             title: "Request changes",
@@ -128,6 +155,7 @@ export const app = {
             adjust: "The quote could not be adjusted: {{detail}}",
         },
     },
+    offer: offerEn,
     admin: {
         modules: {
             title: "Modules",

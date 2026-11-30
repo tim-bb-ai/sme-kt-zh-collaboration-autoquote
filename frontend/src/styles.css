@@ -57,6 +57,25 @@ body {
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+/* bb CI brand colours (design system «bb CI»), used by the one-screen quote view. Text on them is always black. */
+@theme {
+    --color-bb-blau: #6ec4c6;
+    --color-bb-blau-25: #e1f1f2;
+    --color-bb-gruen: #b8e582;
+    --color-bb-gruen-50: #ddeac4;
+    --color-bb-gruen-25: #eff5e3;
+    --color-bb-gelb: #ffde14;
+    --color-bb-gelb-50: #ffeea4;
+    --color-bb-gelb-25: #fff7d4;
+    --color-bb-lachs: #f7b17b;
+    --color-bb-lachs-50: #fcdabe;
+    --color-bb-lachs-25: #feeddf;
+    --color-bb-rot: #ee7376;
+    --color-bb-rot-25: #fce0dd;
+    --color-bb-grau-hell: #b9b9b9;
+    --color-bb-grau-dunkel: #4b4b4b;
+}
+
 /* SDSC design system: lavender-grey background, 4px radius. The brand colours (--primary, --ink) and the optional brand font
    (--brand-font) come from branding/branding.json. */
 :root {

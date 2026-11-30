@@ -38,6 +38,13 @@ class JSONFileStore[RecordT: BaseModel]:
             self.records.pop(record_id, None)
         self._save()
 
+    # Many changes written to the file once.
+    def save_records(self, records: dict[str, RecordT], deleted_ids: list[str]) -> None:
+        self.records.update(records)
+        for record_id in deleted_ids:
+            self.records.pop(record_id, None)
+        self._save()
+
     def _load(self) -> dict[str, RecordT]:
         if not self.json_file_path.exists():
             return {}

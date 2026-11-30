@@ -1,0 +1,279 @@
+import asyncio
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+from loguru import logger
+
+from auto_quote.errors import ConfigurationFileError
+from auto_quote.models.product import Product, ProductDatabase, ProductInput
+from auto_quote.models.quote_calculation import CalculatedComponent
+from auto_quote.onlineshop.catalogue import build_shop_product, format_finishings, is_shop_product
+from auto_quote.onlineshop.live import LiveShopPrices
+from auto_quote.onlineshop.models import ImportedShopFile, ShopArticle, ShopConfig, ShopImportResult, ShopIndex, ShopVariant
+from auto_quote.onlineshop.pricing import ShopPricing, price_configuration
+from auto_quote.onlineshop.reader import read_shop_export
+from auto_quote.onlineshop.search import (
+    ShopArticleInfo,
+    ShopArticleOptions,
+    ShopSearch,
+    ShopSearchResult,
+    article_info,
+    article_options,
+    supplier_number,
+)
+from auto_quote.price_lists.calculation import calculate_components
+from auto_quote.price_lists.catalogue import is_price_list_product
+from auto_quote.utils.product_reference import normalize_product_reference
+
+
+# The newest file of each kind in the export folder is imported.
+PRODUCT_EXPORT_PATTERN = "export_RPA_Produkt_Export*.json"
+TECHNIQUES_PATTERN = "Drucktechniken*.csv"
+FINISHING_SEPARATOR = "+"
+FINISHING_TEXT_PREFIX = "Veredelung: "
+_ARTICLE_NUMBER = re.compile(r"[^0-9a-z]")
+_WORD = re.compile(r"[\wäöüÄÖÜ]+")
+
+
+@dataclass
+class ShopLineCalculation:
+    components: list[CalculatedComponent]
+    note: str
+    cost_complete: bool
+
+
+class OnlineshopController:
+    """Turns the online shop export into the product catalogue and prices quote lines as the shop's configurator does.
+
+    Shop articles are quoted at the price a customer gets when configuring the article with its finishing in the shop (article tier
+    price, print price per position, one-off costs and handling per position), rounded as the ShopConfig says. Articles that are not in
+    the shop are priced from the supplier price lists (see PriceListController)."""
+
+    def __init__(self, product_database: ProductDatabase, source_folder: Path | None, data_file: Path, config_file: Path):
+        self.product_database = product_database
+        self.source_folder = source_folder
+        self.data_file = data_file
+        self.config_file = config_file
+        self._index: ShopIndex | None = None
+        self._index_mtime: float | None = None
+        self._covered: set[str] = set()
+        self._live: LiveShopPrices | None = None
+        self._search: ShopSearch | None = None
+        self._supplier_name_index: ShopIndex | None = None
+        self._supplier_name_cache: dict[str, str] = {}
+
+    async def import_shop(self) -> ShopImportResult:
+        product_file = self._newest(PRODUCT_EXPORT_PATTERN)
+        techniques_file = self._newest(TECHNIQUES_PATTERN)
+        logger.info(f"Importing online shop export {product_file.name} with {techniques_file.name}")
+        export = await asyncio.to_thread(read_shop_export, product_file, techniques_file)
+        index = export.index
+
+        existing = {
+            normalize_product_reference(product.product_reference): product for product in await self.product_database.get_products()
+        }
+        created: list[ProductInput] = []
+        updated: dict[str, ProductInput] = {}
+        kept = 0
+        seen = set()
+        for sku, article in index.articles.items():
+            key = normalize_product_reference(sku)
+            seen.add(key)
+            product_input = build_shop_product(article, export.texts[sku], product_file.name)
+            product = existing.get(key)
+            if product is None:
+                created.append(product_input)
+            elif is_shop_product(product.spec):
+                updated[product.id] = product_input
+            else:
+                # Entered by hand (e.g. a test article with an agreed text): kept, but still priced from the shop.
+                kept += 1
+        removed = [product.id for key, product in existing.items() if is_shop_product(product.spec) and key not in seen]
+        await self.product_database.apply_product_changes(created=created, updated=updated, deleted=removed)
+        await asyncio.to_thread(self._save, index)
+        self.get_config()
+        return ShopImportResult(
+            files=[
+                ImportedShopFile(file_name=product_file.name, records=export.records),
+                ImportedShopFile(file_name=techniques_file.name, records=len(index.techniques)),
+            ],
+            articles=len(index.articles),
+            variants=sum(len(article.variants) for article in index.articles.values()),
+            techniques=len(index.techniques),
+            created_products=len(created),
+            updated_products=len(updated),
+            kept_products=kept,
+            removed_products=len(removed),
+            warnings=export.warnings,
+        )
+
+    def get_index(self) -> ShopIndex:
+        if not self.data_file.is_file():
+            return ShopIndex()
+        mtime = self.data_file.stat().st_mtime
+        if self._index is None or self._index_mtime != mtime:
+            self._index = ShopIndex.model_validate_json(self.data_file.read_bytes())
+            self._index_mtime = mtime
+            self._covered = {key for article in self._index.articles.values() if (key := _supplier_article_key(article.supplier_id))}
+        return self._index
+
+    # Search by words for the salesperson and for alternatives; the words are built once per shop index (about a second).
+    async def search(self, query: str, quantity: float, limit: int, exclude: set[str] | None = None) -> list[ShopSearchResult]:
+        return (await self._get_search()).search(query, quantity, limit, exclude)
+
+    async def similar(self, product_reference: str, quantity: float, limit: int) -> list[ShopSearchResult]:
+        return (await self._get_search()).similar(product_reference.strip(), quantity, limit)
+
+    async def _get_search(self) -> ShopSearch:
+        index = self.get_index()
+        if self._search is None or self._search.index is not index:
+            products = {product.product_reference: product for product in await self.product_database.get_products()}
+            self._search = await asyncio.to_thread(ShopSearch, index, products)
+        return self._search
+
+    # Read on every use, so a changed rounding or exchange rate applies without restarting; written with the defaults if missing.
+    def get_config(self) -> ShopConfig:
+        if not self.config_file.is_file():
+            self.config_file.parent.mkdir(parents=True, exist_ok=True)
+            self.config_file.write_text(json.dumps(ShopConfig().model_dump(mode="json"), ensure_ascii=False, indent=2), encoding="utf-8")
+            return ShopConfig()
+        return ShopConfig.model_validate_json(self.config_file.read_text(encoding="utf-8"))
+
+    def find_article(self, product_reference: str) -> ShopArticle | None:
+        return self.get_index().articles.get(product_reference.strip())
+
+    def is_shop_article(self, product: Product) -> bool:
+        return self.find_article(product.product_reference) is not None
+
+    # A product of a supplier price list that is also in the shop: the shop article is quoted instead.
+    def covers_price_list_product(self, product: Product) -> bool:
+        if not is_price_list_product(product.spec):
+            return False
+        self.get_index()
+        supplier = product.spec.get("Lieferant", "").split(" ")[0]
+        numbers = [part.strip().split(" ")[-1] for part in product.spec.get("Lieferanten-Artikelnummern", "").split(";") if part.strip()]
+        return any(_supplier_article_key(f"{supplier}_{number}") in self._covered for number in numbers)
+
+    def article_options(self, product_reference: str) -> ShopArticleOptions | None:
+        article = self.find_article(product_reference)
+        return article_options(article, self.get_index()) if article is not None else None
+
+    # Master data and variants for the P-Konfig, with the variant the details and colour of the position choose.
+    def article_info(self, product_reference: str, variant_text: str) -> ShopArticleInfo | None:
+        article = self.find_article(product_reference)
+        if article is None:
+            return None
+        return article_info(article, _choose_variant(article, variant_text), self._supplier_names().get(supplier_number(article), ""))
+
+    # Supplier names by supplier number, from the print techniques (the article export only has the number).
+    def _supplier_names(self) -> dict[str, str]:
+        index = self.get_index()
+        if self._supplier_name_index is not index:
+            counts: dict[str, Counter[str]] = {}
+            for code, technique in index.techniques.items():
+                if technique.supplier.strip():
+                    counts.setdefault(code.split("_")[0], Counter())[technique.supplier.strip()] += 1
+            self._supplier_name_cache = {number: _supplier_label(names.most_common(1)[0][0]) for number, names in counts.items()}
+            self._supplier_name_index = index
+        return self._supplier_name_cache
+
+    # The finishing as a line of the quote text, e.g. "Veredelung: Tampondruck, 1-seitig, 1-farbig"; empty without a known technique.
+    def finishing_text(self, finishing: str, finishing_sides: int) -> str:
+        techniques = self.get_index().techniques
+        counts: dict[str, int] = {}
+        for code in _technique_codes(finishing, finishing_sides):
+            if code in techniques:
+                counts[code] = counts.get(code, 0) + 1
+        parts = [techniques[code].label + (f", {count} Positionen" if count > 1 else "") for code, count in counts.items()]
+        return f"{FINISHING_TEXT_PREFIX}{' + '.join(parts)}" if parts else ""
+
+    def finishing_options(self, product_reference: str) -> str:
+        article = self.find_article(product_reference)
+        return format_finishings(article, self.get_index()) if article is not None else ""
+
+    def price(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str = "") -> float | None:
+        pricing = self._price(product_reference, quantity, finishing, finishing_sides, details)
+        return pricing.unit_price if pricing is not None else None
+
+    def calculate(
+        self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str = ""
+    ) -> ShopLineCalculation | None:
+        pricing = self._price(product_reference, quantity, finishing, finishing_sides, details)
+        if pricing is None:
+            return None
+        note = "; ".join(pricing.notes)
+        if not pricing.cost_complete:
+            note += "; Einkaufspreis in Fremdwährung ohne Kurs (exchange_rates in der Shop-Konfiguration), DB nicht berechenbar"
+        return ShopLineCalculation(
+            components=calculate_components(pricing.components, quantity), note=note, cost_complete=pricing.cost_complete
+        )
+
+    def _price(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str) -> ShopPricing | None:
+        article = self.find_article(product_reference)
+        if article is None:
+            return None
+        variant = _choose_variant(article, details)
+        config = self.get_config()
+        live = self._live_prices(config).get(article, variant, config.live_cache_minutes) if config.live_prices else None
+        return price_configuration(
+            self.get_index(), config, article, variant, quantity, _technique_codes(finishing, finishing_sides), live=live
+        )
+
+    def _live_prices(self, config: ShopConfig) -> LiveShopPrices:
+        if self._live is None or self._live.base_url != config.shop_url.rstrip("/"):
+            self._live = LiveShopPrices(config.shop_url, product_id_file=self.data_file.parent / "shop_product_ids.json")
+        return self._live
+
+    def _newest(self, pattern: str) -> Path:
+        if self.source_folder is None or not self.source_folder.is_dir():
+            raise ConfigurationFileError(f"Online shop export folder not found: {self.source_folder} (set ONLINESHOP_EXPORT_FOLDER)")
+        files = sorted(self.source_folder.glob(pattern), key=lambda path: path.stat().st_mtime)
+        if not files:
+            raise ConfigurationFileError(f"No file {pattern} in {self.source_folder}")
+        return files[-1]
+
+    def _save(self, index: ShopIndex) -> None:
+        self.data_file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.data_file.with_suffix(".tmp")
+        temporary.write_text(index.model_dump_json(), encoding="utf-8")
+        temporary.replace(self.data_file)
+
+
+# "1238_tampondruck_r2_1" with 2 sides is the same technique on two positions; "a+b" are two positions with different techniques.
+def _technique_codes(finishing: str, finishing_sides: int) -> list[str]:
+    codes = [code.strip() for code in finishing.split(FINISHING_SEPARATOR) if code.strip()]
+    if len(codes) == 1 and finishing_sides > 1:
+        return codes * finishing_sides
+    return codes
+
+
+# The variant whose colour the line names (e.g. "Farben: Rot" in the details), else the variant with the most common prices. Colours
+# of several words ("Navy blau", "Dusty Rose") must appear as a whole; the longest named colour wins ("Dunkelblau" over "Blau").
+def _choose_variant(article: ShopArticle, text: str) -> ShopVariant:
+    words = f" {' '.join(_WORD.findall(text.casefold()))} "
+    main = next(variant for variant in article.variants if variant.sku == article.main_variant)
+    named = [variant for variant in article.variants if _colour_phrase(variant.colour) and f" {_colour_phrase(variant.colour)} " in words]
+    if not named:
+        return main
+    longest = max(len(_colour_phrase(variant.colour)) for variant in named)
+    named = [variant for variant in named if len(_colour_phrase(variant.colour)) == longest]
+    return main if main in named else named[0]
+
+
+# "toppoint" -> "Toppoint"; names written properly ("SIGG Switzerland Bottles AG") stay as they are.
+def _supplier_label(name: str) -> str:
+    return name[:1].upper() + name[1:] if name.islower() else name
+
+
+def _colour_phrase(colour: str) -> str:
+    return " ".join(_WORD.findall(colour.casefold()))
+
+
+# Supplier and article number compared without separators and trailing zeros: shop "1238_1_3703_00" and list "1238", "1.3703".
+def _supplier_article_key(supplier_id: str) -> str:
+    supplier, _, number = supplier_id.partition("_")
+    digits = _ARTICLE_NUMBER.sub("", number.casefold()).rstrip("0")
+    return f"{supplier}|{digits}" if supplier and digits else ""

@@ -1,6 +1,9 @@
 from datetime import date
 
+from loguru import logger
 from pydantic import BaseModel
+
+from auto_quote.models.quote import QuoteLanguage
 
 
 # A quote template reproduces a company's own quote layout: fixed texts, header and footer images, fonts, lines and positions.
@@ -57,7 +60,7 @@ class TemplateTest(BaseModel):
 
 
 class TemplateNumbering(BaseModel):
-    # The next quote number is kept in this file, relative to the template folder; it starts at start.
+    # The date and count of the last quote number are kept in this file, relative to the template folder; each day's count starts at start.
     counter_file: str = "quote_numbers.json"
     start: int = 1
 
@@ -134,6 +137,29 @@ class TemplateLayout(BaseModel):
     next_page_table_header_top: float = 59.2
 
 
+GERMAN_MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+
+
+# The fixed texts of the template in another language (e.g. English for a customer abroad); a text left out stays as in the template.
+# The positions, title and salutation are translated by the model (see TranslationController), the amounts stay in CHF.
+class TemplateTranslation(BaseModel):
+    place: str | None = None
+    date_format: str | None = None
+    month_names: list[str] | None = None
+    title_format: str | None = None
+    page_label: str | None = None
+    page_format: str | None = None
+    info_left: list[TemplateInfoBlock] | None = None
+    info_right: TemplateInfoBlock | None = None
+    intro: list[str] | None = None
+    columns: TemplateColumns | None = None
+    notice: str | None = None
+    conditions: list[str] | None = None
+    closing: str | None = None
+    greeting: list[str] | None = None
+    signature: str | None = None
+
+
 class QuoteTemplate(BaseModel):
     fonts: TemplateFonts
     sizes: TemplateTextSizes = TemplateTextSizes()
@@ -142,6 +168,11 @@ class QuoteTemplate(BaseModel):
     header_image: str | None = None
     footer_image: str | None = None
     place: str
+    # Language of the texts below; the quote of a customer abroad uses translations (see TemplateTranslation).
+    language: QuoteLanguage = QuoteLanguage.GERMAN
+    # Fields: {place}, {day}, {month} (from month_names), {month_number}, {year}
+    date_format: str = "{place}, {day}. {month} {year}"
+    month_names: list[str] = GERMAN_MONTHS
     # Fields: {number}, {title}
     title_format: str = "{title}"
     page_label: str = "Seite"
@@ -160,6 +191,10 @@ class QuoteTemplate(BaseModel):
     signature: str = ""
     # Lines without a price (e.g. "Drucknebenkosten inklusive") show no price and no amount instead of 0.00.
     blank_zero_prices: bool = True
+    # Order of the lines: a line whose reference starts with one of these prefixes comes after all other lines, in the order of the
+    # prefixes (e.g. ancillary costs, then postage). All other lines, catalogue products and lines without a reference alike, come
+    # first and keep the order the model gave them.
+    closing_line_prefixes: list[str] = []
     numbering: TemplateNumbering = TemplateNumbering()
     # CSV (semicolon separated, UTF-8), one row per contact person, relative to the template folder. Columns: firma, strasse,
     # plz_ort, and for the contact anrede, vorname, nachname. The address and, for a known contact, the salutation come from it.
@@ -167,4 +202,19 @@ class QuoteTemplate(BaseModel):
     # Fields: the columns of the customer file. Used when the contact of the request is found in the customer file.
     contact_format: str = "{anrede} {vorname} {nachname}"
     salutation_format: str = "Guten Tag {anrede} {nachname}"
+    # Mail domains of the company itself: a mail from such an address was forwarded or typed in by a salesperson, so its sender is
+    # not the customer (no customer e-mail, no reply address).
+    own_mail_domains: list[str] = []
     test: TemplateTest = TemplateTest()
+    translations: dict[QuoteLanguage, TemplateTranslation] = {}
+
+    # The template with its fixed texts in the given language; without a translation for it the texts stay as they are.
+    def for_language(self, language: QuoteLanguage) -> QuoteTemplate:
+        if language == self.language:
+            return self
+        translation = self.translations.get(language)
+        if translation is None:
+            logger.warning(f"The quote template has no {language} texts; the quote is printed with the {self.language} texts")
+            return self
+        update = translation.model_dump(exclude_none=True)
+        return QuoteTemplate.model_validate({**self.model_dump(), **update, "language": language, "translations": {}})

@@ -1,3 +1,5 @@
+import { offerDe } from "./offer";
+
 import type { app as englishApp } from "./en";
 
 export const app: typeof englishApp = {
@@ -18,6 +20,7 @@ export const app: typeof englishApp = {
     navigation: {
         playground: "Testbereich",
         admin: "Admin",
+        offer: "Offerte",
     },
     playground: {
         sectionLabel: "Testbereich",
@@ -51,6 +54,7 @@ export const app: typeof englishApp = {
                 extraction: "Extraktion",
                 retrieval: "Dokumente",
                 quote: "Offerte",
+                calculation: "Kalkulation",
                 followUp: "Antwort",
             },
             emptyTitle: "Noch nichts anzuzeigen",
@@ -116,6 +120,29 @@ export const app: typeof englishApp = {
                 total: "Total",
             },
         },
+        calculation: {
+            description:
+                "Bottom-up-Kalkulation pro Offertposition wie im ERP-Produktkonfigurator: Einkaufspreis × Faktoren = Brutto-VP, abzüglich Rabatt = Betrag. Beträge in CHF pro Stück.",
+            loading: "Kalkulation wird geladen…",
+            loadError: "Die Kalkulation konnte nicht geladen werden.",
+            noData: "Für diese Position ist keine Kalkulation hinterlegt.",
+            quantity: "{{quantity}} Stk.",
+            quotedPrice: "VK Offerte",
+            costPrice: "Einstandspreis",
+            calculatedPrice: "VK kalkuliert",
+            margin: "DB {{amount}} ({{percent}})",
+            perUnit: "Total pro Stück",
+            listPrice: "Listenpreis {{price}} abzüglich {{discount}} % Lieferantenrabatt",
+            flat: "Pauschal, auf die Menge verteilt",
+            columns: {
+                label: "Bezeichnung",
+                purchasePrice: "EK",
+                factors: "Faktoren",
+                grossPrice: "Brutto-VP",
+                discount: "Rabatt",
+                salesPrice: "Betrag",
+            },
+        },
         quoteFeedback: {
             sectionLabel: "Offerte",
             title: "Änderungen anfragen",
@@ -131,6 +158,7 @@ export const app: typeof englishApp = {
             adjust: "Die Offerte konnte nicht angepasst werden: {{detail}}",
         },
     },
+    offer: offerDe,
     admin: {
         modules: {
             title: "Module",

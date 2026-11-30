@@ -20,6 +20,9 @@ export const Header: FunctionComponent = () => {
                     <Link to="/" activeOptions={{ exact: true }} className={NAV_LINK_CLASS_NAME}>
                         {t("navigation.playground")}
                     </Link>
+                    <Link to="/offerte" className={NAV_LINK_CLASS_NAME}>
+                        {t("navigation.offer")}
+                    </Link>
                     <Link to="/admin" className={NAV_LINK_CLASS_NAME}>
                         {t("navigation.admin")}
                     </Link>

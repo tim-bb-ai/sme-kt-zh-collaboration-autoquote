@@ -46,3 +46,8 @@ class ProductDatabase(ABC):
     @abstractmethod
     async def delete_products(self, product_ids: list[str]) -> None:
         pass
+
+    # Creates, updates (by product id) and deletes many products at once, e.g. when a whole shop export is imported.
+    @abstractmethod
+    async def apply_product_changes(self, created: list[ProductInput], updated: dict[str, ProductInput], deleted: list[str]) -> None:
+        pass

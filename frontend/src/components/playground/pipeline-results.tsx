@@ -6,11 +6,12 @@ import { PipelineStages, PipelineStepTabs } from "@/components/playground/pipeli
 import type { PipelineStage } from "@/components/playground/pipeline-step-tabs";
 import { useExtraction } from "@/hooks/useExtraction";
 import { getLatestQuote } from "@/lib/extraction";
+import { QuoteCalculationPanel } from "@/components/playground/quote-calculation";
 import { QuoteSummary } from "@/components/playground/quote-summary";
 import { RetrievalResults } from "@/components/playground/retrieval-results";
 import type { Extraction } from "@/services/extraction";
 
-const QUOTE_STAGES: PipelineStage[] = [PipelineStages.EXTRACTION, PipelineStages.RETRIEVAL, PipelineStages.QUOTE, PipelineStages.FOLLOW_UP];
+const QUOTE_STAGES: PipelineStage[] = [PipelineStages.EXTRACTION, PipelineStages.RETRIEVAL, PipelineStages.QUOTE, PipelineStages.CALCULATION, PipelineStages.FOLLOW_UP];
 const MISSING_INFORMATION_STAGES: PipelineStage[] = [PipelineStages.EXTRACTION, PipelineStages.FOLLOW_UP];
 
 interface Props {
@@ -35,6 +36,7 @@ export const PipelineResults: FunctionComponent<Props> = (props: Props) => {
             {activeStage === PipelineStages.EXTRACTION && <ExtractionResults extraction={extraction} onNext={() => setActiveStage(nextStage)} />}
             {activeStage === PipelineStages.RETRIEVAL && <RetrievalResults similarDocuments={extraction.similar_documents} />}
             {activeStage === PipelineStages.QUOTE && quote !== null && <QuoteSummary quote={quote} />}
+            {activeStage === PipelineStages.CALCULATION && quote !== null && <QuoteCalculationPanel key={extraction.update_timestamp} extractionId={extraction.id} />}
             {activeStage === PipelineStages.FOLLOW_UP && <FollowUpPanel extraction={extraction} email={email} onEmailChange={setEmail} />}
         </>
     );

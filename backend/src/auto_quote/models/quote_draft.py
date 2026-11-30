@@ -1,0 +1,262 @@
+from enum import StrEnum
+
+from pydantic import BaseModel, Field, computed_field
+
+from auto_quote.models.quote import Quote, QuoteLanguage, QuoteLine, QuoteLineType
+from auto_quote.models.quote_calculation import LineCalculation
+from auto_quote.onlineshop.search import ShopArticleInfo, ShopSearchResult
+
+
+# A quote draft is the quote the salesperson works on in the one-screen view: every position can be edited directly, without asking
+# the model. It starts as a copy of the model's quote and is the quote printed and mailed from then on (see Extraction.draft).
+
+PRICE_DECIMALS = 2
+
+
+class PositionSource(StrEnum):
+    # An article of the online shop, priced as the shop's configurator does.
+    SHOP = "shop"
+    # A product of the catalogue or of a supplier price list.
+    CATALOGUE = "catalogue"
+    # A supplier article entered by its URL and price screenshots (step 2 of the new view).
+    URL = "url"
+    # A position from a supplier's offer, PDF or Excel (step 3 of the new view).
+    SUPPLIER_OFFER = "supplier_offer"
+    # A line without an article, e.g. ancillary costs or postage, or a position typed in by hand.
+    MANUAL = "manual"
+
+
+class ReviewKind(StrEnum):
+    # A product of the request that is not in the shop or catalogue; suggestions are shop articles that come close.
+    MISSING_PRODUCT = "missing_product"
+    # The model did not want to guess and asks the salesperson.
+    QUESTION_FOR_SALES = "question_for_sales"
+    # A question of the customer to answer in the reply (e.g. price tiers, delivery time).
+    CUSTOMER_QUESTION = "customer_question"
+    # A further mail of the customer came after the quote was made; the positions may need a change.
+    NEW_MAIL = "new_mail"
+
+
+# One point of the "Zu prüfen" list of the one-screen view. It stays until the salesperson marks it done (or takes a suggestion).
+class ReviewItem(BaseModel):
+    id: str
+    kind: ReviewKind
+    text: str
+    quantity: float = 0
+    suggestions: list[ShopSearchResult] = []
+    resolved: bool = False
+
+
+class DraftCustomer(BaseModel):
+    # The customer number of the ERP; typed in by hand for now (Tim, 30.11.2026), needed before the quote goes to the ERP.
+    number: str = ""
+    company: str = ""
+    contact: str = ""
+    # The salutation line of the letter, e.g. "Guten Tag Herr Muster".
+    salutation: str = ""
+    street: str = ""
+    postal_city: str = ""
+    email: str = ""
+    phone: str = ""
+
+
+class DraftPosition(BaseModel):
+    id: str
+    source: PositionSource
+    type: QuoteLineType
+    product_reference: str | None = None
+    description: str
+    # Customer-specific addition printed below the description, e.g. the finishing.
+    details: str = ""
+    quantity: float
+    unit: str = ""
+    # Colour of the article; chooses the variant for the price. Not printed yet (the printed colour line is still open).
+    color: str = ""
+    finishing: str = ""
+    finishing_sides: int = 0
+    # Unit price from the calculation (shop formula, price list, or the price the line came with); None when it cannot be calculated.
+    formula_price: float | None = None
+    # Unit price set by the salesperson; when set it wins over the formula price.
+    manual_price: float | None = None
+    # File name of the image shown for the position (upload follows with the new view).
+    image: str = ""
+    # Where the position or a value of it comes from, shown to the salesperson, e.g. "Onlineshop, Live-Preis".
+    note: str = ""
+    # A closing line (ancillary costs, postage; see QuoteTemplate.closing_line_prefixes), shown as a short row after the positions.
+    closing: bool = False
+
+    @computed_field
+    @property
+    def unit_price(self) -> float:
+        price = self.manual_price if self.manual_price is not None else self.formula_price
+        return round(price or 0.0, PRICE_DECIMALS)
+
+    @computed_field
+    @property
+    def total(self) -> float:
+        return round(self.unit_price * self.quantity, PRICE_DECIMALS)
+
+    # The text that picks the variant of a shop article (see OnlineshopController._choose_variant): details and colour.
+    @property
+    def variant_text(self) -> str:
+        return " ".join(text for text in (self.details, self.color) if text.strip())
+
+    def to_quote_line(self) -> QuoteLine:
+        return QuoteLine(
+            type=self.type,
+            product_reference=self.product_reference,
+            description=self.description,
+            quantity=self.quantity,
+            unit=self.unit,
+            unit_price=self.unit_price,
+            total=self.total,
+            details=self.details,
+            finishing=self.finishing,
+            finishing_sides=self.finishing_sides,
+        )
+
+
+# What the draft keeps of a handover to the ERP, shown in the view ("übergeben am …"); see models/erp_handover.py.
+class HandoverRecord(BaseModel):
+    created_at: str
+    folder: str
+    quote_number: str
+    total: float
+    # Positions handed over although their margin is below the minimum (line numbers and titles).
+    low_margin_confirmed: list[str] = []
+
+
+class QuoteDraft(BaseModel):
+    number: str = ""
+    customer: DraftCustomer = DraftCustomer()
+    # Name of the customer as the model read it from the request (Quote.customer).
+    customer_name: str = ""
+    title: str = ""
+    scope_of_work: str = ""
+    terms: str = ""
+    # Language of the customer documents (PDF, reply mail). The texts of the draft stay German, the language the salespeople work in.
+    language: QuoteLanguage = QuoteLanguage.GERMAN
+    positions: list[DraftPosition] = []
+    # Texts of the customer documents already translated by the model, per language: German text to translated text (TranslationController).
+    translations: dict[QuoteLanguage, dict[str, str]] = {}
+    review_items: list[ReviewItem] = []
+    # Handovers to the ERP (enventa), oldest first; each is a folder the RPA robot reads (see ErpHandoverController).
+    erp_handovers: list[HandoverRecord] = []
+    # Set when the model adjusted the quote after the draft was made: the draft is made again from the adjusted quote the next time it
+    # is asked for, keeping what only the salesperson knows (customer number, e-mail, phone).
+    outdated: bool = False
+    update_timestamp: int = 0
+
+    @computed_field
+    @property
+    def total(self) -> float:
+        return round(sum(position.total for position in self.positions), PRICE_DECIMALS)
+
+    # Positions with neither a formula nor a manual price (unknown article, free line without price); they print at 0 until a price is set.
+    @computed_field
+    @property
+    def positions_without_price(self) -> list[str]:
+        return [position.id for position in self.positions if position.formula_price is None and position.manual_price is None]
+
+    def to_quote(self) -> Quote:
+        lines = [position.to_quote_line() for position in self.positions]
+        customer = self.customer
+        address = [customer.company, customer.contact, customer.street, customer.postal_city]
+        return Quote(
+            customer=self.customer_name,
+            title=self.title,
+            scope_of_work=self.scope_of_work,
+            terms=self.terms,
+            lines=lines,
+            total=round(sum(line.total for line in lines), PRICE_DECIMALS),
+            language=self.language,
+            company=customer.company,
+            contact=customer.contact,
+            salutation=customer.salutation,
+            number=self.number,
+            address=[line.strip() for line in address if line and line.strip()],
+        )
+
+
+# Inputs of the draft endpoints. A field left out (None) stays as it is; manual_price is cleared with clear_manual_price.
+
+
+class DraftCustomerUpdate(BaseModel):
+    number: str | None = None
+    company: str | None = None
+    contact: str | None = None
+    salutation: str | None = None
+    street: str | None = None
+    postal_city: str | None = None
+    email: str | None = None
+    phone: str | None = None
+
+
+class QuoteDraftUpdate(BaseModel):
+    customer: DraftCustomerUpdate | None = None
+    title: str | None = None
+    scope_of_work: str | None = None
+    terms: str | None = None
+    language: QuoteLanguage | None = None
+
+
+class DraftPositionInput(BaseModel):
+    source: PositionSource = PositionSource.MANUAL
+    product_reference: str | None = None
+    description: str = ""
+    details: str = ""
+    quantity: float = Field(default=1, gt=0)
+    unit: str = ""
+    color: str = ""
+    finishing: str = ""
+    finishing_sides: int = Field(default=0, ge=0)
+    manual_price: float | None = Field(default=None, ge=0)
+    image: str = ""
+    # Index in the list of positions; None adds the position before the closing lines (ancillary costs, postage).
+    index: int | None = Field(default=None, ge=0)
+    # The review item the position answers (e.g. a suggestion taken for a missing product); it is marked done.
+    review_item_id: str | None = None
+
+
+class DraftPositionUpdate(BaseModel):
+    product_reference: str | None = None
+    description: str | None = None
+    details: str | None = None
+    quantity: float | None = Field(default=None, gt=0)
+    unit: str | None = None
+    color: str | None = None
+    finishing: str | None = None
+    finishing_sides: int | None = Field(default=None, ge=0)
+    manual_price: float | None = Field(default=None, ge=0)
+    clear_manual_price: bool = False
+    image: str | None = None
+
+
+# Values the P-Konfig tries out for a position without saving it; None keeps the value of the position.
+class PositionConfigurationRequest(BaseModel):
+    color: str | None = None
+    quantity: float | None = Field(default=None, gt=0)
+    finishing: str | None = None
+    finishing_sides: int | None = Field(default=None, ge=0)
+
+
+# What the P-Konfig shows for a position. It holds purchase prices and goes to the salesperson's screen only, never into the PDF, the
+# reply mail or the model.
+class PositionConfiguration(BaseModel):
+    # The position with the tried values and their formula price.
+    position: DraftPosition
+    # None for a position without article; has_data False when the article has no purchase prices.
+    calculation: LineCalculation | None = None
+    # Master data of a shop article; None for other articles.
+    article: ShopArticleInfo | None = None
+    # «Neu generieren»: the article text with the chosen colour, and the details with the chosen finishing.
+    suggested_description: str = ""
+    suggested_details: str = ""
+
+
+class ReviewItemUpdate(BaseModel):
+    resolved: bool
+
+
+class DraftPositionOrder(BaseModel):
+    position_ids: list[str]

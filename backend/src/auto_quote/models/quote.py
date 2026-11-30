@@ -28,6 +28,16 @@ class QuoteLine(BaseModel):
     total: float
     # Customer-specific addition printed below the catalogue description, e.g. the finishing.
     details: str = ""
+    # Finishing chosen for an article priced from a supplier price list (id of the supplier's finishing option) and the printed sides;
+    # kept so the calculation of the line can be shown again. Empty for other lines.
+    finishing: str = ""
+    finishing_sides: int = 0
+
+
+# A product the customer asks for that is not in the catalogue; the salesperson looks for it (see QuoteDraft.review_items).
+class MissingProduct(BaseModel):
+    description: str
+    quantity: float = 0
 
 
 class Quote(BaseModel):
@@ -45,3 +55,6 @@ class Quote(BaseModel):
     salutation: str = ""
     number: str = ""
     address: list[str] = []
+    # Not printed: what the model could not put in the quote, for the salesperson.
+    missing_products: list[MissingProduct] = []
+    questions_for_sales: list[str] = []

@@ -1,0 +1,312 @@
+from dataclasses import dataclass, field
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
+
+from auto_quote.models.quote_calculation import CalculationComponent, ComponentGroup
+from auto_quote.onlineshop.live import LivePrices
+from auto_quote.onlineshop.models import PriceTier, PrintPosition, RoundingMode, ShopArticle, ShopConfig, ShopIndex, ShopVariant
+from auto_quote.price_lists.calculation import decimal, round_cent
+
+
+# The price the shop's configurator shows, checked against bbtrading.ch (Climber 85, 100, 137 and 2500 pieces, two positions;
+# insulated bottle with laser engraving; compass and bag with handling fees):
+#   total = quantity × (article price + print price of every position) + one-off costs of every position + handling of every position
+# The article and print prices are the tiers whose "from" quantity is reached (the shop's "from", not "from_calculated"); one-off
+# costs (setup_sales) and the handling fee are charged once per print position. The shop shows total / quantity, rounded to the cent;
+# the quote rounds the price per piece by the ShopConfig (bb includes the one-off costs in the price per piece).
+# With live prices (see live.py) the tiers, setup and handling are today's prices of the shop; without them, or for a part the shop did
+# not return, the export's prices are used, converted to today's exchange rate.
+
+SHOP_LABEL = "Onlineshop"
+SETUP_LABEL = "Einrichtekosten"
+HANDLING_LABEL = "Handling"
+CHF = "CHF"
+LIVE_SOURCE = "Shop live"
+EXPORT_SOURCE = "Shop-Export"
+# How far (CHF) a finishing price may be from purchase × export rate × finishing_markup to count as derived: the export rounds both
+# prices to the cent. 2 Rappen keep setup 90.00 for 56.70 EUR (89.30) fixed; checked on 49 articles (bb/Testfaelle, 27.11.2026).
+DERIVED_TOLERANCE = 0.02
+_ROUNDING = {RoundingMode.DOWN: ROUND_FLOOR, RoundingMode.HALF_UP: ROUND_HALF_UP, RoundingMode.UP: ROUND_CEILING}
+
+
+@dataclass
+class ShopPricing:
+    total: float
+    shop_unit_price: float
+    unit_price: float
+    components: list[CalculationComponent]
+    # False when a purchase price is in a currency without exchange rate: the margin cannot be shown then.
+    cost_complete: bool
+    notes: list[str] = field(default_factory=list)
+
+
+def price_configuration(
+    index: ShopIndex,
+    config: ShopConfig,
+    article: ShopArticle,
+    variant: ShopVariant,
+    quantity: float,
+    technique_codes: list[str],
+    live: LivePrices | None = None,
+) -> ShopPricing:
+    quantity_decimal = decimal(quantity) if quantity > 0 else Decimal(1)
+    notes: list[str] = []
+    cost_complete = True
+
+    converted: set[str] = set()
+    article_purchase = tier_for(variant.purchase_tiers, quantity)
+    live_article = live is not None and live.article_tiers is not None
+    sales_tiers = live.article_tiers if live is not None and live.article_tiers is not None else variant.sales_tiers
+    article_tier = tier_for(sales_tiers, quantity)
+    if not live_article:
+        article_tier = _current_sales_tier(article_tier, article_purchase, config, converted)
+    minimum = sales_tiers[0].from_quantity if sales_tiers else 0
+    if quantity < minimum:
+        notes.append(f"Mindestmenge im Shop {minimum:g} Stk., Preis der ersten Staffel")
+    purchase, complete = _purchase_in_chf(article_purchase, config)
+    cost_complete &= complete
+    components = [
+        CalculationComponent(
+            position=10,
+            reference=variant.sku,
+            label=article.title or article.name,
+            group=ComponentGroup.ARTICLE,
+            supplier=article.supplier_id.split("_")[0] if "_" in article.supplier_id else "",
+            supplier_name=SHOP_LABEL,
+            purchase_price=purchase,
+            sales_price=article_tier.price if article_tier else 0.0,
+            source=LIVE_SOURCE if live_article else EXPORT_SOURCE,
+            note=_tier_note(article_tier, variant.colour),
+            **_purchase_display(article_purchase, config),
+        )
+    ]
+    total = quantity_decimal * decimal(article_tier.price if article_tier else 0.0)
+
+    positions = index.position_sets[variant.position_set] if 0 <= variant.position_set < len(index.position_sets) else []
+    used: set[int] = set()
+    for number, code in enumerate(technique_codes, start=1):
+        technique = index.techniques.get(code)
+        position_index = _find_position(positions, code, used)
+        if technique is None or position_index is None:
+            notes.append(f"Veredelung {code} gibt es für diesen Artikel im Shop nicht; nicht eingerechnet")
+            continue
+        used.add(position_index)
+        position = positions[position_index]
+        technique_purchase = tier_for(technique.purchase_tiers, quantity)
+        live_technique = live.techniques.get(code) if live is not None else None
+        if live_technique is not None:
+            print_tier = tier_for(live_technique.tiers, quantity)
+            if live_technique.tiers and quantity < live_technique.tiers[0].from_quantity:
+                notes.append(
+                    f"{technique.label}: im Shop erst ab {live_technique.tiers[0].from_quantity:g} Stk. bestellbar, Preis der ersten Staffel"
+                )
+        else:
+            if live is not None and live.techniques:
+                notes.append(f"{technique.label}: im Shop für diese Variante nicht angeboten, Exportpreis")
+            print_tier = _current_sales_tier(
+                tier_for(technique.sales_tiers, quantity), technique_purchase, config, converted, config.finishing_markup
+            )
+        print_purchase, complete = _purchase_in_chf(technique_purchase, config)
+        technique_source = LIVE_SOURCE if live_technique is not None else EXPORT_SOURCE
+        cost_complete &= complete
+        base = 10 + 10 * number
+        components.append(
+            CalculationComponent(
+                position=base,
+                reference=code,
+                label=f"{technique.label} ({_position_label(position.position)})",
+                group=ComponentGroup.FINISHING,
+                supplier=code.split("_")[0],
+                supplier_name=technique.supplier,
+                purchase_price=print_purchase,
+                sales_price=print_tier.price if print_tier else 0.0,
+                source=technique_source,
+                note=_tier_note(print_tier, ""),
+                **_purchase_display(technique_purchase, config),
+            )
+        )
+        total += quantity_decimal * decimal(print_tier.price if print_tier else 0.0)
+        setup_purchase_tier = PriceTier(from_quantity=1, price=technique.setup_purchase, currency=technique.setup_currency)
+        setup_sales = (
+            live_technique.setup
+            if live_technique is not None
+            else _current_sales(technique.setup_sales, setup_purchase_tier, config, converted, config.finishing_markup)
+        )
+        if setup_sales:
+            setup_purchase, complete = _purchase_in_chf(setup_purchase_tier, config)
+            cost_complete &= complete
+            components.append(
+                CalculationComponent(
+                    position=base + 1,
+                    reference=f"{code}_setup",
+                    label=SETUP_LABEL,
+                    group=ComponentGroup.ANCILLARY,
+                    supplier=code.split("_")[0],
+                    supplier_name=technique.supplier,
+                    purchase_price=setup_purchase,
+                    sales_price=setup_sales,
+                    flat=True,
+                    source=technique_source,
+                    note=f"einmalig CHF {setup_sales:.2f} pro Position",
+                    **_purchase_display(setup_purchase_tier, config),
+                )
+            )
+            total += decimal(setup_sales)
+        handling_sales = (
+            round_cent(decimal(live_technique.handling))
+            if live_technique is not None
+            else round_cent(decimal(position.handling) * decimal(config.handling_factor))
+        )
+        if handling_sales:
+            handling_purchase_tier = PriceTier(from_quantity=1, price=position.handling, currency=position.handling_currency)
+            handling_purchase, complete = _purchase_in_chf(handling_purchase_tier, config)
+            cost_complete &= complete
+            components.append(
+                CalculationComponent(
+                    position=base + 2,
+                    reference=f"{code}_handling",
+                    label=HANDLING_LABEL,
+                    group=ComponentGroup.ANCILLARY,
+                    supplier=code.split("_")[0],
+                    supplier_name=technique.supplier,
+                    purchase_price=handling_purchase,
+                    sales_price=float(handling_sales),
+                    flat=True,
+                    source=technique_source,
+                    **_purchase_display(handling_purchase_tier, config),
+                    note=(
+                        "Handling laut Shop, einmalig pro Position"
+                        if live_technique is not None
+                        else f"{position.handling:g} {position.handling_currency} × {config.handling_factor:g}, einmalig pro Position"
+                    ),
+                )
+            )
+            total += handling_sales
+
+    total = round_cent(total)
+    if live is not None:
+        notes.append(f"Preise live von bbtrading.ch, Stand {live.fetched_at:%d.%m.%Y %H:%M}")
+        if not live_article:
+            notes.append("Artikelpreis im Shop nicht lesbar: Exportpreis")
+    elif config.live_prices:
+        notes.append("Shop nicht erreichbar: Preise aus dem Export")
+    if converted:
+        notes.append(
+            "Shoppreise mit aktuellem Kurs umgerechnet: "
+            + ", ".join(f"{c} {config.export_exchange_rates[c]:g} (Export) -> {config.exchange_rates[c]:g}" for c in sorted(converted))
+        )
+    exact_unit_price = total / quantity_decimal
+    shop_unit_price = round_cent(exact_unit_price)
+    unit_price = round_to_step(shop_unit_price, config)
+    notes.append(
+        f"Shop: CHF {total:.2f} für {quantity:g} Stk. = {shop_unit_price:.2f}/Stk. (Nebenkosten eingerechnet); "
+        f"Offerte {unit_price:.2f} ({_rounding_text(config)})"
+    )
+    return ShopPricing(
+        total=float(total),
+        shop_unit_price=float(shop_unit_price),
+        unit_price=float(unit_price),
+        components=components,
+        cost_complete=cost_complete,
+        notes=notes,
+    )
+
+
+def tier_for(tiers: list[PriceTier], quantity: float) -> PriceTier | None:
+    if not tiers:
+        return None
+    reached = [tier for tier in tiers if quantity >= tier.from_quantity]
+    return reached[-1] if reached else tiers[0]
+
+
+def round_to_step(value: Decimal, config: ShopConfig) -> Decimal:
+    step = decimal(config.rounding_step) if config.rounding_step > 0 else Decimal("0.01")
+    if config.rounding_mode == RoundingMode.BELOW:
+        below = ((value / step).quantize(Decimal(1), rounding=ROUND_CEILING) - 1) * step
+        # A price of one step or less (e.g. 0.05) stays as it is rather than becoming 0.
+        return round_cent(below) if below > 0 else value
+    steps = (value / step).quantize(Decimal(1), rounding=_ROUNDING[config.rounding_mode])
+    return round_cent(steps * step)
+
+
+def _rounding_text(config: ShopConfig) -> str:
+    if config.rounding_mode == RoundingMode.BELOW:
+        return f"auf {config.rounding_step:.2f} unter dem Shoppreis abgerundet"
+    mode = {RoundingMode.DOWN: "abgerundet", RoundingMode.HALF_UP: "gerundet", RoundingMode.UP: "aufgerundet"}[config.rounding_mode]
+    return f"{mode} auf {config.rounding_step:.2f}"
+
+
+# The same technique on two positions (e.g. front and back) needs two different positions offering it.
+def _find_position(positions: list[PrintPosition], code: str, used: set[int]) -> int | None:
+    candidates = [i for i, position in enumerate(positions) if position.technique == code]
+    return next((i for i in candidates if i not in used), candidates[0] if candidates else None)
+
+
+def _purchase_currency(tiers: list[PriceTier]) -> str:
+    return tiers[0].currency if tiers else CHF
+
+
+# The factor from the export's rate to today's rate for sales prices of articles bought in this currency; None if there is nothing to
+# convert (CHF, a rate missing, or the same rate).
+def _rate_change(currency: str, config: ShopConfig) -> Decimal | None:
+    current, exported = config.exchange_rates.get(currency), config.export_exchange_rates.get(currency)
+    if currency == CHF or not current or not exported or current == exported:
+        return None
+    return decimal(current) / decimal(exported)
+
+
+# The sales price with today's rate (see ShopConfig.export_exchange_rates). A finishing (markup given) follows the rate only when the
+# shop derives its price from the purchase price, i.e. purchase × export rate × finishing_markup within 2 Rappen; a finishing priced at a
+# fixed CHF amount (setup 90.00 for 56.70 EUR, 40.00 for screen printing) stays as it is, as the shop keeps it. Converted currencies
+# are added to `converted` for the note.
+def _current_sales(price: float, purchase: PriceTier | None, config: ShopConfig, converted: set[str], markup: float | None = None) -> float:
+    currency = purchase.currency if purchase is not None else CHF
+    factor = _rate_change(currency, config)
+    if factor is None or not price:
+        return price
+    if markup is not None and purchase is not None:
+        expected = purchase.price * config.export_exchange_rates[currency] * markup
+        if expected <= 0 or abs(price - expected) > DERIVED_TOLERANCE:
+            return price
+    converted.add(currency)
+    return float(round_cent(decimal(price) * factor))
+
+
+def _current_sales_tier(
+    tier: PriceTier | None, purchase: PriceTier | None, config: ShopConfig, converted: set[str], markup: float | None = None
+) -> PriceTier | None:
+    if tier is None:
+        return None
+    price = _current_sales(tier.price, purchase, config, converted, markup)
+    return tier if price == tier.price else tier.model_copy(update={"price": price})
+
+
+def _purchase_in_chf(tier: PriceTier | None, config: ShopConfig) -> tuple[float, bool]:
+    if tier is None:
+        return 0.0, False
+    if tier.currency == CHF:
+        return tier.price, True
+    rate = config.exchange_rates.get(tier.currency)
+    if rate is None:
+        return 0.0, False
+    return float(round_cent(decimal(tier.price) * decimal(rate))), True
+
+
+# The purchase price as the supplier charges it, with the rate used for CHF (shown in the P-Konfig only).
+def _purchase_display(tier: PriceTier | None, config: ShopConfig) -> dict:
+    if tier is None:
+        return {}
+    rate = 1.0 if tier.currency == CHF else config.exchange_rates.get(tier.currency)
+    return {"purchase_currency": tier.currency, "purchase_price_in_currency": tier.price, "exchange_rate": rate}
+
+
+def _tier_note(tier: PriceTier | None, colour: str) -> str:
+    parts = [f"Shop-Staffel ab {tier.from_quantity:g} Stk." if tier else "keine Shop-Staffel"]
+    if colour:
+        parts.append(f"Variante {colour}")
+    return ", ".join(parts)
+
+
+# "vorderseite_oben" -> "Vorderseite oben"; positions of bb's own articles are already written out ("Vorderseite").
+def _position_label(position: str) -> str:
+    text = position.replace("_", " ").strip()
+    return text[:1].upper() + text[1:]

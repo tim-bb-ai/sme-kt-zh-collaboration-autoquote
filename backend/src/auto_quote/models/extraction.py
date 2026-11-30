@@ -5,6 +5,8 @@ from pydantic import BaseModel, Field
 
 from auto_quote.models.indexed_document import DocumentCategory
 from auto_quote.models.quote import Quote
+from auto_quote.models.quote_draft import QuoteDraft
+from auto_quote.models.received_mail import ReceivedMail
 
 
 class FieldStatus(StrEnum):
@@ -70,10 +72,14 @@ class QuoteAdjustment(QuoteAdjustmentInput):
     create_timestamp: int
 
 
-# The top-level quote and follow-up are those of the first run; each adjustment keeps the ones it produced.
+# The top-level quote and follow-up are those of the first run; each adjustment keeps the ones it produced. The draft is the quote the
+# salesperson edits in the one-screen view; once it exists, it is the quote that is printed and calculated.
 class Extraction(ExtractionInput, ExtractionResult):
     id: str
     adjustments: list[QuoteAdjustment]
+    draft: QuoteDraft | None = None
+    # The customer mails the run was made from, oldest first; empty for a run started from pasted text.
+    mails: list[ReceivedMail] = []
     create_timestamp: int
     update_timestamp: int
 
@@ -92,8 +98,39 @@ class ExtractionDatabase(ABC):
     async def get_extraction_by_id(self, extraction_id: str) -> Extraction:
         pass
 
+    # Stores the whole extraction as given, e.g. after a further customer mail changed the message and the result.
+    @abstractmethod
+    async def save_extraction(self, extraction: Extraction) -> Extraction:
+        pass
+
+    # Replaces the draft; None removes it, so it is made again from the latest quote.
+    @abstractmethod
+    async def save_draft(self, extraction_id: str, draft: QuoteDraft | None) -> Extraction:
+        pass
+
     @abstractmethod
     async def add_quote_adjustment(
         self, extraction_id: str, adjustment_input: QuoteAdjustmentInput, quote: Quote, follow_up: FollowUp
     ) -> Extraction:
         pass
+
+
+# The draft, once it exists, else the latest quote of the model. A draft made while details were missing counts from its first position.
+def get_latest_quote(extraction: Extraction) -> Quote | None:
+    draft = get_current_draft(extraction)
+    if draft is not None:
+        return draft.to_quote()
+    return extraction.adjustments[-1].quote if extraction.adjustments else extraction.quote
+
+
+# The draft when it is what the salesperson works on (not outdated by an adjustment of the model, and not empty without a quote).
+def get_current_draft(extraction: Extraction) -> QuoteDraft | None:
+    model_quote = extraction.adjustments[-1].quote if extraction.adjustments else extraction.quote
+    draft = extraction.draft
+    if draft is not None and not draft.outdated and (draft.positions or model_quote is not None):
+        return draft
+    return None
+
+
+def get_latest_follow_up(extraction: Extraction) -> FollowUp:
+    return extraction.adjustments[-1].follow_up if extraction.adjustments else extraction.follow_up

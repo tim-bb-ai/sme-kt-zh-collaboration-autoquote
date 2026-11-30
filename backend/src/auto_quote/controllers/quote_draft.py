@@ -1,0 +1,390 @@
+from collections.abc import Awaitable, Callable
+
+from auto_quote.controllers.onlineshop import FINISHING_TEXT_PREFIX, OnlineshopController
+from auto_quote.controllers.quote import QuoteController
+from auto_quote.controllers.quote_calculation import QuoteCalculationController
+from auto_quote.controllers.translation import TranslationController
+from auto_quote.errors import ConflictError, NotFoundError
+from auto_quote.mail.addresses import is_own_address
+from auto_quote.models.extraction import Extraction, ExtractionDatabase
+from auto_quote.models.product import Product
+from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
+from auto_quote.models.quote_draft import (
+    DraftCustomer,
+    DraftPosition,
+    DraftPositionInput,
+    DraftPositionOrder,
+    DraftPositionUpdate,
+    PositionConfiguration,
+    PositionConfigurationRequest,
+    PositionSource,
+    QuoteDraft,
+    QuoteDraftUpdate,
+    ReviewItem,
+    ReviewKind,
+)
+from auto_quote.onlineshop.search import ShopSearchResult
+from auto_quote.utils.ids import generate_id
+
+
+NOTE_SHOP = "Onlineshop"
+NOTE_CATALOGUE = "Katalog"
+NOTE_UNKNOWN_ARTICLE = "Artikel nicht im Katalog, Preis bitte von Hand setzen"
+NOTE_NO_PRICE = "Preis nicht berechenbar, bitte von Hand setzen"
+NOTE_FROM_QUOTE = "Aus der Offerte des Modells"
+# Values of the request that prefill the customer block (keys of the extraction configuration).
+COMPANY_FIELD_KEYS = ("firma", "company")
+CONTACT_FIELD_KEYS = ("kontakt", "contact")
+TITLE_FIELD_KEYS = ("anrede",)
+STREET_FIELD_KEYS = ("strasse", "street")
+POSTAL_CITY_FIELD_KEYS = ("plz_ort", "postal_city")
+EMAIL_FIELD_KEYS = ("email",)
+PHONE_FIELD_KEYS = ("telefon", "phone")
+# Questions of the customer (e.g. price tiers, delivery time) become a point to answer in the reply.
+QUESTION_FIELD_KEYS = ("fragen", "questions")
+MAX_SUGGESTIONS = 3
+REVIEW_MISSING_PRODUCT = "Kein Shopartikel gefunden für «{description}»"
+REVIEW_CUSTOMER_QUESTION = "{question}"
+SALUTATION_FORMAT = "Guten Tag {title} {last_name}"
+# Changing one of these prices the position again.
+PRICE_FIELDS = {"product_reference", "quantity", "finishing", "finishing_sides", "details", "color"}
+COLOUR_LINE_PREFIX = "Farben:"
+
+
+class QuoteDraftController:
+    """Keeps the quote draft the salesperson edits in the one-screen view (see QuoteDraft). The draft is made from the latest quote of the
+    run the first time it is asked for; from then on every change goes into the draft and the positions are priced by code, not by the
+    model. A reset, or an adjustment by the model, makes it again from the latest quote."""
+
+    def __init__(
+        self,
+        extraction_database: ExtractionDatabase,
+        quote_controller: QuoteController,
+        # Lines whose reference starts with one of these come last (ancillary costs, postage; see QuoteTemplate.closing_line_prefixes).
+        closing_line_prefixes: list[str] | None = None,
+        # Gives a new quote number; used when a draft that started without a quote gets its first position.
+        number_provider: Callable[[], str] | None = None,
+        # Mail domains of the company itself; such a sender is not the customer (see QuoteTemplate.own_mail_domains).
+        own_mail_domains: list[str] | None = None,
+        # Finds shop articles close to a product the model could not find (see OnlineshopController.search); None gives no suggestions.
+        shop_search: Callable[[str, float, int], Awaitable[list[ShopSearchResult]]] | None = None,
+        # For the P-Konfig: the calculation of a position and the master data of shop articles; None shows no calculation.
+        calculation_controller: QuoteCalculationController | None = None,
+        onlineshop_controller: OnlineshopController | None = None,
+        # Translates the customer documents when the quote goes out in another language; None leaves the texts German.
+        translation_controller: TranslationController | None = None,
+    ):
+        self.extraction_database = extraction_database
+        self.quote_controller = quote_controller
+        self.closing_line_prefixes = [prefix for prefix in closing_line_prefixes or [] if prefix]
+        self.number_provider = number_provider
+        self.own_mail_domains = own_mail_domains or []
+        self.shop_search = shop_search
+        self.calculation_controller = calculation_controller
+        self.onlineshop_controller = onlineshop_controller
+        self.translation_controller = translation_controller
+
+    async def get_draft(self, extraction_id: str) -> QuoteDraft:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        if extraction.draft is not None and not extraction.draft.outdated:
+            # Drafts stored before the closing flag existed get it here.
+            positions = [position.model_copy(update={"closing": self._is_closing(position)}) for position in extraction.draft.positions]
+            return extraction.draft.model_copy(update={"positions": positions})
+        draft = await self._make_draft(extraction)
+        if extraction.draft is not None:
+            kept = extraction.draft.customer
+            customer = draft.customer.model_copy(
+                update={"number": kept.number, "email": kept.email or draft.customer.email, "phone": kept.phone}
+            )
+            kept_items = [item for item in extraction.draft.review_items if item.kind == ReviewKind.NEW_MAIL and not item.resolved]
+            draft = draft.model_copy(
+                update={
+                    "customer": customer,
+                    "number": draft.number or extraction.draft.number,
+                    "review_items": [*draft.review_items, *kept_items],
+                    # A handover to the ERP stays on record when the draft is made again.
+                    "erp_handovers": extraction.draft.erp_handovers,
+                }
+            )
+        return await self._save(extraction_id, draft)
+
+    # Makes the draft again from the latest quote of the model; customer number, e-mail, phone and the ERP handovers stay.
+    async def reset_draft(self, extraction_id: str) -> QuoteDraft:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        if extraction.draft is not None:
+            await self.extraction_database.save_draft(extraction_id, extraction.draft.model_copy(update={"outdated": True}))
+        return await self.get_draft(extraction_id)
+
+    async def update_draft(self, extraction_id: str, draft_update: QuoteDraftUpdate) -> QuoteDraft:
+        draft = await self.get_draft(extraction_id)
+        changes = draft_update.model_dump(exclude_none=True, exclude={"customer"})
+        if draft_update.customer is not None:
+            changes["customer"] = draft.customer.model_copy(update=draft_update.customer.model_dump(exclude_none=True))
+        saved = await self._save(extraction_id, draft.model_copy(update=changes))
+        # Another language: the texts are translated right away, so the PDF preview that follows is quick.
+        if self.translation_controller is not None and draft_update.language is not None and draft_update.language != draft.language:
+            await self.translation_controller.translate_draft(extraction_id)
+            return await self.get_draft(extraction_id)
+        return saved
+
+    async def add_position(self, extraction_id: str, position_input: DraftPositionInput) -> QuoteDraft:
+        draft = await self.get_draft(extraction_id)
+        position = DraftPosition(
+            id=generate_id(),
+            source=position_input.source,
+            type=QuoteLineType.EXTRA,
+            **position_input.model_dump(exclude={"source", "index", "review_item_id"}),
+        )
+        position = await self._price(position, reference_changed=True, description_given=bool(position_input.description.strip()))
+        positions = list(draft.positions)
+        index = position_input.index if position_input.index is not None else self._closing_index(positions)
+        positions.insert(min(index, len(positions)), position)
+        changes: dict = {"positions": positions}
+        if position_input.review_item_id is not None:
+            changes["review_items"] = _resolve(draft, position_input.review_item_id, True)
+        # A draft that started without a quote (details were missing) gets its number with its first position.
+        if not draft.number and self.number_provider is not None:
+            changes["number"] = self.number_provider()
+        return await self._save(extraction_id, draft.model_copy(update=changes))
+
+    async def update_position(self, extraction_id: str, position_id: str, position_update: DraftPositionUpdate) -> QuoteDraft:
+        draft = await self.get_draft(extraction_id)
+        index = _find_index(draft, position_id)
+        position = draft.positions[index]
+        changes = position_update.model_dump(exclude_none=True, exclude={"clear_manual_price"})
+        if position_update.clear_manual_price:
+            changes["manual_price"] = None
+        changed_fields = {key for key, value in changes.items() if getattr(position, key) != value}
+        updated = position.model_copy(update=changes)
+        if changed_fields & PRICE_FIELDS:
+            reference_changed = "product_reference" in changed_fields
+            updated = await self._price(updated, reference_changed=reference_changed, description_given="description" in changed_fields)
+        positions = list(draft.positions)
+        positions[index] = updated
+        return await self._save(extraction_id, draft.model_copy(update={"positions": positions}))
+
+    # The P-Konfig of a position: its calculation with the tried values (colour, quantity, finishing), the shop's master data and a
+    # suggestion for the text. Nothing is saved; the P-Konfig saves with update_position when the salesperson takes it over.
+    async def configure_position(
+        self, extraction_id: str, position_id: str, request: PositionConfigurationRequest
+    ) -> PositionConfiguration:
+        draft = await self.get_draft(extraction_id)
+        position = draft.positions[_find_index(draft, position_id)]
+        changes = request.model_dump(exclude_none=True)
+        tried = position.model_copy(update=changes)
+        if {key for key, value in changes.items() if getattr(position, key) != value} & PRICE_FIELDS:
+            tried = await self._price(tried, reference_changed=False, description_given=True)
+        reference = (tried.product_reference or "").strip()
+        if not reference:
+            return PositionConfiguration(position=tried, suggested_description=tried.description, suggested_details=tried.details)
+        calculation = (
+            self.calculation_controller.calculate_line(tried.to_quote_line(), tried.variant_text)
+            if self.calculation_controller is not None
+            else None
+        )
+        shop = self.onlineshop_controller
+        article = shop.article_info(reference, tried.variant_text) if shop is not None else None
+        product = await self.quote_controller.find_product(reference)
+        description = _with_colour(product.description, tried.color) if product is not None else tried.description
+        details = tried.details
+        if article is not None and shop is not None and (finishing_text := shop.finishing_text(tried.finishing, tried.finishing_sides)):
+            kept = [line for line in tried.details.splitlines() if line.strip() and not line.startswith(FINISHING_TEXT_PREFIX)]
+            details = "\n".join([*kept, finishing_text])
+        return PositionConfiguration(
+            position=tried, calculation=calculation, article=article, suggested_description=description, suggested_details=details
+        )
+
+    async def update_review_item(self, extraction_id: str, item_id: str, resolved: bool) -> QuoteDraft:
+        draft = await self.get_draft(extraction_id)
+        return await self._save(extraction_id, draft.model_copy(update={"review_items": _resolve(draft, item_id, resolved)}))
+
+    async def delete_position(self, extraction_id: str, position_id: str) -> QuoteDraft:
+        draft = await self.get_draft(extraction_id)
+        index = _find_index(draft, position_id)
+        positions = [position for position_index, position in enumerate(draft.positions) if position_index != index]
+        return await self._save(extraction_id, draft.model_copy(update={"positions": positions}))
+
+    # The ids must be exactly those of the draft, in the new order.
+    async def order_positions(self, extraction_id: str, order: DraftPositionOrder) -> QuoteDraft:
+        draft = await self.get_draft(extraction_id)
+        positions_by_id = {position.id: position for position in draft.positions}
+        if sorted(order.position_ids) != sorted(positions_by_id):
+            raise ConflictError("The new order must name every position of the draft exactly once")
+        positions = [positions_by_id[position_id] for position_id in order.position_ids]
+        return await self._save(extraction_id, draft.model_copy(update={"positions": positions}))
+
+    async def _save(self, extraction_id: str, draft: QuoteDraft) -> QuoteDraft:
+        extraction = await self.extraction_database.save_draft(extraction_id, draft)
+        assert extraction.draft is not None
+        return extraction.draft
+
+    async def _make_draft(self, extraction: Extraction) -> QuoteDraft:
+        quote = extraction.adjustments[-1].quote if extraction.adjustments else extraction.quote
+        # The sender of the first mail from outside the company is the customer's contact, unless the quote or the request names
+        # another; the request's address, e-mail and phone fill what the quote leaves empty.
+        sender = next((mail for mail in extraction.mails if not is_own_address(mail.sender_email, self.own_mail_domains)), None)
+        values = {field.key: str(field.value).strip() for field in extraction.fields if field.value not in (None, "")}
+        from_request = DraftCustomer(
+            company=_first(values, COMPANY_FIELD_KEYS),
+            contact=_first(values, CONTACT_FIELD_KEYS) or (sender.sender_name if sender else ""),
+            salutation=_salutation(_first(values, TITLE_FIELD_KEYS), _first(values, CONTACT_FIELD_KEYS)),
+            street=_first(values, STREET_FIELD_KEYS),
+            postal_city=_first(values, POSTAL_CITY_FIELD_KEYS),
+            email=(sender.sender_email if sender else "") or _first(values, EMAIL_FIELD_KEYS),
+            phone=_first(values, PHONE_FIELD_KEYS),
+        )
+        review_items = [
+            ReviewItem(id=generate_id(), kind=ReviewKind.CUSTOMER_QUESTION, text=REVIEW_CUSTOMER_QUESTION.format(question=question))
+            for question in [_first(values, QUESTION_FIELD_KEYS)]
+            if question
+        ]
+        if quote is None:
+            return QuoteDraft(customer=from_request, review_items=review_items)
+        review_items = [
+            *[ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=question) for question in quote.questions_for_sales],
+            *[await self._missing_product_item(product.description, product.quantity) for product in quote.missing_products],
+            *review_items,
+        ]
+        customer = _customer_from_quote(quote)
+        filled = {key: value for key, value in from_request.model_dump().items() if value and not getattr(customer, key)}
+        return QuoteDraft(
+            number=quote.number,
+            customer=customer.model_copy(update=filled),
+            review_items=review_items,
+            customer_name=quote.customer,
+            title=quote.title,
+            scope_of_work=quote.scope_of_work,
+            terms=quote.terms,
+            language=quote.language,
+            positions=[await self._position_from_line(line) for line in quote.lines],
+        )
+
+    async def _missing_product_item(self, description: str, quantity: float) -> ReviewItem:
+        suggestions = await self.shop_search(description, quantity, MAX_SUGGESTIONS) if self.shop_search is not None else []
+        return ReviewItem(
+            id=generate_id(),
+            kind=ReviewKind.MISSING_PRODUCT,
+            text=REVIEW_MISSING_PRODUCT.format(description=description),
+            quantity=quantity,
+            suggestions=suggestions,
+        )
+
+    # The position keeps the line's price as its formula price, so the draft prints exactly the quote it was made from.
+    async def _position_from_line(self, line: QuoteLine) -> DraftPosition:
+        product = await self.quote_controller.find_product(line.product_reference) if line.product_reference else None
+        return DraftPosition(
+            id=generate_id(),
+            source=self._source(product),
+            type=line.type,
+            product_reference=line.product_reference,
+            description=line.description,
+            details=line.details,
+            quantity=line.quantity,
+            unit=line.unit,
+            finishing=line.finishing,
+            finishing_sides=line.finishing_sides,
+            formula_price=line.unit_price,
+            note=NOTE_FROM_QUOTE,
+            closing=self._is_closing_reference(line.product_reference),
+        )
+
+    # Prices the position by code as a new quote would; a changed article also brings its description, unit and source along.
+    async def _price(self, position: DraftPosition, reference_changed: bool, description_given: bool) -> DraftPosition:
+        reference = (position.product_reference or "").strip()
+        if not reference:
+            source = position.source if position.source != PositionSource.SHOP else PositionSource.MANUAL
+            return position.model_copy(update={"product_reference": None, "source": source, "type": QuoteLineType.EXTRA, "closing": False})
+        product = await self.quote_controller.find_product(reference)
+        if product is None:
+            return position.model_copy(
+                update={"formula_price": None, "type": QuoteLineType.EXTRA, "note": NOTE_UNKNOWN_ARTICLE, "source": PositionSource.MANUAL}
+            )
+        price = await self.quote_controller.price_article(
+            product, position.quantity, position.finishing, position.finishing_sides, position.variant_text
+        )
+        source = self._source(product)
+        changes: dict = {
+            "closing": self._is_closing_reference(product.product_reference),
+            "product_reference": product.product_reference,
+            "source": source,
+            "type": QuoteLineType.PRODUCT if price is not None else QuoteLineType.EXTRA,
+            "formula_price": price,
+            "note": (NOTE_SHOP if source == PositionSource.SHOP else NOTE_CATALOGUE) if price is not None else NOTE_NO_PRICE,
+        }
+        if reference_changed:
+            changes["unit"] = position.unit or product.unit
+            if not description_given:
+                changes["description"] = product.description
+        return position.model_copy(update=changes)
+
+    def _source(self, product: Product | None) -> PositionSource:
+        if product is None:
+            return PositionSource.MANUAL
+        return PositionSource.SHOP if self.quote_controller.is_shop_article(product) else PositionSource.CATALOGUE
+
+    # New positions go before the closing lines at the end (ancillary costs, postage).
+    def _closing_index(self, positions: list[DraftPosition]) -> int:
+        index = len(positions)
+        while index > 0 and self._is_closing(positions[index - 1]):
+            index -= 1
+        return index
+
+    def _is_closing(self, position: DraftPosition) -> bool:
+        return self._is_closing_reference(position.product_reference)
+
+    def _is_closing_reference(self, reference: str | None) -> bool:
+        return any((reference or "").startswith(prefix) for prefix in self.closing_line_prefixes)
+
+
+# The article text with the chosen colour in its colour line ("Farben: ..."); without a colour the text stays as it is.
+def _with_colour(description: str, colour: str) -> str:
+    if not colour.strip():
+        return description
+    lines = description.splitlines()
+    colour_line = f"{COLOUR_LINE_PREFIX} {colour.strip()}"
+    for index, line in enumerate(lines):
+        if line.startswith(COLOUR_LINE_PREFIX):
+            lines[index] = colour_line
+            return "\n".join(lines)
+    # bb's structure: title, blank line, one attribute per line; the colour comes first.
+    if len(lines) >= 2 and not lines[1].strip():
+        return "\n".join([*lines[:2], colour_line, *lines[2:]])
+    return "\n".join([*lines, "", colour_line])
+
+
+def _first(values: dict[str, str], keys: tuple[str, ...]) -> str:
+    return next((values[key] for key in keys if values.get(key)), "")
+
+
+def _salutation(title: str, contact: str) -> str:
+    last_name = contact.split()[-1] if contact.split() else ""
+    return SALUTATION_FORMAT.format(title=title, last_name=last_name) if title and last_name else ""
+
+
+def _resolve(draft: QuoteDraft, item_id: str, resolved: bool) -> list[ReviewItem]:
+    if all(item.id != item_id for item in draft.review_items):
+        raise NotFoundError("Review item", item_id)
+    return [item.model_copy(update={"resolved": resolved}) if item.id == item_id else item for item in draft.review_items]
+
+
+def _find_index(draft: QuoteDraft, position_id: str) -> int:
+    index = next((index for index, position in enumerate(draft.positions) if position.id == position_id), None)
+    if index is None:
+        raise NotFoundError("Position", position_id)
+    return index
+
+
+# The quote's address is company, contact, street and postal code with city, each left out when empty (see QuoteTemplateController).
+def _customer_from_quote(quote: Quote) -> DraftCustomer:
+    lines = list(quote.address)
+    if lines and lines[0] == quote.company:
+        lines.pop(0)
+    if lines and lines[0] == quote.contact:
+        lines.pop(0)
+    return DraftCustomer(
+        company=quote.company,
+        contact=quote.contact,
+        salutation=quote.salutation,
+        street=lines[0] if len(lines) >= 2 else "",
+        postal_city=lines[-1] if lines else "",
+    )

@@ -1,0 +1,88 @@
+from enum import StrEnum
+
+from pydantic import BaseModel
+
+
+# A bottom-up calculation shows how a quote price is built from purchase prices, like the product configurator of an ERP.
+# The data lives in data/quote_calculation/calculation.json (git-ignored, it holds purchase prices) and never goes to the model.
+# Amounts are in CHF.
+
+
+class ComponentGroup(StrEnum):
+    # The groups of the product configurator (P-Konfig) and its bars per piece. Customs and transport have no values yet (Schritt 1).
+    ARTICLE = "article"
+    FINISHING = "finishing"
+    ANCILLARY = "ancillary"
+    CUSTOMS = "customs"
+    TRANSPORT = "transport"
+
+
+class CalculationComponent(BaseModel):
+    # One position of the calculation: the article itself, its finishing, ancillary costs, transport, ...
+    position: int
+    reference: str
+    label: str
+    # Left out in the calculation file: position 10 is the article, the others are finishing (see calculate_component).
+    group: ComponentGroup | None = None
+    supplier: str = ""
+    supplier_name: str = ""
+    # Purchase price (EK): taken from list_price less supplier_discount_percent when a list price is given, otherwise purchase_price.
+    list_price: float | None = None
+    supplier_discount_percent: float = 0.0
+    purchase_price: float = 0.0
+    # A flat amount (Pauschal) is for the whole order and is spread over the quoted quantity.
+    flat: bool = False
+    # Factors from purchase price to gross sales price, e.g. {"LF": 1.55, "Veredelung": 0.97}.
+    factors: dict[str, float] = {}
+    # Discount granted to the customer (bb-Rabatt).
+    discount_percent: float = 0.0
+    # A sales price given as it is (e.g. the online shop's tier price) instead of purchase price × factors; the purchase price then
+    # only serves the contribution margin. Per unit, or for the whole order when flat.
+    sales_price: float | None = None
+    # Shown in the P-Konfig: the purchase price in the supplier's currency and the rate to CHF, when purchase_price is already in CHF
+    # (online shop); for price lists the rate is the factor "Kurs" and purchase_price is in purchase_currency.
+    purchase_currency: str = "CHF"
+    purchase_price_in_currency: float | None = None
+    exchange_rate: float | None = None
+    # Where the price comes from, e.g. "Shop live", "Shop-Export", "Preisliste".
+    source: str = ""
+    note: str = ""
+
+
+class ArticleCalculation(BaseModel):
+    components: list[CalculationComponent]
+    note: str = ""
+
+
+class QuoteCalculationData(BaseModel):
+    # Keyed by the product reference of the quote line.
+    articles: dict[str, ArticleCalculation] = {}
+
+
+class CalculatedComponent(CalculationComponent):
+    purchase_price_per_unit: float
+    # Purchase price per unit in CHF (purchase_price_per_unit × the factor "Kurs"); the cost price (Einstand) is their sum.
+    cost_price_per_unit: float
+    gross_price_per_unit: float
+    sales_price_per_unit: float
+
+
+class LineCalculation(BaseModel):
+    product_reference: str | None
+    description: str
+    quantity: float
+    quoted_price: float
+    has_data: bool
+    note: str = ""
+    components: list[CalculatedComponent] = []
+    # Einstandspreis, calculated sales price and contribution margin (DB) per unit; None without calculation data.
+    cost_price: float | None = None
+    calculated_price: float | None = None
+    calculated_margin: float | None = None
+    calculated_margin_percent: float | None = None
+    quoted_margin: float | None = None
+    quoted_margin_percent: float | None = None
+
+
+class QuoteCalculation(BaseModel):
+    lines: list[LineCalculation]

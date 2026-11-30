@@ -13,7 +13,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 from auto_quote.documents.renderer.quote_renderer import QuoteRenderer
-from auto_quote.models.quote import Quote, QuoteLine
+from auto_quote.models.quote import Quote, QuoteLanguage, QuoteLine
 from auto_quote.models.quote_template import QuoteTemplate, TemplateTextSizes
 
 
@@ -21,20 +21,6 @@ REGULAR_FONT = "QuoteTemplateRegular"
 MEDIUM_FONT = "QuoteTemplateMedium"
 PAGE_WIDTH, PAGE_HEIGHT = A4
 POINTS_PER_INCH = 72
-GERMAN_MONTHS = [
-    "Januar",
-    "Februar",
-    "März",
-    "April",
-    "Mai",
-    "Juni",
-    "Juli",
-    "August",
-    "September",
-    "Oktober",
-    "November",
-    "Dezember",
-]
 
 
 class _TextSetter:
@@ -127,6 +113,9 @@ class TemplateQuoteRenderer(QuoteRenderer):
 
     def __init__(self, template: QuoteTemplate, template_folder: Path):
         self.template = template
+        self.template_folder = template_folder
+        # One renderer per further language, with the fixed texts of the template in that language (see QuoteTemplate.for_language).
+        self._language_renderers: dict[QuoteLanguage, TemplateQuoteRenderer] = {}
         self.layout = template.layout
         self.emphasis = template.emphasis
         fonts = template.fonts
@@ -141,6 +130,9 @@ class TemplateQuoteRenderer(QuoteRenderer):
         self.footer_image = ImageReader(template_folder / template.footer_image) if template.footer_image else None
 
     def render(self, quote: Quote, issue_date: date) -> bytes:
+        renderer = self._renderer_for(quote.language)
+        if renderer is not self:
+            return renderer.render(quote=quote, issue_date=issue_date)
         pages = self._lay_out(quote=quote, issue_date=self.template.test.issue_date or issue_date)
         buffer = BytesIO()
         canvas = Canvas(buffer, pagesize=A4)
@@ -162,6 +154,14 @@ class TemplateQuoteRenderer(QuoteRenderer):
         canvas.save()
         return buffer.getvalue()
 
+    def _renderer_for(self, language: QuoteLanguage) -> TemplateQuoteRenderer:
+        template = self.template.for_language(language)
+        if template is self.template:
+            return self
+        if language not in self._language_renderers:
+            self._language_renderers[language] = TemplateQuoteRenderer(template=template, template_folder=self.template_folder)
+        return self._language_renderers[language]
+
     def _lay_out(self, quote: Quote, issue_date: date) -> list[_Page]:
         layout = self.layout
         page = _Page()
@@ -170,7 +170,13 @@ class TemplateQuoteRenderer(QuoteRenderer):
         address = quote.address or [line for line in (quote.company or quote.customer, quote.contact) if line]
         for index, line in enumerate(address):
             page.texts.append(_Text(line, layout.left, layout.address_top + index * layout.large_line_height, large=True))
-        date_text = f"{self.template.place}, {issue_date.day}. {GERMAN_MONTHS[issue_date.month - 1]} {issue_date.year}"
+        date_text = self.template.date_format.format(
+            place=self.template.place,
+            day=issue_date.day,
+            month=self.template.month_names[issue_date.month - 1],
+            month_number=issue_date.month,
+            year=issue_date.year,
+        )
         page.texts.append(_Text(date_text, layout.left, layout.date_top))
         self._add_title(page, quote, layout.title_top)
         page.texts += self._info_block()

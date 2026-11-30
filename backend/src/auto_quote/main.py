@@ -5,14 +5,21 @@ from dotenv import load_dotenv
 
 from auto_quote.auth.session_cookie import SessionCookieProvider
 from auto_quote.controllers.document_index import DocumentIndexController
+from auto_quote.controllers.erp_handover import ErpHandoverController
 from auto_quote.controllers.extraction import ExtractionController
 from auto_quote.controllers.extraction_configuration import DEFAULT_EXTRACTION_CONFIGURATION, ExtractionConfigurationController
 from auto_quote.controllers.follow_up_configuration import DEFAULT_FOLLOW_UP_CONFIGURATION, FollowUpConfigurationController
+from auto_quote.controllers.mail_request import MailRequestController
+from auto_quote.controllers.onlineshop import OnlineshopController
+from auto_quote.controllers.price_list import PriceListController
 from auto_quote.controllers.product import ProductController
 from auto_quote.controllers.quote import QuoteController
+from auto_quote.controllers.quote_calculation import QuoteCalculationController
 from auto_quote.controllers.quote_configuration import DEFAULT_QUOTE_CONFIGURATION, QuoteConfigurationController
+from auto_quote.controllers.quote_draft import QuoteDraftController
 from auto_quote.controllers.quote_template import QuoteTemplateController
 from auto_quote.controllers.retrieval import RetrievalController
+from auto_quote.controllers.translation import TranslationController
 from auto_quote.documents.reader.document_reader import DocumentType
 from auto_quote.documents.reader.docx import DOCXDocumentReader
 from auto_quote.documents.reader.pdf import PDFDocumentReader
@@ -32,6 +39,12 @@ from auto_quote.models.json_file.indexed_document import JSONFileIndexedDocument
 from auto_quote.models.json_file.product import JSONFileProductDatabase
 from auto_quote.models.json_file.quote_configuration import JSONFileQuoteConfigurationDatabase
 from auto_quote.models.quote_template import QuoteTemplate
+from auto_quote.routes.erp_handover import create_erp_handover_router
+from auto_quote.routes.mail_request import create_mail_request_router
+from auto_quote.routes.onlineshop import create_onlineshop_router
+from auto_quote.routes.price_list import create_price_list_router
+from auto_quote.routes.quote_calculation import create_quote_calculation_router
+from auto_quote.routes.quote_draft import create_quote_draft_router
 from auto_quote.server import create_app
 
 
@@ -40,6 +53,9 @@ ROOT_FOLDER = BACKEND_FOLDER.parent
 DATA_FOLDER = BACKEND_FOLDER / "data"
 BRANDING_FOLDER = ROOT_FOLDER / "branding"
 QUOTE_TEMPLATE_FOLDER = DATA_FOLDER / "quote_template"
+QUOTE_CALCULATION_FILE = DATA_FOLDER / "quote_calculation" / "calculation.json"
+PRICE_LIST_DATA_FILE = DATA_FOLDER / "price_lists" / "price_lists.json"
+ONLINESHOP_DATA_FOLDER = DATA_FOLDER / "onlineshop"
 ENV = os.getenv("ENV", "local")
 
 load_dotenv(ROOT_FOLDER / f".env.{ENV}")
@@ -64,6 +80,20 @@ quote_configuration_controller = QuoteConfigurationController(quote_configuratio
 
 product_database = JSONFileProductDatabase(json_file_path=DATA_FOLDER / "products.json")
 product_controller = ProductController(product_database=product_database)
+# Supplier price lists, one folder per supplier; outside the repository because they hold purchase prices.
+price_list_controller = PriceListController(
+    product_database=product_database,
+    source_folder=Path(os.getenv("PRICE_LISTS_FOLDER") or DATA_FOLDER / "price_lists" / "Lieferanten"),
+    data_file=PRICE_LIST_DATA_FILE,
+)
+# The online shop export (articles, variants, print techniques with prices); outside the repository because it holds purchase prices.
+onlineshop_export_folder = os.getenv("ONLINESHOP_EXPORT_FOLDER")
+onlineshop_controller = OnlineshopController(
+    product_database=product_database,
+    source_folder=Path(onlineshop_export_folder) if onlineshop_export_folder else None,
+    data_file=ONLINESHOP_DATA_FOLDER / "onlineshop_index.json",
+    config_file=ONLINESHOP_DATA_FOLDER / "konfiguration.json",
+)
 
 branding = Branding.model_validate_json((BRANDING_FOLDER / "branding.json").read_text(encoding="utf-8"))
 branding_logo = (BRANDING_FOLDER / "logo.png").read_bytes()
@@ -102,10 +132,17 @@ quote_renderer: QuoteRenderer
 if quote_template_file.is_file():
     quote_template = QuoteTemplate.model_validate_json(quote_template_file.read_text(encoding="utf-8"))
     quote_renderer = TemplateQuoteRenderer(template=quote_template, template_folder=QUOTE_TEMPLATE_FOLDER)
-    quote_completer = QuoteTemplateController(template=quote_template, template_folder=QUOTE_TEMPLATE_FOLDER).complete_quote
+    quote_template_controller = QuoteTemplateController(template=quote_template, template_folder=QUOTE_TEMPLATE_FOLDER)
+    quote_completer = quote_template_controller.complete_quote
+    closing_line_prefixes = quote_template.closing_line_prefixes
+    number_provider = quote_template_controller.next_number
+    own_mail_domains = quote_template.own_mail_domains
 else:
     quote_renderer = ReportLabQuoteRenderer(branding=branding, logo=branding_logo, font_files=branding_font_files)
     quote_completer = None
+    closing_line_prefixes = []
+    number_provider = None
+    own_mail_domains = []
 quote_controller = QuoteController(
     quote_configuration_database=quote_configuration_database,
     product_database=product_database,
@@ -114,8 +151,12 @@ quote_controller = QuoteController(
     quote_renderer=quote_renderer,
     llm=llm,
     quote_completer=quote_completer,
+    price_list_controller=price_list_controller,
+    onlineshop_controller=onlineshop_controller,
 )
 extraction_database = JSONFileExtractionDatabase(json_file_path=DATA_FOLDER / "extractions.json")
+# The customer documents in another language than German (PDF and reply mail); the texts the salespeople work with stay German.
+translation_controller = TranslationController(llm=llm, extraction_database=extraction_database)
 extraction_controller = ExtractionController(
     extraction_database=extraction_database,
     extraction_configuration_database=extraction_configuration_database,
@@ -123,6 +164,7 @@ extraction_controller = ExtractionController(
     retrieval_controller=retrieval_controller,
     quote_controller=quote_controller,
     llm=llm,
+    translation_controller=translation_controller,
 )
 
 app = create_app(
@@ -134,3 +176,48 @@ app = create_app(
     product_controller=product_controller,
     auth_provider=auth_provider,
 )
+# The bottom-up calculation of a quote (purchase prices, factors, margin), from a file next to the other data; see QuoteCalculationController.
+quote_calculation_controller = QuoteCalculationController(
+    extraction_database=extraction_database,
+    data_file=QUOTE_CALCULATION_FILE,
+    price_list_controller=price_list_controller,
+    onlineshop_controller=onlineshop_controller,
+)
+app.include_router(create_quote_calculation_router(quote_calculation_controller=quote_calculation_controller, auth_provider=auth_provider))
+app.include_router(create_price_list_router(price_list_controller=price_list_controller, auth_provider=auth_provider))
+app.include_router(create_onlineshop_router(onlineshop_controller=onlineshop_controller, auth_provider=auth_provider))
+# The quote draft the salesperson edits in the one-screen view (see QuoteDraftController).
+quote_draft_controller = QuoteDraftController(
+    extraction_database=extraction_database,
+    quote_controller=quote_controller,
+    closing_line_prefixes=closing_line_prefixes,
+    number_provider=number_provider,
+    own_mail_domains=own_mail_domains,
+    shop_search=onlineshop_controller.search,
+    calculation_controller=quote_calculation_controller,
+    onlineshop_controller=onlineshop_controller,
+    translation_controller=translation_controller,
+)
+app.include_router(create_quote_draft_router(quote_draft_controller=quote_draft_controller, auth_provider=auth_provider))
+# "Ins enventa übernehmen": a folder per handover for the RPA robot; it holds purchase prices, so it lies outside the repository.
+erp_handover_controller = ErpHandoverController(
+    extraction_database=extraction_database,
+    quote_draft_controller=quote_draft_controller,
+    calculation_controller=quote_calculation_controller,
+    extraction_controller=extraction_controller,
+    handover_folder=Path(os.getenv("ENVENTA_HANDOVER_FOLDER") or DATA_FOLDER / "enventa_uebergabe"),
+    onlineshop_controller=onlineshop_controller,
+)
+app.include_router(create_erp_handover_router(erp_handover_controller=erp_handover_controller, auth_provider=auth_provider))
+# Customer mails (.msg from Outlook or .eml) as input, and the reply as an Outlook draft; the mails and attachments are kept in the data
+# folder, outside the repository (see MailRequestController).
+mail_request_controller = MailRequestController(
+    extraction_controller=extraction_controller,
+    extraction_database=extraction_database,
+    llm=llm,
+    requests_folder=DATA_FOLDER / "requests",
+    document_readers=document_readers,
+    own_mail_domains=own_mail_domains,
+    translation_controller=translation_controller,
+)
+app.include_router(create_mail_request_router(mail_request_controller=mail_request_controller, auth_provider=auth_provider))

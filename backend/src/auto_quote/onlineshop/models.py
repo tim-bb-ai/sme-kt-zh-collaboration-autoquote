@@ -1,0 +1,128 @@
+from enum import StrEnum
+
+from pydantic import BaseModel
+
+
+# The online shop export (PIM) as the app keeps it: per shop article (head article) its variants with the sales price tiers of the
+# shop and the purchase prices, and the print positions with the printing techniques that can be ordered on them. Purchase prices stay
+# in this git-ignored data and never reach the model; the catalogue and the prompt only get the shop's sales prices.
+
+
+class PriceTier(BaseModel):
+    from_quantity: float
+    price: float
+    currency: str = "CHF"
+
+
+class PrintTechnique(BaseModel):
+    code: str
+    # E.g. "Tampondruck, 1-seitig, 1-farbig", from "Veredelung: Tampondruck, 1-seitig, 1-farbig".
+    label: str
+    technique: str = ""
+    colours: str = ""
+    sales_tiers: list[PriceTier] = []
+    purchase_tiers: list[PriceTier] = []
+    # One-off costs per print position (Einrichtung, Klischee, Sieb): purchase price in its currency and the shop's sales price in CHF.
+    setup_purchase: float = 0.0
+    setup_currency: str = "CHF"
+    setup_sales: float = 0.0
+    supplier: str = ""
+
+
+class PrintPosition(BaseModel):
+    position: str
+    technique: str
+    # Handling fee of the supplier per print position (e.g. 0.12 EUR); the shop adds it once to the one-off costs.
+    handling: float = 0.0
+    handling_currency: str = "EUR"
+
+
+class ShopVariant(BaseModel):
+    sku: str
+    colour: str = ""
+    supplier_id: str = ""
+    # The supplier's order number with its colour name, e.g. "1.3703 / style icon" (bestellnummer of the export).
+    order_number: str = ""
+    # Customs tariff number (warencode of the export), e.g. "8211.9300".
+    customs_tariff: str = ""
+    sales_tiers: list[PriceTier] = []
+    purchase_tiers: list[PriceTier] = []
+    # Index into ShopIndex.position_sets: variants of an article mostly share their print positions.
+    position_set: int = -1
+
+
+class ShopArticle(BaseModel):
+    sku: str
+    name: str
+    title: str = ""
+    supplier_id: str = ""
+    family: str = ""
+    categories: list[str] = []
+    # Country of origin (countryOfOrigin of the export, codes written out: "CN", "CHN", "CHINA" -> "China").
+    origin: str = ""
+    # Notes of purchasing for the P-Konfig (memo_pkonf), e.g. minimum order values and setup costs of the supplier; and the article
+    # note (memo_artikelnotiz), e.g. who is responsible. Internal, never in a quote.
+    supplier_note: str = ""
+    article_note: str = ""
+    variants: list[ShopVariant] = []
+    # The variant whose prices most variants share; quoted when the request names no colour.
+    main_variant: str = ""
+
+
+class ShopIndex(BaseModel):
+    articles: dict[str, ShopArticle] = {}
+    techniques: dict[str, PrintTechnique] = {}
+    position_sets: list[list[PrintPosition]] = []
+    source_files: list[str] = []
+
+
+class RoundingMode(StrEnum):
+    # The next step strictly below the shop price: 23.95 -> 23.90, 23.52 -> 23.50.
+    BELOW = "below"
+    DOWN = "down"
+    HALF_UP = "half_up"
+    UP = "up"
+
+
+class ShopConfig(BaseModel):
+    # The quoted unit price is the shop's price per piece (one-off costs included, to the cent), rounded to rounding_step in
+    # rounding_mode. bb's rule (Tim, 27.11.2026): shop price first, then down to the next 0.05 below it, so the quoted price is always
+    # rounded and below the shop. F01: the shop gives 23.95 for 100 Climber with 1-colour pad printing, bb quoted 23.90.
+    rounding_step: float = 0.05
+    rounding_mode: RoundingMode = RoundingMode.BELOW
+    # The shop converts the supplier's handling fee per print position (in EUR) with this factor (0.12 EUR -> 0.13, 0.45 EUR -> 0.50).
+    handling_factor: float = 1.1
+    # Today's rates (CHF per unit of the currency): for the purchase prices in the calculation tab (contribution margin) and, together
+    # with export_exchange_rates, for the sales prices of articles bought in that currency.
+    exchange_rates: dict[str, float] = {}
+    # The rates the shop used when the export was made. The shop derives the sales price of an article bought in EUR or USD from the
+    # purchase price and the rate, so it re-prices these articles when the rate changes; the export keeps the old prices. With both
+    # rates set, such sales prices are converted by exchange_rates / export_exchange_rates. Export of 25.11.2026: EUR 1.05, USD 0.95;
+    # rates from 26.11.2026: EUR 1.10, USD 1.00 (Tim). The live shop then matches to the cent or within 1 to 2 Rappen per tier, as the
+    # export only has rounded prices.
+    export_exchange_rates: dict[str, float] = {}
+    # The shop's markup on finishings bought in EUR or USD (print tiers, setup): sales = purchase × rate × 1.5. Finishings whose export
+    # price does not follow it are fixed CHF prices and are not converted.
+    finishing_markup: float = 1.5
+    # Price shop articles from today's prices on the shop (see onlineshop/live.py); the export is the fallback. Kept for cache_minutes.
+    live_prices: bool = True
+    shop_url: str = "https://bbtrading.ch"
+    live_cache_minutes: float = 60
+    note: str = ""
+
+
+class ImportedShopFile(BaseModel):
+    file_name: str
+    records: int
+
+
+class ShopImportResult(BaseModel):
+    files: list[ImportedShopFile]
+    articles: int
+    variants: int
+    techniques: int
+    created_products: int
+    updated_products: int
+    kept_products: int
+    removed_products: int
+    warnings: list[str]
