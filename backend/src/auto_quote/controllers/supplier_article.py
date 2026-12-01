@@ -58,7 +58,7 @@ READ_SYSTEM_PROMPT = (
     "carton or box (e.g. labels per carton) has per_carton true and per_piece false; then give pieces_per_carton from the packing unit. "
     "discountable false when the offer excludes the cost from its discount (e.g. «nicht rabattierbar»). Freight «auf Anfrage» is no "
     "cost: say so in notes.\n"
-    "- discount_percent: a reseller discount the offer grants on its prices (e.g. «Wiederverkäuferrabatt 29 %» is 29), else 0. Keep "
+    "- discount_percent: a reseller discount the offer grants on its prices (e.g. «Wiederverkäuferrabatt 20 %» is 20), else 0. Keep "
     "all prices as shown, before the discount.\n"
     "- name: a short German article title without the brand's marketing words. description_lines: German, one attribute per line "
     "as «Label: Wert», e.g. «Material: Baumwolle», «Grösse: 38 x 42 cm», «Füllmenge: 500 ml». No prices in the text.\n"
@@ -161,6 +161,8 @@ class SupplierArticleController:
             return SupplierPrice(None, [], f"Kein Wechselkurs für {article.currency}, Preis bitte von Hand setzen")
         if not article.price_tiers:
             return SupplierPrice(None, [], "Kein Einkaufspreis gelesen, Preis bitte von Hand setzen")
+        if factor is None:
+            return SupplierPrice(None, [], "Kein Lieferantenfaktor (LF) hinterlegt, Preis bitte von Hand setzen")
         components = calculate_components(self._components(article, quantity, rate, factor, source_label), quantity)
         price = round(sum(component.sales_price_per_unit for component in components), 2)
         provisional = " (vorläufig)" if factors.provisional and not _has_own_factor(factors, article) else ""

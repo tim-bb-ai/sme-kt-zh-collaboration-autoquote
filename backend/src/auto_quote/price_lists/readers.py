@@ -99,7 +99,7 @@ def _read_pdf(path: Path) -> PriceListContent:
     return PriceListContent(articles=list(articles.values()), document_text="\n".join(pages))
 
 
-# A line such as "38 1.3603 Spartan, 91 mm, rot 17.35 25.00 CH 82119300": an optional page number, the article number, the name,
+# A line such as "12 1.2345 Muster, 90 mm, rot 10.00 15.00 CH 82119300": an optional page number, the article number, the name,
 # then the prices. The first price is the list price, as the column headers of such lists print it before the retail price.
 def _parse_pdf_line(line: str) -> RawArticle | None:
     tokens = line.split()

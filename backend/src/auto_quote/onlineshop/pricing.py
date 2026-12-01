@@ -23,7 +23,7 @@ CHF = "CHF"
 LIVE_SOURCE = "Shop live"
 EXPORT_SOURCE = "Shop-Export"
 # How far (CHF) a finishing price may be from purchase × export rate × finishing_markup to count as derived: the export rounds both
-# prices to the cent. 2 Rappen keep setup 90.00 for 56.70 EUR (89.30) fixed; checked on 49 articles (bb/Testfaelle, 27.11.2026).
+# prices to the cent. 2 Rappen keep fixed CHF setup prices fixed; checked on 49 articles (27.11.2026).
 DERIVED_TOLERANCE = 0.02
 _ROUNDING = {RoundingMode.DOWN: ROUND_FLOOR, RoundingMode.HALF_UP: ROUND_HALF_UP, RoundingMode.UP: ROUND_CEILING}
 
@@ -260,7 +260,7 @@ def _rate_change(currency: str, config: ShopConfig) -> Decimal | None:
 
 # The sales price with today's rate (see ShopConfig.export_exchange_rates). A finishing (markup given) follows the rate only when the
 # shop derives its price from the purchase price, i.e. purchase × export rate × finishing_markup within 2 Rappen; a finishing priced at a
-# fixed CHF amount (setup 90.00 for 56.70 EUR, 40.00 for screen printing) stays as it is, as the shop keeps it. Converted currencies
+# fixed CHF amount (e.g. some setup costs) stays as it is, as the shop keeps it. Converted currencies
 # are added to `converted` for the note.
 def _current_sales(price: float, purchase: PriceTier | None, config: ShopConfig, converted: set[str], markup: float | None = None) -> float:
     currency = purchase.currency if purchase is not None else CHF

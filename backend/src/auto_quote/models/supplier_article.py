@@ -20,7 +20,7 @@ class SupplierCost(BaseModel):
     per_piece: bool
     # A per-piece cost with tiers is one entry per tier; the tier reached by the quantity counts.
     from_quantity: float = Field(default=0, ge=0)
-    # Per carton (e.g. «Etiketten/Handling 0.40 € je Karton»): the number of cartons follows from the article's pieces_per_carton.
+    # Per carton (e.g. «Etiketten/Handling je Karton»): the number of cartons follows from the article's pieces_per_carton.
     per_carton: bool = False
     # False when the offer excludes the cost from its reseller discount (e.g. freight «nicht rabattierbar»).
     discountable: bool = True
@@ -41,7 +41,7 @@ class SupplierArticleData(BaseModel):
     price_tiers: list[SupplierPriceTier] = []
     costs: list[SupplierCost] = []
     min_quantity: float | None = None
-    # Reseller discount the offer grants on its prices (e.g. «Wiederverkäuferrabatt 29 %»); the prices above stay as shown.
+    # Reseller discount the offer grants on its prices (e.g. «Wiederverkäuferrabatt 20 %»); the prices above stay as shown.
     discount_percent: float = Field(default=0, ge=0, lt=100)
     # Packing unit, for costs per carton.
     pieces_per_carton: float | None = None
@@ -71,15 +71,16 @@ class SupplierArticleReadResult(BaseModel):
     warnings: list[str] = []
 
 
-# Supplier factors (LF) of the ERP: sales price = EK × exchange rate × LF. Tim sends the real factors per supplier later; until then
-# the default from the P-Konfig example (Mappe1, LF 2.25) is used and every such price is marked provisional.
+# Supplier factors (LF) of the ERP: sales price = EK × exchange rate × LF. bb's factors are internal: they live only in the local
+# data/lieferantenfaktoren.json (git-ignored), never in the code. Without a factor there, no sales price is calculated.
 class SupplierFactors(BaseModel):
-    default_factor: float = 2.25
-    # By supplier number or name (compared without case), e.g. {"1238": 1.55}.
+    # The factor for suppliers without their own; None: none set.
+    default_factor: float | None = None
+    # By supplier number or name (compared without case), e.g. {"<supplier number>": <factor>}.
     factors: dict[str, float] = {}
     provisional: bool = True
 
-    def factor_for(self, article: SupplierArticleData) -> float:
+    def factor_for(self, article: SupplierArticleData) -> float | None:
         by_key = {key.strip().casefold(): value for key, value in self.factors.items()}
         for key in (article.supplier_number, article.supplier_name):
             if key.strip() and key.strip().casefold() in by_key:

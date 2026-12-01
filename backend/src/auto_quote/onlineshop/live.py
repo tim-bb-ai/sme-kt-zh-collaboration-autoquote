@@ -33,7 +33,7 @@ _FAILURE_SECONDS = 300
 class LiveTechnique:
     tiers: list[PriceTier]
     setup: float
-    # Handling fee per position as the shop charges it, in CHF (the supplier's fee × 1.1).
+    # Handling fee per position as the shop charges it, in CHF (the supplier's fee × handling_factor).
     handling: float
 
 

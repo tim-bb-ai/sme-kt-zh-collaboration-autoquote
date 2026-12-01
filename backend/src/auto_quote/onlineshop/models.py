@@ -107,24 +107,24 @@ class ExchangeRates(BaseModel):
 
 class ShopConfig(BaseModel):
     # The quoted unit price is the shop's price per piece (one-off costs included, to the cent), rounded to rounding_step in
-    # rounding_mode. bb's rule (Tim, 30.11.2026): always the exact shop price, no rounding. Until then it was the next 0.05 below the
-    # shop price; F01 (Soll 23.90) is quoted at the shop's 23.95 since.
+    # rounding_mode. bb's rule (Tim, 30.11.2026): always the exact shop price, no rounding.
     rounding_step: float = 0.05
     rounding_mode: RoundingMode = RoundingMode.EXACT
-    # The shop converts the supplier's handling fee per print position (in EUR) with this factor (0.12 EUR -> 0.13, 0.45 EUR -> 0.50).
-    handling_factor: float = 1.1
+    # The shop converts the supplier's handling fee per print position (in EUR) with this factor. bb's value is internal and lives only
+    # in the local data/onlineshop/konfiguration.json (git-ignored).
+    handling_factor: float = 1.0
     # Today's rates (CHF per unit of the currency): for the purchase prices in the calculation tab (contribution margin) and, together
     # with export_exchange_rates, for the sales prices of articles bought in that currency.
     exchange_rates: dict[str, float] = {}
     # The rates the shop used when the export was made. The shop derives the sales price of an article bought in EUR or USD from the
     # purchase price and the rate, so it re-prices these articles when the rate changes; the export keeps the old prices. With both
-    # rates set, such sales prices are converted by exchange_rates / export_exchange_rates. Export of 25.11.2026: EUR 1.05, USD 0.95;
-    # rates from 26.11.2026: EUR 1.10, USD 1.00 (Tim). The live shop then matches to the cent or within 1 to 2 Rappen per tier, as the
-    # export only has rounded prices.
+    # rates set, such sales prices are converted by exchange_rates / export_exchange_rates. The live shop then matches to the cent or
+    # within 1 to 2 Rappen per tier, as the export only has rounded prices.
     export_exchange_rates: dict[str, float] = {}
-    # The shop's markup on finishings bought in EUR or USD (print tiers, setup): sales = purchase × rate × 1.5. Finishings whose export
-    # price does not follow it are fixed CHF prices and are not converted.
-    finishing_markup: float = 1.5
+    # The shop's markup on finishings bought in EUR or USD (print tiers, setup): sales = purchase × rate × markup. Finishings whose
+    # export price does not follow it are fixed CHF prices and are not converted. bb's value is internal and lives only in the local
+    # data/onlineshop/konfiguration.json (git-ignored).
+    finishing_markup: float = 1.0
     # Price shop articles from today's prices on the shop (see onlineshop/live.py); the export is the fallback. Kept for cache_minutes.
     live_prices: bool = True
     shop_url: str = "https://bbtrading.ch"

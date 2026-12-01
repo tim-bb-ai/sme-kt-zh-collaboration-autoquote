@@ -71,7 +71,7 @@ class SupplierConfig(BaseModel):
     setup_factor: float
     customer_discounts: list[CustomerDiscountTier] = []
     finishings: list[FinishingOption] = []
-    # Our own article numbers for supplier articles already in the ERP, e.g. {"1.3703": "100_00522"}.
+    # Our own article numbers for supplier articles already in the ERP, e.g. {"<supplier article>": "<our article>"}.
     bb_article_numbers: dict[str, str] = {}
     # Values not yet confirmed by purchasing; shown in the calculation so nobody mistakes them for final.
     provisional_note: str = ""

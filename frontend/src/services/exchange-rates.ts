@@ -1,6 +1,6 @@
 import { ApiClient } from "@/services/api";
 
-// The exchange rates bb's CFO sets: CHF per unit of the currency (e.g. EUR 1.10). They price the purchase prices of the shop,
+// The exchange rates bb's CFO sets: CHF per unit of the currency. They price the purchase prices of the shop,
 // the price lists and the supplier articles (Kurs in the P-Konfig).
 export interface ExchangeRates {
     rates: Record<string, number>;

@@ -15,8 +15,8 @@ SUPPLIER_FACTOR_LABEL = "LF"
 SETUP_LABEL = "Drucknebenkosten"
 PRICE_LIST_SOURCE = "Preisliste"
 ARTICLE_POSITION = 10
-# Words of an ERP component (calculation file) that tell its group when the file gives none, e.g. "Transport frei Haus" (999_0107),
-# "myclimate-Beitrag" (3546_CO2), "Nicht vorkalkulierte Kosten" (999_NACHKALK), "Drucknebenkosten pro Farbe/Motiv" (999_NKF).
+# Words of an ERP component (calculation file) that tell its group when the file gives none, e.g. "Transport frei Haus",
+# "myclimate-Beitrag", "Nicht vorkalkulierte Kosten", "Drucknebenkosten pro Farbe/Motiv".
 GROUP_WORDS = [
     (ComponentGroup.TRANSPORT, ("transport",)),
     (ComponentGroup.CUSTOMS, ("zoll",)),

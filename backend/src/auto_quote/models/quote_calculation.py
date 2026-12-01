@@ -32,7 +32,7 @@ class CalculationComponent(BaseModel):
     purchase_price: float = 0.0
     # A flat amount (Pauschal) is for the whole order and is spread over the quoted quantity.
     flat: bool = False
-    # Factors from purchase price to gross sales price, e.g. {"LF": 1.55, "Veredelung": 0.97}.
+    # Factors from purchase price to gross sales price, e.g. {"Kurs": <rate>, "LF": <factor>}.
     factors: dict[str, float] = {}
     # Discount granted to the customer (bb-Rabatt).
     discount_percent: float = 0.0

@@ -13,7 +13,7 @@ CODE_COLUMN, CODE_CURRENCY_COLUMN = 5, 6
 
 
 # A supplier from bb's supplier list (export from enventa): number, name and the currency bb buys in. The currency decides the
-# currency of the purchase price (EK) in the P-Konfig; it is not always the country's (e.g. 109 PF Concept is EU, but in CHF).
+# currency of the purchase price (EK) in the P-Konfig; it is not always the country's (an EU supplier may sell in CHF).
 class Supplier(BaseModel):
     number: str
     name: str

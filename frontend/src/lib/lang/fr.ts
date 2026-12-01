@@ -61,7 +61,7 @@ export const app: typeof englishApp = {
         },
         rates: {
             title: "Exchange rates",
-            text: "The CFO's rates in CHF per unit of the currency (EUR 1.10 means 1 euro costs 1.10 francs). They apply to the purchase price in the online shop, the price lists and new supplier articles (column «Kurs» in the P-Konfig). A change applies to every calculation after saving; positions already calculated change only when they are calculated again.",
+            text: "The CFO's rates in CHF per unit of the currency (the rate for EUR says how many francs 1 euro costs). They apply to the purchase price in the online shop, the price lists and new supplier articles (column «Kurs» in the P-Konfig). A change applies to every calculation after saving; positions already calculated change only when they are calculated again.",
             loading: "Loading rates…",
             currency: "Currency",
             rate: "Rate",

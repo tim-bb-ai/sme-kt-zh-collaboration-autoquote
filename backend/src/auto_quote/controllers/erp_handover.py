@@ -217,7 +217,7 @@ def _check(draft: QuoteDraft, calculation: QuoteCalculation | None) -> HandoverC
 PKONFIG_SUFFIX = "_P"
 
 
-# In the P-Konfig every component is an enventa article with «_P», e.g. 140_02079_P (Tim, 01.12.2026).
+# In the P-Konfig every component is an enventa article with «_P», e.g. 123_45678_P (Tim, 01.12.2026).
 def pkonfig_article(reference: str) -> str:
     reference = reference.strip()
     return reference if not reference or reference.endswith(PKONFIG_SUFFIX) else f"{reference}{PKONFIG_SUFFIX}"

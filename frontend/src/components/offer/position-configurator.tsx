@@ -21,7 +21,7 @@ const SUPPLIER_FACTOR = "LF";
 const ARTICLE_FACTOR = "AF";
 const IMPORT_QUOTA = "IQ";
 const NAMED_FACTORS = [RATE_FACTOR, SUPPLIER_FACTOR, ARTICLE_FACTOR, IMPORT_QUOTA];
-// In the P-Konfig every component is an enventa article with «_P» (e.g. 140_02079_P); only there.
+// In the P-Konfig every component is an enventa article with «_P» (e.g. 123_45678_P); only there.
 const pkonfigArticle = (reference: string): string => (reference.endsWith("_P") ? reference : `${reference}_P`);
 const GROUP_ORDER: ComponentGroup[] = [ComponentGroups.ARTICLE, ComponentGroups.FINISHING, ComponentGroups.ANCILLARY, ComponentGroups.CUSTOMS, ComponentGroups.TRANSPORT];
 // Groups without values in Schritt 1: the table shows them with what will follow.

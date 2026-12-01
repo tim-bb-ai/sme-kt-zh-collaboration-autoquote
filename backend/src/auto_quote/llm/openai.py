@@ -64,6 +64,9 @@ class OpenAILLM(LLM):
                 text=text_config if text_config is not None else omit,
                 tools=tools if tools is not None else omit,
                 tool_choice=tool_choice if tool_choice is not None else omit,
+                # Requests carry internal data (purchase prices from supplier offers, customer requests): the provider must not keep the
+                # response for later retrieval.
+                store=False,
             )
         except OpenAIError as e:
             logger.error(f"Error generating a response with {self.model}: {e}")
