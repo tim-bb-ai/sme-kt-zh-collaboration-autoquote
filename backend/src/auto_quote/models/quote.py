@@ -13,6 +13,12 @@ class QuoteLanguage(StrEnum):
     ITALIAN = "it"
 
 
+# The currency the customer documents show. The app calculates in CHF; for EUR the PDF converts with bb's rates (Tim, 01.12.2026).
+class QuoteCurrency(StrEnum):
+    CHF = "CHF"
+    EUR = "EUR"
+
+
 class QuoteLineType(StrEnum):
     PRODUCT = "product"
     EXTRA = "extra"
@@ -49,6 +55,7 @@ class Quote(BaseModel):
     total: float
     # Quotes stored before the language was recorded are read as English.
     language: QuoteLanguage = QuoteLanguage.ENGLISH
+    currency: QuoteCurrency = QuoteCurrency.CHF
     # Filled for a quote template (see QuoteTemplate); empty in quotes stored before, which the default layout does not need.
     company: str = ""
     contact: str = ""

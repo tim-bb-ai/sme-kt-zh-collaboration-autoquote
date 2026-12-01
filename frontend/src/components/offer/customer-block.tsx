@@ -1,12 +1,22 @@
-import type { FunctionComponent } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { FunctionComponent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { PanelLabel, TextField } from "@/components/offer/fields";
-import type { DraftCustomer } from "@/services/quote-draft";
+import { ComboField, PanelLabel, TextField } from "@/components/offer/fields";
+import { customersService } from "@/services/customers";
+import type { Customer } from "@/services/customers";
+import { quoteDraftService } from "@/services/quote-draft";
+import type { DraftCustomer, DraftHeader, ErpHeaderOptions } from "@/services/quote-draft";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 
-// The customer of the quote as its own block (Tim, 30.11.2026: not small as in the mockup). The customer number is typed in by hand,
-// everything else comes from the mail and can be changed.
+// The customer of the quote as its own block (Tim, 30.11.2026: not small as in the mockup). The fields come from the mail and can be
+// changed. Typing into a field suggests customers of bb's customer list; picking one, or typing a known customer number, fills in
+// what the list knows (address, phone, e-mail, payment terms, VK, ABW; Tim, 01.12.2026).
+
+// Fields whose text is looked up in the customer list (contact and salutation are not in it).
+const SEARCHED: (keyof DraftCustomer)[] = ["number", "company", "email", "phone", "street", "postal_city"];
+const MIN_SEARCH_LENGTH = 2;
+const SEARCH_DELAY_MS = 250;
 
 // Ordered so that the long fields (company, salutation, street) get two of the four columns.
 const FIELDS: { key: keyof DraftCustomer; wide?: boolean }[] = [
@@ -19,14 +29,117 @@ const FIELDS: { key: keyof DraftCustomer; wide?: boolean }[] = [
     { key: "postal_city", wide: true },
 ];
 
+// The header fields of the enventa offer and the list each is picked from (Tim, 01.12.2026; bb's Anleitung Angebote, Kopfdaten).
+const HEADER_FIELDS: { key: keyof DraftHeader; options: (options: ErpHeaderOptions) => string[]; wide?: boolean }[] = [
+    { key: "delivery_text_1", options: (options) => options.delivery_texts_1, wide: true },
+    { key: "delivery_text_2", options: (options) => options.delivery_texts_2, wide: true },
+    { key: "payment_terms", options: (options) => options.payment_terms, wide: true },
+    { key: "sales_rep", options: (options) => options.staff },
+    { key: "handler", options: (options) => options.staff },
+];
+
+const NO_OPTIONS: ErpHeaderOptions = { delivery_texts_1: [], delivery_texts_2: [], payment_terms: [], staff: [], staff_codes: {} };
+
+// Only what the list knows overwrites a field; an empty value in the list keeps what came from the mail.
+const filled = <T extends object>(values: T): Partial<T> =>
+    Object.fromEntries(Object.entries(values).filter(([, value]) => typeof value === "string" && value.trim() !== "")) as Partial<T>;
+
 export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ workspace }) => {
     const { t } = useTranslation();
     const { draft } = workspace;
+    const [headerOptions, setHeaderOptions] = useState<ErpHeaderOptions>(NO_OPTIONS);
+    // The field whose suggestions are shown, and the customers found for its text.
+    const [suggestFor, setSuggestFor] = useState<keyof DraftCustomer | null>(null);
+    const [suggestions, setSuggestions] = useState<Customer[]>([]);
+    const searchTimer = useRef<number | undefined>(undefined);
+    const latestSearch = useRef(0);
+
+    useEffect(() => {
+        quoteDraftService
+            .getHeaderOptions()
+            .then(setHeaderOptions)
+            .catch(() => setHeaderOptions(NO_OPTIONS));
+    }, []);
+
     if (draft === null) {
         return null;
     }
     const customer = draft.customer;
     const save = (key: keyof DraftCustomer) => (value: string) => void workspace.updateDraft({ customer: { [key]: value } });
+    const saveHeader = (key: keyof DraftHeader) => (value: string) => void workspace.updateDraft({ header: { [key]: value } });
+
+    const suggest = (key: keyof DraftCustomer) => (text: string) => {
+        window.clearTimeout(searchTimer.current);
+        setSuggestFor(key);
+        const request = ++latestSearch.current;
+        if (text.trim().length < MIN_SEARCH_LENGTH) {
+            setSuggestions([]);
+            return;
+        }
+        searchTimer.current = window.setTimeout(() => {
+            customersService
+                .search(text)
+                .then((found) => request === latestSearch.current && setSuggestions(found))
+                .catch(() => setSuggestions([]));
+        }, SEARCH_DELAY_MS);
+    };
+    const closeSuggestions = () => {
+        latestSearch.current++;
+        setSuggestFor(null);
+        setSuggestions([]);
+    };
+    const fill = (found: Customer) => {
+        closeSuggestions();
+        void workspace.updateDraft({
+            customer: filled({
+                number: found.number,
+                company: found.company,
+                street: found.street,
+                postal_city: [found.postal_code, found.city].filter((part) => part !== "").join(" "),
+                phone: found.phone || found.mobile,
+                email: found.email,
+            }),
+            header: filled({
+                payment_terms: found.payment_terms,
+                sales_rep: found.sales_rep,
+                handler: headerOptions.staff_codes[found.handler] ?? found.handler,
+            }),
+        });
+    };
+    // A typed customer number fills in the customer when the list knows it; otherwise only the number is saved.
+    const saveNumber = (number: string) => {
+        closeSuggestions();
+        customersService
+            .find(number)
+            .then(fill)
+            .catch(() => save("number")(number));
+    };
+    const withSuggestions = (key: keyof DraftCustomer, field: ReactNode, className?: string) => (
+        <div key={key} className={cn("relative", className)} onBlur={closeSuggestions}>
+            {field}
+            {suggestFor === key && suggestions.length > 0 && (
+                <ul className="absolute top-full right-0 left-0 z-20 mt-1 max-h-80 min-w-[18rem] overflow-y-auto rounded-md border border-border bg-white py-1 text-sm shadow-lg">
+                    {suggestions.map((found) => (
+                        <li key={found.number}>
+                            <button
+                                type="button"
+                                onMouseDown={(event) => event.preventDefault()}
+                                onClick={() => fill(found)}
+                                className="flex w-full cursor-pointer flex-col px-2.5 py-1.5 text-left hover:bg-surface"
+                            >
+                                <span className="font-semibold">
+                                    {found.number} · {found.company}
+                                </span>
+                                <span className="text-xs text-muted-foreground">
+                                    {[found.street, [found.postal_code, found.city].filter((part) => part !== "").join(" ")].filter((part) => part !== "").join(", ")}
+                                </span>
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
 
     return (
         <section className="rounded-lg border border-border bg-white">
@@ -35,23 +148,55 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                 {customer.number.trim() === "" && <span className="rounded bg-bb-gelb-50 px-2 py-0.5 text-xs">{t("offer.customer.numberMissing")}</span>}
             </div>
             <div className="grid gap-x-4 gap-y-3 px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
-                <TextField
-                    label={t("offer.customer.fields.number")}
-                    value={customer.number}
-                    placeholder={t("offer.customer.numberPlaceholder")}
-                    onCommit={save("number")}
-                    inputClassName={cn("font-semibold", customer.number.trim() === "" && "border-bb-gelb bg-bb-gelb-25")}
-                />
-                {FIELDS.map((field) => (
+                {withSuggestions(
+                    "number",
                     <TextField
-                        key={field.key}
-                        label={t(`offer.customer.fields.${field.key}`)}
-                        value={customer[field.key]}
-                        onCommit={save(field.key)}
-                        className={field.wide === true ? "sm:col-span-2" : undefined}
-                        inputClassName={field.key === "company" ? "font-semibold" : undefined}
+                        label={t("offer.customer.fields.number")}
+                        value={customer.number}
+                        placeholder={t("offer.customer.numberPlaceholder")}
+                        onCommit={saveNumber}
+                        onTextChange={suggest("number")}
+                        inputClassName={cn("font-semibold", customer.number.trim() === "" && "border-bb-gelb bg-bb-gelb-25")}
+                    />,
+                )}
+                {FIELDS.map((field) => {
+                    const isSearched = SEARCHED.includes(field.key);
+                    const textField = (
+                        <TextField
+                            key={field.key}
+                            label={t(`offer.customer.fields.${field.key}`)}
+                            value={customer[field.key]}
+                            onCommit={save(field.key)}
+                            onTextChange={isSearched ? suggest(field.key) : undefined}
+                            className={field.wide === true && !isSearched ? "sm:col-span-2" : undefined}
+                            inputClassName={field.key === "company" ? "font-semibold" : undefined}
+                        />
+                    );
+                    return isSearched ? withSuggestions(field.key, textField, field.wide === true ? "sm:col-span-2" : undefined) : textField;
+                })}
+            </div>
+            <div className="border-t border-border px-5 pt-3 pb-4">
+                <PanelLabel className="mb-2.5">{t("offer.customer.header")}</PanelLabel>
+                <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <TextField
+                        label={t("offer.customer.headerFields.title")}
+                        value={draft.title}
+                        onCommit={(title) => void workspace.updateDraft({ title })}
+                        className="sm:col-span-2 lg:col-span-4"
+                        inputClassName="font-semibold"
                     />
-                ))}
+                    {HEADER_FIELDS.map((field) => (
+                        <ComboField
+                            key={field.key}
+                            label={t(`offer.customer.headerFields.${field.key}`)}
+                            value={draft.header[field.key]}
+                            options={field.options(headerOptions)}
+                            onCommit={saveHeader(field.key)}
+                            chooseLabel={t("offer.customer.chooseOption")}
+                            className={field.wide === true ? "sm:col-span-2" : undefined}
+                        />
+                    ))}
+                </div>
             </div>
         </section>
     );

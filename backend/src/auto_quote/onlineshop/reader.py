@@ -86,6 +86,10 @@ def read_shop_export(product_file: Path, techniques_file: Path) -> ShopExport:
                     sales_tiers=variant["sales_tiers"],
                     purchase_tiers=variant["purchase_tiers"],
                     position_set=position_sets[key],
+                    article_factor=variant["article_factor"],
+                    import_quota=variant["import_quota"],
+                    fixed_sales_price=variant["fixed_sales_price"],
+                    discount_group=variant["discount_group"],
                 )
             )
         price_counts = Counter(_tiers_key(variant.sales_tiers) for variant in shop_variants)
@@ -207,6 +211,10 @@ def _slim_variant(record: dict[str, Any]) -> dict[str, Any]:
         "order_number": _text(record.get("bestellnummer")),
         "customs_tariff": _text(record.get("warencode")),
         "article_note": _text(record.get("memo_artikelnotiz")),
+        "article_factor": _number(record.get("einkaufspreis_afaktor")) or 1.0,
+        "import_quota": _number(record.get("einkaufspreis_iq")) or 1.0,
+        "fixed_sales_price": _number(record.get("prices_sales_manual")) > 0,
+        "discount_group": _text(record.get("vkrabattgruppe_code")),
     }
 
 

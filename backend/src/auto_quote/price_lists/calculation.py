@@ -25,13 +25,14 @@ GROUP_WORDS = [
 
 
 def calculate_component(component: CalculationComponent, quantity: Decimal) -> CalculatedComponent:
+    pieces = decimal(component.quantity)
     if component.list_price is not None:
-        purchase_price = decimal(component.list_price) * (1 - decimal(component.supplier_discount_percent) / HUNDRED)
+        purchase_price = decimal(component.list_price) * (1 - decimal(component.supplier_discount_percent) / HUNDRED) * pieces
     else:
-        purchase_price = decimal(component.purchase_price)
+        purchase_price = decimal(component.purchase_price) * pieces
     purchase_price_per_unit = round_cent(purchase_price / quantity if component.flat else purchase_price)
     if component.sales_price is not None:
-        given_price = decimal(component.sales_price)
+        given_price = decimal(component.sales_price) * pieces
         gross_price = given_price / quantity if component.flat else given_price
     else:
         gross_price = purchase_price_per_unit
@@ -43,8 +44,9 @@ def calculate_component(component: CalculationComponent, quantity: Decimal) -> C
     cost_price_per_unit = round_cent(purchase_price_per_unit * decimal(exchange_rate)) if exchange_rate else purchase_price_per_unit
     group = component.group or _infer_group(component)
     return CalculatedComponent(
-        **component.model_dump(exclude={"group"}),
+        **component.model_dump(exclude={"group", "key"}),
         group=group,
+        key=component.key or f"{group}|{component.reference}",
         purchase_price_per_unit=float(purchase_price_per_unit),
         cost_price_per_unit=float(cost_price_per_unit),
         gross_price_per_unit=float(gross_price_per_unit),
@@ -54,7 +56,31 @@ def calculate_component(component: CalculationComponent, quantity: Decimal) -> C
 
 def calculate_components(components: list[CalculationComponent], quantity: float) -> list[CalculatedComponent]:
     quantity_decimal = decimal(quantity) if quantity > 0 else Decimal(1)
-    return [calculate_component(component, quantity_decimal) for component in sorted(components, key=lambda item: item.position)]
+    calculated = [calculate_component(component, quantity_decimal) for component in sorted(components, key=lambda item: item.position)]
+    # The same finishing on two positions gives two rows with the same reference; each row keeps its own key ("…#2").
+    seen: dict[str, int] = {}
+    unique = []
+    for component in calculated:
+        seen[component.key] = seen.get(component.key, 0) + 1
+        count = seen[component.key]
+        unique.append(component if count == 1 else component.model_copy(update={"key": f"{component.key}#{count}"}))
+    return unique
+
+
+# The rows the salesperson changed or added in the P-Konfig over the calculated rows: a changed row replaces the calculated row with its key
+# (and goes when that row goes, e.g. with another finishing), an added row is appended.
+def apply_component_edits(
+    components: list[CalculatedComponent], edits: list[CalculationComponent], quantity: float
+) -> list[CalculatedComponent]:
+    if not edits:
+        return components
+    quantity_decimal = decimal(quantity) if quantity > 0 else Decimal(1)
+    changed = {edit.key: edit for edit in edits if edit.key and not edit.manual}
+    merged = [
+        calculate_component(changed[component.key], quantity_decimal) if component.key in changed else component for component in components
+    ]
+    merged += [calculate_component(edit, quantity_decimal) for edit in edits if edit.manual]
+    return sorted(merged, key=lambda component: component.position)
 
 
 def sales_price(components: list[CalculatedComponent]) -> float:

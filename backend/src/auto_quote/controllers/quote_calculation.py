@@ -9,13 +9,14 @@ from auto_quote.models.extraction import ExtractionDatabase, get_current_draft, 
 from auto_quote.models.quote import QuoteLine
 from auto_quote.models.quote_calculation import (
     CalculatedComponent,
+    CalculationComponent,
     ComponentGroup,
     LineCalculation,
     QuoteCalculation,
     QuoteCalculationData,
 )
 from auto_quote.models.quote_draft import DraftPosition, PositionSource
-from auto_quote.price_lists.calculation import CENT, HUNDRED, calculate_components, decimal, round_cent
+from auto_quote.price_lists.calculation import CENT, HUNDRED, apply_component_edits, calculate_components, decimal, round_cent
 
 
 # Source shown in the P-Konfig for components copied from the ERP's product configurator into the calculation file.
@@ -59,7 +60,14 @@ class QuoteCalculationController:
             if supplier_line is not None:
                 lines.append(supplier_line)
             else:
-                lines.append(self._calculate_line(line, data, position.variant_text if position is not None else line.details))
+                lines.append(
+                    self._calculate_line(
+                        line,
+                        data,
+                        position.variant_text if position is not None else line.details,
+                        position.component_edits if position is not None else [],
+                    )
+                )
         return QuoteCalculation(lines=lines)
 
     # A position from «URL mit Screenshot» or «Lieferantenofferte» is calculated from the supplier article it carries.
@@ -68,11 +76,11 @@ class QuoteCalculationController:
         if position.supplier_article is None or position.source not in labels or self.supplier_article_controller is None:
             return None
         priced = self.supplier_article_controller.price(position.supplier_article, line.quantity, labels[position.source])
-        return line_calculation(line, priced.components, priced.note)
+        return line_calculation(line, apply_component_edits(priced.components, position.component_edits, line.quantity), priced.note)
 
     # One line, e.g. a draft position with the values the P-Konfig tries out; variant_text names the colour (details and colour).
-    def calculate_line(self, line: QuoteLine, variant_text: str) -> LineCalculation:
-        return self._calculate_line(line, self._read_data(), variant_text)
+    def calculate_line(self, line: QuoteLine, variant_text: str, edits: list[CalculationComponent] | None = None) -> LineCalculation:
+        return self._calculate_line(line, self._read_data(), variant_text, edits or [])
 
     # Read on every request, so a changed calculation file shows without restarting the app.
     def _read_data(self) -> QuoteCalculationData:
@@ -80,7 +88,9 @@ class QuoteCalculationController:
             return QuoteCalculationData()
         return QuoteCalculationData.model_validate_json(self.data_file.read_text(encoding="utf-8"))
 
-    def _calculate_line(self, line: QuoteLine, data: QuoteCalculationData, variant_text: str) -> LineCalculation:
+    def _calculate_line(
+        self, line: QuoteLine, data: QuoteCalculationData, variant_text: str, edits: list[CalculationComponent]
+    ) -> LineCalculation:
         reference = line.product_reference or ""
         article = data.articles.get(reference)
         components: list[CalculatedComponent] | None = None
@@ -108,7 +118,7 @@ class QuoteCalculationController:
         elif reference and self.price_list_controller is not None:
             components = self.price_list_controller.calculate(reference, line.quantity, line.finishing, line.finishing_sides)
             note = self.price_list_controller.provisional_note(reference)
-        return line_calculation(line, components or [], note, cost_complete)
+        return line_calculation(line, apply_component_edits(components or [], edits, line.quantity), note, cost_complete)
 
 
 # The calculation of a line from its components: cost price (Einstand), calculated price and contribution margin per unit.

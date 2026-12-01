@@ -49,6 +49,14 @@ class ShopVariant(BaseModel):
     purchase_tiers: list[PriceTier] = []
     # Index into ShopIndex.position_sets: variants of an article mostly share their print positions.
     position_set: int = -1
+    # enventa's factors of the purchase price (einkaufspreis_afaktor, einkaufspreis_iq): Artikelfaktor and Importquote, shown in the
+    # P-Konfig (VP brutto = EK × Kurs × LF × AF × IQ).
+    article_factor: float = 1.0
+    import_quota: float = 1.0
+    # «VK fix» (prices_sales_manual): the shop's sales price is set by hand; the calculation is still shown, but does not change it.
+    fixed_sales_price: bool = False
+    # Sales discount group of enventa (vkrabattgruppe_code), e.g. "RG_A".
+    discount_group: str = ""
 
 
 class ShopArticle(BaseModel):

@@ -2,8 +2,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, computed_field
 
-from auto_quote.models.quote import Quote, QuoteLanguage, QuoteLine, QuoteLineType
-from auto_quote.models.quote_calculation import LineCalculation
+from auto_quote.models.quote import Quote, QuoteCurrency, QuoteLanguage, QuoteLine, QuoteLineType
+from auto_quote.models.quote_calculation import CalculationComponent, ComponentGroup, LineCalculation
 from auto_quote.models.supplier_article import SupplierArticleData
 from auto_quote.onlineshop.search import ShopArticleInfo, ShopSearchResult
 
@@ -63,6 +63,52 @@ class DraftCustomer(BaseModel):
     phone: str = ""
 
 
+# The header fields of an enventa offer (Kopfdaten, see bb's Anleitung Angebote): delivery texts, payment terms and the people in
+# charge. Each is picked from the lists in ErpHeaderOptions or typed in by hand.
+class DraftHeader(BaseModel):
+    # Liefertext 1 (required in enventa) and 2, e.g. the delivery time and a note on the stock.
+    delivery_text_1: str = ""
+    delivery_text_2: str = ""
+    # Zahlung: the customer's payment terms; the default of ErpHeaderOptions when the customer has none.
+    payment_terms: str = ""
+    # VK (Vertreter, customer care; required) and ABW (Zuständig, order handling).
+    sales_rep: str = ""
+    handler: str = ""
+
+
+# The choices of the header fields as enventa offers them. bb's lists are internal (names, its own carrier customer number): they live
+# only in the local data/kopfdaten.json (git-ignored); without it the fields are typed in by hand.
+class ErpHeaderOptions(BaseModel):
+    delivery_texts_1: list[str] = []
+    delivery_texts_2: list[str] = []
+    payment_terms: list[str] = []
+    staff: list[str] = []
+    # enventa's short signs of the people (Sachbearbeiter in the customer list, e.g. "QX") to their names, for ABW.
+    staff_codes: dict[str, str] = {}
+    default_delivery_text_1: str = ""
+    default_delivery_text_2: str = ""
+    # bb's rule (Tim, 01.12.2026): without terms of the customer, 30 days net.
+    default_payment_terms: str = "30 Tage netto"
+
+
+# A cost article of the P-Konfig (transport, finishing, other costs, customs, handling ...), offered in the P-Konfig's list to add a row
+# (Tim, 01.12.2026). bb's list is internal and lives only in the local data/pkonfig_artikel.json; "{article}" in a reference stands for
+# the article number of the position (e.g. "{article}_Handling").
+class PkonfigArticle(BaseModel):
+    reference: str
+    label: str
+    group: ComponentGroup = ComponentGroup.ANCILLARY
+    flat: bool = True
+    currency: str = "CHF"
+    purchase_price: float = 0.0
+    factors: dict[str, float] = {}
+    note: str = ""
+
+
+class PkonfigArticles(BaseModel):
+    articles: list[PkonfigArticle] = []
+
+
 class DraftPosition(BaseModel):
     id: str
     source: PositionSource
@@ -91,6 +137,9 @@ class DraftPosition(BaseModel):
     note: str = ""
     # A closing line (ancillary costs, postage; see QuoteTemplate.closing_line_prefixes), shown as a short row after the positions.
     closing: bool = False
+    # Rows of the P-Konfig the salesperson changed or added (Tim, 01.12.2026: every field editable); they go into the calculation and,
+    # when there are any, the formula price is the calculated price of the P-Konfig.
+    component_edits: list[CalculationComponent] = []
 
     @computed_field
     @property
@@ -140,10 +189,13 @@ class QuoteDraft(BaseModel):
     # Name of the customer as the model read it from the request (Quote.customer).
     customer_name: str = ""
     title: str = ""
+    header: DraftHeader = DraftHeader()
     scope_of_work: str = ""
     terms: str = ""
     # Language of the customer documents (PDF, reply mail). The texts of the draft stay German, the language the salespeople work in.
     language: QuoteLanguage = QuoteLanguage.GERMAN
+    # Currency of the PDF: the draft stays in CHF, EUR is converted with bb's rate when the PDF is made (Tim, 01.12.2026).
+    currency: QuoteCurrency = QuoteCurrency.CHF
     positions: list[DraftPosition] = []
     # Texts of the customer documents already translated by the model, per language: German text to translated text (TranslationController).
     translations: dict[QuoteLanguage, dict[str, str]] = {}
@@ -178,6 +230,7 @@ class QuoteDraft(BaseModel):
             lines=lines,
             total=round(sum(line.total for line in lines), PRICE_DECIMALS),
             language=self.language,
+            currency=self.currency,
             company=customer.company,
             contact=customer.contact,
             salutation=customer.salutation,
@@ -212,12 +265,22 @@ class QuoteTranslation(BaseModel):
     texts: list[TranslatedText]
 
 
+class DraftHeaderUpdate(BaseModel):
+    delivery_text_1: str | None = None
+    delivery_text_2: str | None = None
+    payment_terms: str | None = None
+    sales_rep: str | None = None
+    handler: str | None = None
+
+
 class QuoteDraftUpdate(BaseModel):
     customer: DraftCustomerUpdate | None = None
+    header: DraftHeaderUpdate | None = None
     title: str | None = None
     scope_of_work: str | None = None
     terms: str | None = None
     language: QuoteLanguage | None = None
+    currency: QuoteCurrency | None = None
 
 
 class DraftPositionInput(BaseModel):
@@ -256,6 +319,7 @@ class DraftPositionUpdate(BaseModel):
     finishing_sides: int | None = Field(default=None, ge=0)
     manual_price: float | None = Field(default=None, ge=0)
     clear_manual_price: bool = False
+    component_edits: list[CalculationComponent] | None = None
     image: str | None = None
 
 
@@ -266,6 +330,8 @@ class PositionConfigurationRequest(BaseModel):
     quantity: float | None = Field(default=None, gt=0)
     finishing: str | None = None
     finishing_sides: int | None = Field(default=None, ge=0)
+    # The rows changed or added in the open P-Konfig, not saved yet.
+    component_edits: list[CalculationComponent] | None = None
 
 
 # What the P-Konfig shows for a position. It holds purchase prices and goes to the salesperson's screen only, never into the PDF, the

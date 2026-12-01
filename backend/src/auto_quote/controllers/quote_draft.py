@@ -1,8 +1,11 @@
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
+from auto_quote.controllers.customer_directory import CustomerDirectory
 from auto_quote.controllers.onlineshop import FINISHING_TEXT_PREFIX, OnlineshopController
 from auto_quote.controllers.quote import QuoteController
 from auto_quote.controllers.quote_calculation import QuoteCalculationController, line_calculation
+from auto_quote.controllers.staff_directory import StaffDirectory
 from auto_quote.controllers.supplier_article import SOURCE_OFFER, SOURCE_URL, SupplierArticleController
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.errors import ConflictError, NotFoundError
@@ -10,12 +13,15 @@ from auto_quote.mail.addresses import is_own_address
 from auto_quote.models.extraction import Extraction, ExtractionDatabase
 from auto_quote.models.product import Product
 from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
+from auto_quote.models.quote_calculation import LineCalculation
 from auto_quote.models.quote_draft import (
     DraftCustomer,
     DraftPosition,
     DraftPositionInput,
     DraftPositionOrder,
     DraftPositionUpdate,
+    ErpHeaderOptions,
+    PkonfigArticles,
     PositionConfiguration,
     PositionConfigurationRequest,
     PositionSource,
@@ -25,6 +31,7 @@ from auto_quote.models.quote_draft import (
     ReviewKind,
 )
 from auto_quote.onlineshop.search import ShopSearchResult
+from auto_quote.price_lists.calculation import apply_component_edits
 from auto_quote.utils.ids import generate_id
 
 
@@ -34,6 +41,7 @@ NOTE_CATALOGUE = "Katalog"
 NOTE_UNKNOWN_ARTICLE = "Artikel nicht im Katalog, Preis bitte von Hand setzen"
 NOTE_NO_PRICE = "Preis nicht berechenbar, bitte von Hand setzen"
 NOTE_FROM_QUOTE = "Aus der Offerte des Modells"
+NOTE_PKONFIG = "P-Konfig angepasst"
 # Values of the request that prefill the customer block (keys of the extraction configuration).
 COMPANY_FIELD_KEYS = ("firma", "company")
 CONTACT_FIELD_KEYS = ("kontakt", "contact")
@@ -49,12 +57,25 @@ REVIEW_MISSING_PRODUCT = "Kein Shopartikel gefunden für «{description}»"
 REVIEW_CUSTOMER_QUESTION = "{question}"
 SALUTATION_FORMAT = "Guten Tag {title} {last_name}"
 # Changing one of these prices the position again.
-PRICE_FIELDS = {"product_reference", "quantity", "finishing", "finishing_sides", "details", "color", "size", "supplier_article", "source"}
+PRICE_FIELDS = {
+    "product_reference",
+    "quantity",
+    "finishing",
+    "finishing_sides",
+    "details",
+    "color",
+    "size",
+    "supplier_article",
+    "source",
+    "component_edits",
+}
 # Sources whose article is a supplier article read by the model (see SupplierArticleController), not a catalogue product.
 SUPPLIER_SOURCES = {PositionSource.URL: SOURCE_URL, PositionSource.SUPPLIER_OFFER: SOURCE_OFFER}
 # Value of the request that gives the sizes of a textile (key of the extraction configuration).
 SIZE_FIELD_KEYS = ("groessen", "sizes")
 COLOUR_LINE_PREFIX = "Farben:"
+# The colour line once one colour is chosen: the quote names only that colour (Tim, 01.12.2026).
+CHOSEN_COLOUR_LINE_PREFIX = "Farbe:"
 
 
 class QuoteDraftController:
@@ -81,6 +102,14 @@ class QuoteDraftController:
         translation_controller: TranslationController | None = None,
         # Prices positions from «URL mit Screenshot» and «Lieferantenofferte»; None leaves them without price.
         supplier_article_controller: SupplierArticleController | None = None,
+        # The local lists of the enventa header fields (see ErpHeaderOptions); None or a missing file: no lists, default terms only.
+        header_options_file: Path | None = None,
+        # The customer list; its VK names join the choices of VK and ABW.
+        customer_directory: CustomerDirectory | None = None,
+        # bb's staff list: the names for VK and ABW and the short signs the customer list uses for ABW.
+        staff_directory: StaffDirectory | None = None,
+        # The cost articles of the P-Konfig (see PkonfigArticle); None or a missing file: an empty list.
+        pkonfig_articles_file: Path | None = None,
     ):
         self.extraction_database = extraction_database
         self.quote_controller = quote_controller
@@ -92,13 +121,46 @@ class QuoteDraftController:
         self.onlineshop_controller = onlineshop_controller
         self.translation_controller = translation_controller
         self.supplier_article_controller = supplier_article_controller
+        self.header_options_file = header_options_file
+        self.customer_directory = customer_directory
+        self.staff_directory = staff_directory
+        self.pkonfig_articles_file = pkonfig_articles_file
+
+    def get_pkonfig_articles(self) -> PkonfigArticles:
+        if self.pkonfig_articles_file is None or not self.pkonfig_articles_file.is_file():
+            return PkonfigArticles()
+        return PkonfigArticles.model_validate_json(self.pkonfig_articles_file.read_text(encoding="utf-8"))
+
+    # Read on every call, so a list changed in the file counts at once.
+    def get_header_options(self) -> ErpHeaderOptions:
+        options = (
+            ErpHeaderOptions.model_validate_json(self.header_options_file.read_text(encoding="utf-8"))
+            if self.header_options_file is not None and self.header_options_file.is_file()
+            else ErpHeaderOptions()
+        )
+        members = self.staff_directory.members() if self.staff_directory is not None else []
+        sales_reps = self.customer_directory.sales_reps() if self.customer_directory is not None else []
+        names = [*options.staff, *options.staff_codes.values(), *(member.name for member in members), *sales_reps]
+        codes = {member.code: member.name for member in members if member.code} | options.staff_codes
+        return options.model_copy(update={"staff": list(dict.fromkeys(name for name in names if name)), "staff_codes": codes})
+
+    # Header fields left empty get the defaults (payment terms 30 days net, the usual delivery texts); shown, saved with the next change.
+    def _with_header_defaults(self, draft: QuoteDraft) -> QuoteDraft:
+        options = self.get_header_options()
+        header = draft.header
+        defaults = {
+            "delivery_text_1": header.delivery_text_1 or options.default_delivery_text_1,
+            "delivery_text_2": header.delivery_text_2 or options.default_delivery_text_2,
+            "payment_terms": header.payment_terms or options.default_payment_terms,
+        }
+        return draft.model_copy(update={"header": header.model_copy(update=defaults)})
 
     async def get_draft(self, extraction_id: str) -> QuoteDraft:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         if extraction.draft is not None and not extraction.draft.outdated:
             # Drafts stored before the closing flag existed get it here.
             positions = [position.model_copy(update={"closing": self._is_closing(position)}) for position in extraction.draft.positions]
-            return extraction.draft.model_copy(update={"positions": positions})
+            return self._with_header_defaults(extraction.draft.model_copy(update={"positions": positions}))
         draft = await self._make_draft(extraction)
         if extraction.draft is not None:
             kept = extraction.draft.customer
@@ -113,6 +175,8 @@ class QuoteDraftController:
                     "review_items": [*draft.review_items, *kept_items],
                     # A handover to the ERP stays on record when the draft is made again.
                     "erp_handovers": extraction.draft.erp_handovers,
+                    # So do the header fields the salesperson set.
+                    "header": extraction.draft.header,
                 }
             )
         return await self._save(extraction_id, draft)
@@ -126,9 +190,11 @@ class QuoteDraftController:
 
     async def update_draft(self, extraction_id: str, draft_update: QuoteDraftUpdate) -> QuoteDraft:
         draft = await self.get_draft(extraction_id)
-        changes = draft_update.model_dump(exclude_none=True, exclude={"customer"})
+        changes = draft_update.model_dump(exclude_none=True, exclude={"customer", "header"})
         if draft_update.customer is not None:
             changes["customer"] = draft.customer.model_copy(update=draft_update.customer.model_dump(exclude_none=True))
+        if draft_update.header is not None:
+            changes["header"] = draft.header.model_copy(update=draft_update.header.model_dump(exclude_none=True))
         saved = await self._save(extraction_id, draft.model_copy(update=changes))
         # Another language: the texts are translated right away, so the PDF preview that follows is quick.
         if self.translation_controller is not None and draft_update.language is not None and draft_update.language != draft.language:
@@ -161,7 +227,9 @@ class QuoteDraftController:
         draft = await self.get_draft(extraction_id)
         index = _find_index(draft, position_id)
         position = draft.positions[index]
-        changes = position_update.model_dump(exclude_none=True, exclude={"clear_manual_price", "supplier_article"})
+        changes = position_update.model_dump(exclude_none=True, exclude={"clear_manual_price", "supplier_article", "component_edits"})
+        if position_update.component_edits is not None:
+            changes["component_edits"] = position_update.component_edits
         if position_update.clear_manual_price:
             changes["manual_price"] = None
         if position_update.supplier_article is not None:
@@ -181,6 +249,9 @@ class QuoteDraftController:
             # Back to the shop, a price list or a free line: the supplier article goes.
             changes["supplier_article"] = None
         changed_fields = {key for key, value in changes.items() if getattr(position, key) != value}
+        if "color" in changed_fields and "description" not in changed_fields:
+            # A chosen colour replaces the article's colour list in the text; back to the standard colour, the list returns.
+            changes["description"] = await self._description_with_colour(position, changes["color"])
         updated = position.model_copy(update=changes)
         if changed_fields & PRICE_FIELDS:
             reference_changed = "product_reference" in changed_fields
@@ -196,26 +267,25 @@ class QuoteDraftController:
     ) -> PositionConfiguration:
         draft = await self.get_draft(extraction_id)
         position = draft.positions[_find_index(draft, position_id)]
-        changes = request.model_dump(exclude_none=True)
+        changes = request.model_dump(exclude_none=True, exclude={"component_edits"})
+        if request.component_edits is not None:
+            changes["component_edits"] = request.component_edits
         tried = position.model_copy(update=changes)
         if {key for key, value in changes.items() if getattr(position, key) != value} & PRICE_FIELDS:
             tried = await self._price(tried, reference_changed=False, description_given=True)
-        if tried.supplier_article is not None and tried.source in SUPPLIER_SOURCES and self.supplier_article_controller is not None:
-            priced = self.supplier_article_controller.price(tried.supplier_article, tried.quantity, SUPPLIER_SOURCES[tried.source])
+        calculation = self._calculation(tried)
+        if tried.supplier_article is not None and tried.source in SUPPLIER_SOURCES:
             return PositionConfiguration(
                 position=tried,
-                calculation=line_calculation(tried.to_quote_line(), priced.components, priced.note),
+                calculation=calculation,
                 suggested_description=tried.supplier_article.description(),
                 suggested_details=tried.details,
             )
         reference = (tried.product_reference or "").strip()
         if not reference:
-            return PositionConfiguration(position=tried, suggested_description=tried.description, suggested_details=tried.details)
-        calculation = (
-            self.calculation_controller.calculate_line(tried.to_quote_line(), tried.variant_text)
-            if self.calculation_controller is not None
-            else None
-        )
+            return PositionConfiguration(
+                position=tried, calculation=calculation, suggested_description=tried.description, suggested_details=tried.details
+            )
         shop = self.onlineshop_controller
         article = shop.article_info(reference, tried.variant_text) if shop is not None else None
         product = await self.quote_controller.find_product(reference)
@@ -250,7 +320,7 @@ class QuoteDraftController:
     async def _save(self, extraction_id: str, draft: QuoteDraft) -> QuoteDraft:
         extraction = await self.extraction_database.save_draft(extraction_id, draft)
         assert extraction.draft is not None
-        return extraction.draft
+        return self._with_header_defaults(extraction.draft)
 
     async def _make_draft(self, extraction: Extraction) -> QuoteDraft:
         quote = extraction.adjustments[-1].quote if extraction.adjustments else extraction.quote
@@ -329,8 +399,34 @@ class QuoteDraftController:
             closing=self._is_closing_reference(line.product_reference),
         )
 
-    # Prices the position by code as a new quote would; a changed article also brings its description, unit and source along.
+    # The calculation of a position as the P-Konfig shows it, with the rows changed or added there; None without a calculation.
+    def _calculation(self, position: DraftPosition) -> LineCalculation | None:
+        if position.supplier_article is not None and position.source in SUPPLIER_SOURCES:
+            if self.supplier_article_controller is None:
+                return None
+            priced = self.supplier_article_controller.price(position.supplier_article, position.quantity, SUPPLIER_SOURCES[position.source])
+            components = apply_component_edits(priced.components, position.component_edits, position.quantity)
+            return line_calculation(position.to_quote_line(), components, priced.note)
+        if not (position.product_reference or "").strip() and not position.component_edits:
+            return None
+        if self.calculation_controller is None:
+            return None
+        return self.calculation_controller.calculate_line(position.to_quote_line(), position.variant_text, position.component_edits)
+
+    # Prices the position by code; with rows changed or added in the P-Konfig the price is the P-Konfig's calculated price.
     async def _price(self, position: DraftPosition, reference_changed: bool, description_given: bool) -> DraftPosition:
+        priced = await self._price_by_code(position, reference_changed, description_given)
+        if not priced.component_edits:
+            return priced
+        calculation = self._calculation(priced)
+        if calculation is None or calculation.calculated_price is None:
+            return priced
+        return priced.model_copy(
+            update={"formula_price": calculation.calculated_price, "type": QuoteLineType.PRODUCT, "note": NOTE_PKONFIG}
+        )
+
+    # Prices the position by code as a new quote would; a changed article also brings its description, unit and source along.
+    async def _price_by_code(self, position: DraftPosition, reference_changed: bool, description_given: bool) -> DraftPosition:
         if position.supplier_article is not None and position.source in SUPPLIER_SOURCES:
             return self._price_supplier_article(position)
         reference = (position.product_reference or "").strip()
@@ -377,6 +473,14 @@ class QuoteDraftController:
             }
         )
 
+    async def _description_with_colour(self, position: DraftPosition, colour: str) -> str:
+        if colour.strip():
+            return _with_colour(position.description, colour)
+        reference = (position.product_reference or "").strip()
+        product = await self.quote_controller.find_product(reference) if reference else None
+        article_lines = product.description.splitlines() if product is not None else []
+        return _without_colour(position.description, next((line for line in article_lines if line.startswith(COLOUR_LINE_PREFIX)), None))
+
     def _source_note(self, product: Product, source: PositionSource) -> str:
         if source == PositionSource.SHOP:
             return NOTE_SHOP
@@ -402,20 +506,38 @@ class QuoteDraftController:
         return any((reference or "").startswith(prefix) for prefix in self.closing_line_prefixes)
 
 
-# The article text with the chosen colour in its colour line ("Farben: ..."); without a colour the text stays as it is.
+def _is_colour_line(line: str) -> bool:
+    return line.startswith((COLOUR_LINE_PREFIX, CHOSEN_COLOUR_LINE_PREFIX))
+
+
+# The article text with only the chosen colour in its colour line ("Farben: Rot, Blau" -> "Farbe: Blau"); without a colour the text
+# stays as it is.
 def _with_colour(description: str, colour: str) -> str:
     if not colour.strip():
         return description
     lines = description.splitlines()
-    colour_line = f"{COLOUR_LINE_PREFIX} {colour.strip()}"
+    colour_line = f"{CHOSEN_COLOUR_LINE_PREFIX} {colour.strip()}"
     for index, line in enumerate(lines):
-        if line.startswith(COLOUR_LINE_PREFIX):
+        if _is_colour_line(line):
             lines[index] = colour_line
             return "\n".join(lines)
     # bb's structure: title, blank line, one attribute per line; the colour comes first.
     if len(lines) >= 2 and not lines[1].strip():
         return "\n".join([*lines[:2], colour_line, *lines[2:]])
     return "\n".join([*lines, "", colour_line])
+
+
+# The article text without a chosen colour: the article's colour list comes back (or the colour line goes if there is none).
+def _without_colour(description: str, colours: str | None) -> str:
+    lines = description.splitlines()
+    for index, line in enumerate(lines):
+        if line.startswith(CHOSEN_COLOUR_LINE_PREFIX):
+            if colours is not None:
+                lines[index] = colours
+            else:
+                del lines[index]
+            return "\n".join(lines)
+    return description
 
 
 def _first(values: dict[str, str], keys: tuple[str, ...]) -> str:

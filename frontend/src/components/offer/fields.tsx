@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import type { FunctionComponent, KeyboardEvent, ReactNode, RefObject, TextareaHTMLAttributes } from "react";
 import { cn } from "cn";
 
@@ -22,6 +23,64 @@ export const marginClassName = (percent: number | null): string => {
         return "bg-bb-gruen";
     }
     return percent >= MARGIN_LOW_PERCENT ? "bg-bb-lachs" : "bg-bb-rot";
+};
+
+// Margin on the sales price in percent: (price - cost) / price.
+export const marginPercent = (price: number | null, cost: number | null): number | null =>
+    price === null || cost === null || price === 0 ? null : Math.round(((price - cost) / price) * 1000) / 10;
+
+// The unit price that gives the margin on the cost price, to the Rappen; null for a margin of 100 % or more.
+export const priceForMargin = (cost: number, percent: number): number | null => (percent >= 100 ? null : Math.round((cost / (1 - percent / 100)) * 100) / 100);
+
+// A margin to type in: shows the current margin in its colour band and gives the typed one back (Tim, 01.12.2026: the margin can be
+// set wherever it is shown).
+export const MarginField: FunctionComponent<{
+    percent: number | null;
+    onCommit: (percent: number) => void;
+    label?: string;
+    placeholder?: string;
+    isDisabled?: boolean;
+    className?: string;
+    inputClassName?: string;
+}> = ({ percent, onCommit, label, placeholder, isDisabled = false, className, inputClassName }) => {
+    const shown = (value: number | null) => (value === null ? "" : value.toFixed(1));
+    const [text, setText] = useState(shown(percent));
+
+    useEffect(() => setText(shown(percent)), [percent]);
+
+    const commit = () => {
+        const value = Number(text.replace("%", "").replace(",", ".").trim());
+        if (text.trim() === "" || !Number.isFinite(value) || value >= 100 || value.toFixed(1) === shown(percent)) {
+            setText(shown(percent));
+            return;
+        }
+        onCommit(value);
+    };
+
+    return (
+        <label className={cn("flex flex-col gap-1", className)}>
+            {label !== undefined && <span className="text-xs text-muted-foreground">{label}</span>}
+            <span className={cn("flex items-center rounded-md border border-input focus-within:border-ink", marginClassName(percent))}>
+                <input
+                    value={text}
+                    inputMode="decimal"
+                    placeholder={placeholder}
+                    disabled={isDisabled}
+                    onChange={(event) => setText(event.target.value)}
+                    onBlur={commit}
+                    onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                            event.currentTarget.blur();
+                        } else if (event.key === "Escape") {
+                            setText(shown(percent));
+                        }
+                    }}
+                    className={cn("w-full min-w-0 bg-transparent py-1.5 pl-2 text-right text-sm font-semibold text-ink tabular-nums outline-none", inputClassName)}
+                />
+                <span className="pr-2 pl-1 text-sm font-semibold text-ink">%</span>
+            </span>
+        </label>
+    );
 };
 
 export const PanelLabel: FunctionComponent<{ children: ReactNode; className?: string }> = ({ children, className }) => (
@@ -63,6 +122,11 @@ export const useAutoHeight = (ref: RefObject<HTMLTextAreaElement | null>, text: 
 
 const LINE_BREAKS = /[\r\n]+/g;
 
+// Two text areas shown as one field (the description and its addition): the box draws the border, the areas inside have none.
+export const JOINED_BOX_CLASS_NAME =
+    "rounded-md border border-input bg-white transition-colors focus-within:border-ink focus-within:ring-2 focus-within:ring-ink/10 hover:border-bb-grau-hell";
+export const JOINED_FIELD_CLASS_NAME = "rounded-none border-0 bg-transparent focus:ring-0";
+
 // A text area that is always as high as its text.
 export const AutoTextarea: FunctionComponent<TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }> = ({ className, rows = 1, ...props }) => {
     const ref = useRef<HTMLTextAreaElement>(null);
@@ -80,12 +144,14 @@ interface TextFieldProps {
     className?: string;
     inputClassName?: string;
     disabled?: boolean;
+    // Called on every keystroke, e.g. to show suggestions; saving still happens on leaving the field.
+    onTextChange?: (text: string) => void;
 }
 
 // Keeps what is typed locally and saves once, on leaving the field or on Enter (single line); Escape restores the saved value.
 // Every field wraps and grows with its text; a single-line field keeps its text on one line of data (no line breaks).
 export const TextField: FunctionComponent<TextFieldProps> = (props) => {
-    const { value, onCommit, label, placeholder, multiline = false, rows, className, inputClassName, disabled } = props;
+    const { value, onCommit, label, placeholder, multiline = false, rows, className, inputClassName, disabled, onTextChange } = props;
     const [text, setText] = useState(value);
 
     useEffect(() => setText(value), [value]);
@@ -112,7 +178,11 @@ export const TextField: FunctionComponent<TextFieldProps> = (props) => {
                 rows={rows ?? (multiline ? 2 : 1)}
                 placeholder={placeholder}
                 disabled={disabled}
-                onChange={(event) => setText(multiline ? event.target.value : event.target.value.replace(LINE_BREAKS, " "))}
+                onChange={(event) => {
+                    const typed = multiline ? event.target.value : event.target.value.replace(LINE_BREAKS, " ");
+                    setText(typed);
+                    onTextChange?.(typed);
+                }}
                 onBlur={commit}
                 onKeyDown={onKeyDown}
                 className={inputClassName}
@@ -238,3 +308,86 @@ export const ActionButton: FunctionComponent<{
         {children}
     </button>
 );
+
+// A field picked from a list or typed in by hand, as the enventa header fields (Liefertext, Zahlung, VK): the arrow opens the whole
+// list, a typed text is kept as it is. Saves on picking, on leaving the field and on Enter; Escape restores the saved value.
+export const ComboField: FunctionComponent<{
+    value: string;
+    options: string[];
+    onCommit: (value: string) => void;
+    label?: string;
+    chooseLabel: string;
+    className?: string;
+    inputClassName?: string;
+}> = ({ value, options, onCommit, label, chooseLabel, className, inputClassName }) => {
+    const [text, setText] = useState(value);
+    const [isOpen, setIsOpen] = useState(false);
+
+    useEffect(() => setText(value), [value]);
+
+    const commit = (next: string) => {
+        setText(next);
+        if (next !== value) {
+            onCommit(next);
+        }
+    };
+
+    return (
+        <div className={cn("relative flex min-w-0 flex-col gap-1", className)}>
+            {label !== undefined && <span className="text-xs text-muted-foreground">{label}</span>}
+            <div className="flex">
+                <AutoTextarea
+                    value={text}
+                    rows={1}
+                    aria-label={label}
+                    onChange={(event) => setText(event.target.value.replace(LINE_BREAKS, " "))}
+                    onBlur={() => {
+                        setIsOpen(false);
+                        commit(text);
+                    }}
+                    onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                            event.preventDefault();
+                            event.currentTarget.blur();
+                        } else if (event.key === "Escape") {
+                            setText(value);
+                            setIsOpen(false);
+                        }
+                    }}
+                    className={cn("rounded-r-none", inputClassName)}
+                />
+                <button
+                    type="button"
+                    title={chooseLabel}
+                    aria-label={chooseLabel}
+                    disabled={options.length === 0}
+                    // Keeps the focus in the text, so opening the list does not save it half typed.
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => setIsOpen((open) => !open)}
+                    className="flex w-8 shrink-0 cursor-pointer items-center justify-center rounded-r-md border border-l-0 border-input bg-white text-ink hover:bg-surface disabled:cursor-default disabled:opacity-40 [&_svg]:size-4"
+                >
+                    <ChevronDown />
+                </button>
+            </div>
+            {isOpen && (
+                <ul className="absolute top-full right-0 left-0 z-20 mt-1 max-h-72 overflow-y-auto rounded-md border border-border bg-white py-1 text-sm shadow-lg">
+                    {options.map((option) => (
+                        <li key={option}>
+                            <button
+                                type="button"
+                                onMouseDown={(event) => event.preventDefault()}
+                                onClick={() => {
+                                    setIsOpen(false);
+                                    commit(option);
+                                }}
+                                className={cn("w-full cursor-pointer px-2.5 py-1.5 text-left hover:bg-surface", option === text && "font-semibold")}
+                            >
+                                {option}
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
+    );
+};

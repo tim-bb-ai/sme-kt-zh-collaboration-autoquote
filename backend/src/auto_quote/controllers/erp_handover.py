@@ -74,6 +74,7 @@ class ErpHandoverController:
             created_at=created.isoformat(timespec="seconds"),
             quote_number=draft.number,
             title=draft.title,
+            header=draft.header,
             language=draft.language,
             total=draft.total,
             customer=HandoverCustomer(**customer.model_dump()),

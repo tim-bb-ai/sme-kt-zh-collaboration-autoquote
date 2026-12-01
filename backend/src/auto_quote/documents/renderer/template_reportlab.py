@@ -19,6 +19,8 @@ from auto_quote.models.quote_template import QuoteTemplate, TemplateTextSizes
 
 REGULAR_FONT = "QuoteTemplateRegular"
 MEDIUM_FONT = "QuoteTemplateMedium"
+# The currency the template names in its price columns.
+BASE_CURRENCY = "CHF"
 PAGE_WIDTH, PAGE_HEIGHT = A4
 POINTS_PER_INCH = 72
 
@@ -113,6 +115,7 @@ class TemplateQuoteRenderer(QuoteRenderer):
 
     def __init__(self, template: QuoteTemplate, template_folder: Path):
         self.template = template
+        self._currency = BASE_CURRENCY
         self.template_folder = template_folder
         # One renderer per further language, with the fixed texts of the template in that language (see QuoteTemplate.for_language).
         self._language_renderers: dict[QuoteLanguage, TemplateQuoteRenderer] = {}
@@ -133,6 +136,8 @@ class TemplateQuoteRenderer(QuoteRenderer):
         renderer = self._renderer_for(quote.language)
         if renderer is not self:
             return renderer.render(quote=quote, issue_date=issue_date)
+        # The template names CHF in the price columns; a quote in EUR shows its currency there.
+        self._currency = str(quote.currency)
         pages = self._lay_out(quote=quote, issue_date=self.template.test.issue_date or issue_date)
         buffer = BytesIO()
         canvas = Canvas(buffer, pagesize=A4)
@@ -267,8 +272,8 @@ class TemplateQuoteRenderer(QuoteRenderer):
             _Text(columns.reference, layout.left, y, medium=medium),
             _Text(columns.description, layout.description_left, y, medium=medium),
             _Text(columns.quantity, layout.quantity_header_right, y, align="right", medium=medium),
-            _Text(columns.price, layout.price_header_right, y, align="right", medium=medium),
-            _Text(columns.total, layout.total_header_right, y, align="right", medium=medium),
+            _Text(columns.price.replace(BASE_CURRENCY, self._currency), layout.price_header_right, y, align="right", medium=medium),
+            _Text(columns.total.replace(BASE_CURRENCY, self._currency), layout.total_header_right, y, align="right", medium=medium),
         ]
 
     # Texts of one row; y is relative to the row's first baseline.

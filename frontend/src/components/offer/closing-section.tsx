@@ -34,8 +34,6 @@ export const ClosingSection: FunctionComponent<{ workspace: QuoteWorkspace }> = 
                     </div>
                 ))}
                 <div className="grid gap-3 py-3 sm:grid-cols-[8rem_minmax(0,1fr)]">
-                    <span className="pt-1.5 text-sm text-muted-foreground">{t("offer.texts.title")}</span>
-                    <TextField value={draft.title} onCommit={(title) => void workspace.updateDraft({ title })} />
                     <span className="pt-1.5 text-sm text-muted-foreground">{t("offer.texts.scope")}</span>
                     <TextField value={draft.scope_of_work} multiline rows={2} onCommit={(scope_of_work) => void workspace.updateDraft({ scope_of_work })} />
                     <span className="pt-1.5 text-sm text-muted-foreground">{t("offer.texts.terms")}</span>

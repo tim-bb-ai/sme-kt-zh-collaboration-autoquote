@@ -1,0 +1,115 @@
+import { useEffect, useState } from "react";
+import type { FunctionComponent } from "react";
+import { useTranslation } from "react-i18next";
+import { NumberField, SelectField } from "@/components/offer/fields";
+import { quoteDraftService } from "@/services/quote-draft";
+import type { ShopArticleOptions } from "@/services/quote-draft";
+
+// The finishing of a position as the position card and the P-Konfig show it: one dropdown per finishing position and their number.
+
+export const MAX_FINISHINGS = 4;
+const FINISHING_SEPARATOR = "+";
+
+// One code per finishing position: "a+b" are two positions with different techniques, one code with finishing_sides 2 is the same
+// technique on two positions (see _technique_codes in the backend).
+export const finishingCodesOf = (finishing: string, finishingSides: number): string[] => {
+    const codes = finishing
+        .split(FINISHING_SEPARATOR)
+        .map((code) => code.trim())
+        .filter((code) => code !== "");
+    return codes.length === 1 && finishingSides > 1 ? Array<string>(finishingSides).fill(codes[0]) : codes;
+};
+
+export const finishingValues = (codes: string[]): { finishing: string; finishing_sides: number } =>
+    codes.length === 0
+        ? { finishing: "", finishing_sides: 0 }
+        : { finishing: codes.every((code) => code === codes[0]) ? codes[0] : codes.join(FINISHING_SEPARATOR), finishing_sides: codes.length };
+
+// Colours and finishings of shop articles, loaded once per article while the page is open.
+const optionsCache = new Map<string, Promise<ShopArticleOptions | null>>();
+
+const loadOptions = (reference: string): Promise<ShopArticleOptions | null> => {
+    let options = optionsCache.get(reference);
+    if (options === undefined) {
+        options = quoteDraftService.getArticleOptions(reference).catch(() => null);
+        optionsCache.set(reference, options);
+    }
+    return options;
+};
+
+// The options of a shop article; null while loading or for other sources (reference null).
+export const useArticleOptions = (reference: string | null): ShopArticleOptions | null => {
+    const [options, setOptions] = useState<ShopArticleOptions | null>(null);
+    useEffect(() => {
+        setOptions(null);
+        if (reference === null) {
+            return;
+        }
+        let isCurrent = true;
+        void loadOptions(reference).then((result) => isCurrent && setOptions(result));
+        return () => {
+            isCurrent = false;
+        };
+    }, [reference]);
+    return options;
+};
+
+interface Props {
+    codes: string[];
+    options: ShopArticleOptions | null;
+    onChange: (codes: string[]) => void;
+    // Grid column of the further dropdowns, so they stand under the first one.
+    extraClassName?: string;
+}
+
+// Rendered into the parent's grid: the first finishing, the number of finishing positions, and one dropdown per further position
+// (Tim, 01.12.2026: a copy of the first that can be changed where the position differs).
+export const FinishingFields: FunctionComponent<Props> = ({ codes, options, onChange, extraClassName }) => {
+    const { t } = useTranslation();
+    const choices = [
+        { value: "", label: t("offer.positions.noFinishing") },
+        ...(options?.finishings.map((finishing) => ({
+            value: finishing.code,
+            label: finishing.places.length > 0 ? `${finishing.label} (${finishing.places.join(", ")})` : finishing.label,
+        })) ?? []),
+    ];
+    codes.forEach((code) => {
+        if (!choices.some((choice) => choice.value === code)) {
+            choices.push({ value: code, label: code });
+        }
+    });
+    return (
+        <>
+            <SelectField
+                label={codes.length > 1 ? t("offer.positions.finishingNumber", { number: 1 }) : t("offer.positions.finishing")}
+                value={codes[0] ?? ""}
+                options={choices}
+                disabled={options === null && codes.length === 0}
+                onChange={(code) => onChange(code === "" ? [] : [code, ...codes.slice(1)])}
+            />
+            <NumberField
+                label={t("offer.positions.finishingCount")}
+                value={codes.length}
+                decimals={0}
+                disabled={codes.length === 0}
+                onCommit={(count) => {
+                    if (count !== null && count >= 1 && count <= MAX_FINISHINGS) {
+                        // New finishing positions start as a copy of the first; the salesperson changes them where they differ.
+                        onChange(Array.from({ length: Math.round(count) }, (_, index) => codes[index] ?? codes[0]));
+                    }
+                }}
+                className="w-32"
+            />
+            {codes.slice(1).map((code, offset) => (
+                <SelectField
+                    key={offset + 1}
+                    label={t("offer.positions.finishingNumber", { number: offset + 2 })}
+                    value={code}
+                    options={choices.filter((choice) => choice.value !== "")}
+                    onChange={(changed) => onChange(codes.map((current, index) => (index === offset + 1 ? changed : current)))}
+                    className={extraClassName}
+                />
+            ))}
+        </>
+    );
+};

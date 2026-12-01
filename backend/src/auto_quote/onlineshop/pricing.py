@@ -74,6 +74,8 @@ def price_configuration(
             supplier_name=SHOP_LABEL,
             purchase_price=purchase,
             sales_price=article_tier.price if article_tier else 0.0,
+            factors={"AF": variant.article_factor, "IQ": variant.import_quota},
+            fixed_price=variant.fixed_sales_price,
             source=LIVE_SOURCE if live_article else EXPORT_SOURCE,
             note=_tier_note(article_tier, variant.colour),
             **_purchase_display(article_purchase, config),

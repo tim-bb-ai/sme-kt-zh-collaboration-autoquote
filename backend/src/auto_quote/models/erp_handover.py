@@ -2,7 +2,7 @@ from pydantic import BaseModel
 
 from auto_quote.models.quote import QuoteLanguage
 from auto_quote.models.quote_calculation import ComponentGroup
-from auto_quote.models.quote_draft import PositionSource
+from auto_quote.models.quote_draft import DraftHeader, PositionSource
 
 
 # The handover of a quote to the ERP (enventa): a folder per handover with a JSON file and the quote PDF, which the RPA robot reads
@@ -110,6 +110,8 @@ class HandoverPackage(BaseModel):
     created_at: str
     quote_number: str
     title: str
+    # Kopfdaten of the enventa offer: Liefertext 1 and 2, Zahlung, VK and ABW (see DraftHeader).
+    header: DraftHeader = DraftHeader()
     # Language of the customer documents; the texts in this file are German.
     language: QuoteLanguage
     currency: str = "CHF"

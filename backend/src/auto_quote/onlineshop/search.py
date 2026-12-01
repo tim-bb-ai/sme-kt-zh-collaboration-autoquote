@@ -65,6 +65,9 @@ class ShopVariantInfo(BaseModel):
     # The supplier's order number, e.g. "1.3703 / style icon", and the customs tariff number.
     order_number: str
     customs_tariff: str
+    # «VK fix» in the shop and the sales discount group of enventa.
+    fixed_sales_price: bool = False
+    discount_group: str = ""
 
 
 # Master data of a shop article for the P-Konfig: supplier, article groups, origin, and the variants (order number and colour).
@@ -191,6 +194,8 @@ def article_info(article: ShopArticle, selected: ShopVariant, supplier_name: str
                 supplier_article=variant.supplier_id,
                 order_number=variant.order_number,
                 customs_tariff=variant.customs_tariff,
+                fixed_sales_price=variant.fixed_sales_price,
+                discount_group=variant.discount_group,
             )
             for variant in article.variants
         ],

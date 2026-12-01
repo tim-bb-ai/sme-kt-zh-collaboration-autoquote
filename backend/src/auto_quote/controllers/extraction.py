@@ -1,5 +1,7 @@
 import re
+from collections.abc import Callable
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 
 from loguru import logger
 from pydantic import ValidationError
@@ -7,7 +9,7 @@ from pydantic import ValidationError
 from auto_quote.controllers.quote import QuoteController
 from auto_quote.controllers.retrieval import RetrievalController
 from auto_quote.controllers.translation import TranslationController
-from auto_quote.errors import LLMResponseError, MissingQuoteError
+from auto_quote.errors import ConflictError, LLMResponseError, MissingQuoteError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
 from auto_quote.models.extraction import (
     ExtractedField,
@@ -24,7 +26,7 @@ from auto_quote.models.extraction import (
 )
 from auto_quote.models.extraction_configuration import ExtractionConfiguration, ExtractionConfigurationDatabase
 from auto_quote.models.follow_up_configuration import FollowUpConfigurationDatabase
-from auto_quote.models.quote import Quote
+from auto_quote.models.quote import Quote, QuoteCurrency
 from auto_quote.models.quote_draft import ReviewItem, ReviewKind
 from auto_quote.utils.extraction_prompt import (
     EXTRACTION_SYSTEM_PROMPT,
@@ -57,6 +59,8 @@ class ExtractionController:
         llm: LLM,
         # Prints the quote in its language (see TranslationController); None prints the texts as they are.
         translation_controller: TranslationController | None = None,
+        # bb's rate of a currency (CHF per unit, see «Wechselkurse» in the admin), for a PDF in EUR; None: CHF only.
+        exchange_rate: Callable[[str], float | None] | None = None,
     ):
         self.extraction_database = extraction_database
         self.extraction_configuration_database = extraction_configuration_database
@@ -65,6 +69,7 @@ class ExtractionController:
         self.quote_controller = quote_controller
         self.llm = llm
         self.translation_controller = translation_controller
+        self.exchange_rate = exchange_rate
 
     async def create_extraction(self, extraction_input: ExtractionInput) -> Extraction:
         extraction_configuration = await self.extraction_configuration_database.get_extraction_configuration()
@@ -167,6 +172,11 @@ class ExtractionController:
         quote = _get_latest_quote(extraction)
         if self.translation_controller is not None:
             quote = await self.translation_controller.quote_for_output(extraction) or quote
+        if quote.currency != QuoteCurrency.CHF:
+            rate = self.exchange_rate(quote.currency) if self.exchange_rate is not None else None
+            if not rate:
+                raise ConflictError(f"Kein Kurs für {quote.currency}: bitte unter Wechselkurse erfassen")
+            quote = _in_currency(quote, rate)
         return self.quote_controller.render_quote_pdf(quote=quote, issue_date=issue_date)
 
     async def _write_follow_up(
@@ -217,6 +227,18 @@ class ExtractionController:
             raise LLMResponseError(
                 f"The model returned an extraction that does not match configuration {extraction_configuration.id}"
             ) from e
+
+
+# The quote's prices in another currency: unit price = CHF price / rate (CHF per unit of the currency), to the cent; the line total is
+# unit price × quantity, as the PDF shows them.
+def _in_currency(quote: Quote, rate: float) -> Quote:
+    cent = Decimal("0.01")
+    lines = []
+    for line in quote.lines:
+        unit_price = (Decimal(str(line.unit_price)) / Decimal(str(rate))).quantize(cent, rounding=ROUND_HALF_UP)
+        total = (unit_price * Decimal(str(line.quantity))).quantize(cent, rounding=ROUND_HALF_UP)
+        lines.append(line.model_copy(update={"unit_price": float(unit_price), "total": float(total)}))
+    return quote.model_copy(update={"lines": lines, "total": float(sum(Decimal(str(line.total)) for line in lines))})
 
 
 def _get_latest_quote(extraction: Extraction) -> Quote:

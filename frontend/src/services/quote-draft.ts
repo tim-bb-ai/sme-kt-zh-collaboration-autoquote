@@ -1,6 +1,16 @@
 import { ApiClient } from "@/services/api";
 import type { DownloadedFile } from "@/services/api";
-import type { Extraction, LineCalculation, QuoteCalculation, QuoteLanguage, QuoteLineType, ReplyLanguage, SalesAnswer } from "@/services/extraction";
+import type {
+    CalculationComponent,
+    ComponentGroup,
+    Extraction,
+    LineCalculation,
+    QuoteCalculation,
+    QuoteLanguage,
+    QuoteLineType,
+    ReplyLanguage,
+    SalesAnswer,
+} from "@/services/extraction";
 
 // The one-screen view (Ein-Screen-Ansicht): a run started from a customer mail, its editable quote draft and the shop search.
 
@@ -88,6 +98,8 @@ export interface ShopVariantInfo {
     supplier_article: string;
     order_number: string;
     customs_tariff: string;
+    fixed_sales_price: boolean;
+    discount_group: string;
 }
 
 export interface SupplierPriceTier {
@@ -165,6 +177,20 @@ export interface PositionConfigurationRequest {
     quantity?: number;
     finishing?: string;
     finishing_sides?: number;
+    // Rows changed or added in the open P-Konfig, not saved yet.
+    component_edits?: CalculationComponent[];
+}
+
+// A cost article the P-Konfig offers to add as a row (transport, customs, other costs ...); "{article}" stands for the article number.
+export interface PkonfigArticle {
+    reference: string;
+    label: string;
+    group: ComponentGroup;
+    flat: boolean;
+    currency: string;
+    purchase_price: number;
+    factors: Record<string, number>;
+    note: string;
 }
 
 // The P-Konfig of a position; holds purchase prices, shown only on the salesperson's screen.
@@ -219,6 +245,27 @@ export interface DraftPosition {
     total: number;
     // Set for the sources «URL + Screenshot» and «Lieferantenofferte».
     supplier_article: SupplierArticleData | null;
+    // Rows of the P-Konfig changed or added by the salesperson.
+    component_edits: CalculationComponent[];
+}
+
+// The header fields of the enventa offer (Kopfdaten): Liefertext 1 and 2, Zahlung, VK (Vertreter) and ABW (Zuständig).
+export interface DraftHeader {
+    delivery_text_1: string;
+    delivery_text_2: string;
+    payment_terms: string;
+    sales_rep: string;
+    handler: string;
+}
+
+// The choices of the header fields; bb's lists live only in the local data/kopfdaten.json.
+export interface ErpHeaderOptions {
+    delivery_texts_1: string[];
+    delivery_texts_2: string[];
+    payment_terms: string[];
+    staff: string[];
+    // enventa's short signs of the people (Sachbearbeiter) to their names.
+    staff_codes: Record<string, string>;
 }
 
 export interface QuoteDraft {
@@ -226,9 +273,12 @@ export interface QuoteDraft {
     customer: DraftCustomer;
     customer_name: string;
     title: string;
+    header: DraftHeader;
     scope_of_work: string;
     terms: string;
     language: QuoteLanguage;
+    // Currency of the PDF; the draft calculates in CHF, EUR is converted with bb's rates for the PDF.
+    currency: QuoteCurrency;
     positions: DraftPosition[];
     // Texts of the customer documents translated by the model, per language: German text to translated text.
     translations: Partial<Record<QuoteLanguage, Record<string, string>>>;
@@ -278,11 +328,16 @@ export interface HandoverCheck {
 
 export interface QuoteDraftUpdate {
     customer?: Partial<DraftCustomer>;
+    header?: Partial<DraftHeader>;
     title?: string;
     scope_of_work?: string;
     terms?: string;
     language?: QuoteLanguage;
+    currency?: QuoteCurrency;
 }
+
+export const QuoteCurrencies = ["CHF", "EUR"] as const;
+export type QuoteCurrency = (typeof QuoteCurrencies)[number];
 
 export interface DraftPositionInput {
     source?: PositionSource;
@@ -315,6 +370,7 @@ export interface DraftPositionUpdate {
     color?: string;
     finishing?: string;
     finishing_sides?: number;
+    component_edits?: CalculationComponent[];
     manual_price?: number;
     clear_manual_price?: boolean;
 }
@@ -462,6 +518,14 @@ class QuoteDraftService extends ApiClient {
 
     handOver(extractionId: string, confirmLowMargin: boolean): Promise<QuoteDraft> {
         return this.post<QuoteDraft>(`${draftPath(extractionId)}/erp-handover`, { confirm_low_margin: confirmLowMargin });
+    }
+
+    getHeaderOptions(): Promise<ErpHeaderOptions> {
+        return this.get<ErpHeaderOptions>("/quote-header-options");
+    }
+
+    getPkonfigArticles(): Promise<PkonfigArticle[]> {
+        return this.get<{ articles: PkonfigArticle[] }>("/pkonfig-articles").then((result) => result.articles);
     }
 
     getArticleOptions(productReference: string): Promise<ShopArticleOptions> {

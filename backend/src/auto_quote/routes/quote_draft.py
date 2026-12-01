@@ -8,6 +8,8 @@ from auto_quote.models.quote_draft import (
     DraftPositionInput,
     DraftPositionOrder,
     DraftPositionUpdate,
+    ErpHeaderOptions,
+    PkonfigArticles,
     PositionConfiguration,
     PositionConfigurationRequest,
     QuoteDraft,
@@ -20,6 +22,16 @@ from auto_quote.routes.paths import ApiPaths
 def create_quote_draft_router(quote_draft_controller: QuoteDraftController, auth_provider: AuthProvider) -> APIRouter:
     router = APIRouter()
     CurrentUser = Annotated[User, Depends(auth_provider.get_current_user)]
+
+    # The choices of the enventa header fields (Liefertext, Zahlung, VK, ABW).
+    @router.get(ApiPaths.QUOTE_HEADER_OPTIONS)
+    async def get_header_options(user: CurrentUser) -> ErpHeaderOptions:
+        return quote_draft_controller.get_header_options()
+
+    # The cost articles that can be added as rows in the P-Konfig (transport, customs, other costs ...).
+    @router.get(ApiPaths.PKONFIG_ARTICLES)
+    async def get_pkonfig_articles(user: CurrentUser) -> PkonfigArticles:
+        return quote_draft_controller.get_pkonfig_articles()
 
     @router.get(ApiPaths.QUOTE_DRAFT)
     async def get_draft(extraction_id: str, user: CurrentUser) -> QuoteDraft:

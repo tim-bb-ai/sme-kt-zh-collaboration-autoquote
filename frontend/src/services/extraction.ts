@@ -156,6 +156,15 @@ export interface CalculationComponent {
     exchange_rate: number | null;
     source: string;
     note: string;
+    // Pieces of the component per quoted piece (Menge, mostly 1).
+    quantity: number;
+    // «VK fix»: the sales price stays as given, the factors only show the calculation.
+    fixed_price: boolean;
+    // "<group>|<reference>" for calculated rows, an own id for rows added in the P-Konfig.
+    key: string;
+    // Changed or added in the P-Konfig.
+    edited: boolean;
+    manual: boolean;
     purchase_price_per_unit: number;
     // Purchase price per unit in CHF; the cost price (Einstand) is their sum.
     cost_price_per_unit: number;

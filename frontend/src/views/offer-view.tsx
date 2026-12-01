@@ -15,7 +15,7 @@ import { TotalBar } from "@/components/offer/total-bar";
 import { TranslationPanel } from "@/components/offer/translation-panel";
 import { ErpHandoverDialog } from "@/components/offer/erp-handover-dialog";
 import { useQuoteWorkspace } from "@/hooks/useQuoteWorkspace";
-import { PositionSources } from "@/services/quote-draft";
+import { PositionSources, QuoteCurrencies } from "@/services/quote-draft";
 import { QuoteLanguages } from "@/services/extraction";
 import type { QuoteLanguage } from "@/services/extraction";
 import { cn } from "cn";
@@ -96,6 +96,32 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                                     )}
                                 >
                                     {option.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                    {/* CHF or EUR for the PDF (Tim, 01.12.2026): everything is calculated in CHF, the PDF converts with bb's rates. */}
+                    <div
+                        className="flex rounded-md border border-input p-0.5 text-xs"
+                        role="group"
+                        aria-label={t("offer.toolbar.currency")}
+                        title={t("offer.toolbar.currencyHint")}
+                    >
+                        {QuoteCurrencies.map((currency) => {
+                            const isActive = (draft?.currency ?? "CHF") === currency;
+                            return (
+                                <button
+                                    key={currency}
+                                    type="button"
+                                    aria-pressed={isActive}
+                                    disabled={draft === null || task !== null}
+                                    onClick={() => !isActive && void workspace.updateDraft({ currency })}
+                                    className={cn(
+                                        "cursor-pointer rounded px-2 py-1 disabled:cursor-default",
+                                        isActive ? "bg-ink font-semibold text-white" : "text-muted-foreground hover:text-ink",
+                                    )}
+                                >
+                                    {currency}
                                 </button>
                             );
                         })}

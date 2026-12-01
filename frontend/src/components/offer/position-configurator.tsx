@@ -1,15 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { FunctionComponent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, LoaderCircle, Plus, RefreshCw, Sparkles } from "lucide-react";
+import { ChevronLeft, LoaderCircle, RefreshCw, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { cn } from "cn";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { ActionButton, AutoTextarea, NumberField, Panel, PanelLabel, formatChf, formatQuantity, marginClassName } from "@/components/offer/fields";
+import {
+    ActionButton,
+    AutoTextarea,
+    JOINED_BOX_CLASS_NAME,
+    JOINED_FIELD_CLASS_NAME,
+    MarginField,
+    NumberField,
+    Panel,
+    PanelLabel,
+    SelectField,
+    formatChf,
+    formatQuantity,
+    marginClassName,
+    priceForMargin,
+} from "@/components/offer/fields";
+import { FinishingFields, finishingCodesOf, finishingValues, useArticleOptions } from "@/components/offer/finishing-fields";
 import { ComponentGroups } from "@/services/extraction";
 import type { CalculationComponent, ComponentGroup, LineCalculation } from "@/services/extraction";
-import { quoteDraftService } from "@/services/quote-draft";
-import type { DraftPosition, DraftPositionUpdate, PositionConfiguration, ShopArticleInfo } from "@/services/quote-draft";
+import { exchangeRatesService } from "@/services/exchange-rates";
+import { PositionSources, quoteDraftService } from "@/services/quote-draft";
+import type { DraftPosition, DraftPositionUpdate, PkonfigArticle, PositionConfiguration, PositionConfigurationRequest, ShopArticleInfo } from "@/services/quote-draft";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 
 // The P-Konfig of one position: the price built bottom-up from purchase prices (components per group, cost price, formula and manual
@@ -29,8 +45,13 @@ const PENDING_GROUPS: ComponentGroup[] = [ComponentGroups.CUSTOMS, ComponentGrou
 const BAR_HEADROOM = 1.12;
 const MIN_BAR_PERCENT = 0.8;
 const RATE_FORMAT = new Intl.NumberFormat("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-const FACTOR_FORMAT = new Intl.NumberFormat("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 type PriceMode = "formula" | "manual";
+// Typed values are calculated by the backend after this pause, so every change shows at once in the table, bars and price.
+const CALCULATE_DELAY_MS = 200;
+// In a cost article of the list, "{article}" stands for the article number of the position (e.g. "{article}_Handling").
+const ARTICLE_PLACEHOLDER = "{article}";
+const NEW_ROW_STEP = 10;
+const CHF = "CHF";
 
 const marginPercent = (price: number | null, cost: number | null): number | null =>
     price === null || cost === null || price === 0 ? null : Math.round(((price - cost) / price) * 10000) / 100;
@@ -39,6 +60,228 @@ const purchaseOf = (component: CalculationComponent): number =>
     component.purchase_price_in_currency ?? (component.list_price !== null ? component.list_price * (1 - component.supplier_discount_percent / 100) : component.purchase_price);
 
 const rateOf = (component: CalculationComponent): number => component.exchange_rate ?? (RATE_FACTOR in component.factors ? component.factors[RATE_FACTOR] : 1);
+
+const piecesOf = (component: CalculationComponent): number => (component.quantity > 0 ? component.quantity : 1);
+
+// LF: the factor of the row, or for a given sales price (shop) the factor that price stands for: VP brutto / (EK CHF × AF × IQ).
+const supplierFactorOf = (component: CalculationComponent): number => {
+    const articleFactor = component.factors[ARTICLE_FACTOR] ?? 1;
+    const importQuota = component.factors[IMPORT_QUOTA] ?? 1;
+    if (SUPPLIER_FACTOR in component.factors && (component.sales_price === null || component.fixed_price)) {
+        return component.factors[SUPPLIER_FACTOR];
+    }
+    if (component.sales_price !== null) {
+        const base = component.cost_price_per_unit * articleFactor * importQuota;
+        return base > 0 ? component.gross_price_per_unit / base : 1;
+    }
+    return Object.entries(component.factors)
+        .filter(([name]) => !NAMED_FACTORS.includes(name))
+        .reduce((total, [, factor]) => total * factor, 1);
+};
+
+// VP brutto as the calculation gives it (EK × Kurs × LF × AF × IQ), for a «VK fix» row next to the fixed price; total for a flat row.
+const calculatedGrossOf = (component: CalculationComponent): number => {
+    const perPiece =
+        purchaseOf(component) *
+        piecesOf(component) *
+        rateOf(component) *
+        supplierFactorOf(component) *
+        (component.factors[ARTICLE_FACTOR] ?? 1) *
+        (component.factors[IMPORT_QUOTA] ?? 1);
+    return Math.round(perPiece * 100) / 100;
+};
+
+// VP brutto as enventa shows it: the total of a flat row (Pauschal), per piece otherwise.
+const grossOf = (component: CalculationComponent): number => {
+    if (!component.flat) {
+        return component.gross_price_per_unit;
+    }
+    if (component.sales_price !== null) {
+        return component.sales_price * piecesOf(component);
+    }
+    const factor = Object.entries(component.factors)
+        .filter(([name]) => name !== RATE_FACTOR)
+        .reduce((total, [, value]) => total * value, 1);
+    return purchaseOf(component) * piecesOf(component) * rateOf(component) * factor;
+};
+
+type RowField =
+    | "position"
+    | "group"
+    | "reference"
+    | "label"
+    | "supplier"
+    | "currency"
+    | "purchase"
+    | "rate"
+    | "flat"
+    | "gross"
+    | "discount"
+    | "sales"
+    | "quantity"
+    | "factor"
+    | "articleFactor"
+    | "importQuota"
+    | "fixed";
+type RowValue = string | number | boolean;
+
+interface RowContext {
+    orderQuantity: number;
+    rates: Record<string, number>;
+    articles: PkonfigArticle[];
+    articleReference: string;
+}
+
+const articleReferenceOf = (article: PkonfigArticle, articleReference: string): string => article.reference.replace(ARTICLE_PLACEHOLDER, articleReference);
+const rateFor = (currency: string, rates: Record<string, number>, current: number): number => (currency === CHF ? 1 : (rates[currency] ?? current));
+
+// A row as the salesperson changed it (Tim, 01.12.2026: every field of the P-Konfig editable, all that depends on it follows). The row
+// is written as enventa calculates: EK in its currency × Kurs × LF × AF × IQ = VP brutto, less bb Rabatt = VP netto. A changed EK, Kurs
+// or factor recalculates VP brutto, unless the row is «VK fix»: then the price stays and only cost and margin follow. A typed VP brutto
+// or VP netto sets the price of the row.
+const editedRow = (component: CalculationComponent, field: RowField, value: RowValue, context: RowContext): CalculationComponent => {
+    const values = {
+        position: component.position,
+        group: component.group,
+        reference: component.reference,
+        label: component.label,
+        supplier: component.supplier,
+        currency: component.purchase_currency,
+        purchase: purchaseOf(component),
+        rate: rateOf(component),
+        flat: component.flat,
+        discount: component.discount_percent,
+        quantity: piecesOf(component),
+        factor: supplierFactorOf(component),
+        articleFactor: component.factors[ARTICLE_FACTOR] ?? 1,
+        importQuota: component.factors[IMPORT_QUOTA] ?? 1,
+        fixed: component.fixed_price,
+    };
+    let given = component.sales_price;
+    const frozen = () => given ?? grossOf(component) / piecesOf(component);
+    switch (field) {
+        case "purchase":
+        case "rate":
+        case "factor":
+        case "articleFactor":
+        case "importQuota":
+            values[field] = Number(value);
+            given = values.fixed ? frozen() : null;
+            break;
+        case "currency":
+            values.currency = String(value).trim().toUpperCase();
+            values.rate = rateFor(values.currency, context.rates, values.rate);
+            given = values.fixed ? frozen() : null;
+            break;
+        case "gross":
+            given = Number(value) / values.quantity;
+            break;
+        case "sales": {
+            const grossPerUnit = values.discount >= 100 ? Number(value) : Number(value) / (1 - values.discount / 100);
+            given = (values.flat ? grossPerUnit * context.orderQuantity : grossPerUnit) / values.quantity;
+            break;
+        }
+        case "fixed":
+            values.fixed = Boolean(value);
+            if (values.fixed) {
+                given = frozen();
+            }
+            break;
+        case "flat":
+            values.flat = Boolean(value);
+            break;
+        case "group":
+            values.group = value as ComponentGroup;
+            break;
+        case "reference": {
+            values.reference = String(value).trim();
+            const article = context.articles.find((candidate) => articleReferenceOf(candidate, context.articleReference) === values.reference);
+            if (article !== undefined && component.manual) {
+                // A cost article picked from the list brings its text, group and defaults.
+                values.label = article.label;
+                values.group = article.group;
+                values.flat = article.flat;
+                values.currency = article.currency;
+                values.rate = rateFor(article.currency, context.rates, values.rate);
+                values.factor = article.factors[SUPPLIER_FACTOR] ?? values.factor;
+                values.articleFactor = article.factors[ARTICLE_FACTOR] ?? values.articleFactor;
+                values.importQuota = article.factors[IMPORT_QUOTA] ?? values.importQuota;
+                given = null;
+            }
+            break;
+        }
+        case "position":
+        case "discount":
+        case "quantity":
+            values[field] = Number(value);
+            break;
+        case "label":
+        case "supplier":
+            values[field] = String(value);
+            break;
+    }
+    return {
+        ...component,
+        position: values.position,
+        group: values.group,
+        reference: values.reference,
+        label: values.label,
+        supplier: values.supplier,
+        purchase_currency: values.currency,
+        list_price: null,
+        supplier_discount_percent: 0,
+        purchase_price: values.purchase,
+        purchase_price_in_currency: null,
+        exchange_rate: values.rate,
+        factors: { [RATE_FACTOR]: values.rate, [SUPPLIER_FACTOR]: values.factor, [ARTICLE_FACTOR]: values.articleFactor, [IMPORT_QUOTA]: values.importQuota },
+        flat: values.flat,
+        discount_percent: values.discount,
+        quantity: values.quantity,
+        fixed_price: values.fixed,
+        sales_price: given,
+        edited: !component.manual,
+    };
+};
+
+// A row added in the P-Konfig, from a cost article of the list or empty.
+const newRow = (article: PkonfigArticle | null, position: number, label: string, source: string, context: RowContext): CalculationComponent => {
+    const currency = article?.currency ?? CHF;
+    const rate = rateFor(currency, context.rates, 1);
+    return {
+        position,
+        reference: article !== null ? articleReferenceOf(article, context.articleReference) : "",
+        label: article?.label ?? label,
+        group: article?.group ?? ComponentGroups.ANCILLARY,
+        supplier: "",
+        supplier_name: "",
+        list_price: null,
+        supplier_discount_percent: 0,
+        flat: article?.flat ?? true,
+        factors: {
+            [RATE_FACTOR]: rate,
+            [SUPPLIER_FACTOR]: article?.factors[SUPPLIER_FACTOR] ?? 1,
+            [ARTICLE_FACTOR]: article?.factors[ARTICLE_FACTOR] ?? 1,
+            [IMPORT_QUOTA]: article?.factors[IMPORT_QUOTA] ?? 1,
+        },
+        discount_percent: 0,
+        purchase_price: article?.purchase_price ?? 0,
+        sales_price: null,
+        purchase_currency: currency,
+        purchase_price_in_currency: null,
+        exchange_rate: rate,
+        source,
+        note: article?.note ?? "",
+        quantity: 1,
+        fixed_price: false,
+        key: `manual-${Date.now()}-${Math.round(Math.random() * 1e6)}`,
+        edited: false,
+        manual: true,
+        purchase_price_per_unit: 0,
+        cost_price_per_unit: 0,
+        gross_price_per_unit: 0,
+        sales_price_per_unit: 0,
+    };
+};
 
 const costByGroup = (calculation: LineCalculation): Record<ComponentGroup, number> => {
     const sums = Object.fromEntries(GROUP_ORDER.map((group) => [group, 0])) as Record<ComponentGroup, number>;
@@ -62,53 +305,94 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [colour, setColour] = useState(position.color);
+    const [quantity, setQuantity] = useState(position.quantity);
+    const [finishingCodes, setFinishingCodes] = useState(() => finishingCodesOf(position.finishing, position.finishing_sides));
+    // Rows changed or added here; they go with every calculation and are saved with «Übernehmen».
+    const [edits, setEdits] = useState<CalculationComponent[]>(position.component_edits);
     const [description, setDescription] = useState(position.description);
     const [details, setDetails] = useState(position.details);
     const [mode, setMode] = useState<PriceMode>(position.manual_price !== null ? "manual" : "formula");
     const [manualPrice, setManualPrice] = useState<number | null>(position.manual_price);
     const [isConfirmingDiscard, setIsConfirmingDiscard] = useState(false);
     const [isApplying, setIsApplying] = useState(false);
+    const [costArticles, setCostArticles] = useState<PkonfigArticle[]>([]);
+    const [rates, setRates] = useState<Record<string, number>>({});
     const latestRequest = useRef(0);
+    const articleOptions = useArticleOptions(position.source === PositionSources.SHOP ? position.product_reference : null);
 
-    const calculate = async (triedColour: string) => {
+    useEffect(() => {
+        quoteDraftService
+            .getPkonfigArticles()
+            .then(setCostArticles)
+            .catch(() => setCostArticles([]));
+        exchangeRatesService
+            .getRates()
+            .then((result) => setRates(result.rates))
+            .catch(() => setRates({}));
+    }, []);
+
+    const finishing = finishingValues(finishingCodes);
+    const tried: PositionConfigurationRequest = { color: colour, quantity, ...finishing, component_edits: edits };
+    const triedKey = JSON.stringify(tried);
+
+    const calculate = async (request: PositionConfigurationRequest) => {
         if (extractionId === undefined) {
             return;
         }
-        const request = ++latestRequest.current;
+        const requestNumber = ++latestRequest.current;
         setIsLoading(true);
         setError(null);
         try {
-            const result = await quoteDraftService.configurePosition(extractionId, position.id, { color: triedColour });
-            if (request === latestRequest.current) {
+            const result = await quoteDraftService.configurePosition(extractionId, position.id, request);
+            if (requestNumber === latestRequest.current) {
                 setConfiguration(result);
             }
         } catch (calculationError) {
-            if (request === latestRequest.current) {
+            if (requestNumber === latestRequest.current) {
                 setError(calculationError instanceof Error ? calculationError.message : String(calculationError));
             }
         } finally {
-            if (request === latestRequest.current) {
+            if (requestNumber === latestRequest.current) {
                 setIsLoading(false);
             }
         }
     };
 
     useEffect(() => {
-        void calculate(colour);
-        // Calculates again whenever another colour (variant) is tried; «Neukalkulation» calls it directly.
-    }, [colour]);
+        // Calculates again whenever a value is tried (colour, quantity, finishing, a row); «Neukalkulation» calls it directly.
+        const timer = window.setTimeout(() => void calculate(tried), CALCULATE_DELAY_MS);
+        return () => window.clearTimeout(timer);
+    }, [triedKey]);
 
     const calculation = configuration?.calculation ?? null;
     const hasCalculation = calculation?.has_data === true;
     const cost = hasCalculation ? calculation.cost_price : null;
     const formulaPrice = configuration?.position.formula_price ?? position.formula_price;
-    const quantity = configuration?.position.quantity ?? position.quantity;
     const appliedManual = mode === "manual" ? manualPrice : null;
     const price = appliedManual ?? formulaPrice;
     const formulaMargin = marginPercent(formulaPrice, cost);
     const manualMargin = marginPercent(appliedManual, cost);
     const margin = marginPercent(price, cost);
-    const isDirty = colour !== position.color || description !== position.description || details !== position.details || appliedManual !== position.manual_price;
+    const editsChanged = JSON.stringify(edits) !== JSON.stringify(position.component_edits);
+    const finishingChanged = finishing.finishing !== position.finishing || finishing.finishing_sides !== position.finishing_sides;
+    const isDirty =
+        colour !== position.color ||
+        quantity !== position.quantity ||
+        finishingChanged ||
+        editsChanged ||
+        description !== position.description ||
+        details !== position.details ||
+        appliedManual !== position.manual_price;
+
+    const rowContext: RowContext = { orderQuantity: quantity, rates, articles: costArticles, articleReference: position.product_reference ?? "" };
+    const saveRow = (row: CalculationComponent) =>
+        setEdits((current) => (current.some((edit) => edit.key === row.key) ? current.map((edit) => (edit.key === row.key ? row : edit)) : [...current, row]));
+    const changeRow = (component: CalculationComponent, field: RowField, value: RowValue) => saveRow(editedRow(component, field, value, rowContext));
+    const dropRow = (key: string) => setEdits((current) => current.filter((edit) => edit.key !== key));
+    const addRow = (article: PkonfigArticle | null) => {
+        const last = Math.max(0, ...(calculation?.components.map((component) => component.position) ?? []), ...edits.map((edit) => edit.position));
+        saveRow(newRow(article, last + NEW_ROW_STEP, t("offer.configurator.freeRow"), t("offer.configurator.manualSource"), rowContext));
+    };
 
     const requestClose = () => (isDirty ? setIsConfirmingDiscard(true) : onClose());
 
@@ -116,6 +400,16 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
         const update: DraftPositionUpdate = {};
         if (colour !== position.color) {
             update.color = colour;
+        }
+        if (quantity !== position.quantity) {
+            update.quantity = quantity;
+        }
+        if (finishingChanged) {
+            update.finishing = finishing.finishing;
+            update.finishing_sides = finishing.finishing_sides;
+        }
+        if (editsChanged) {
+            update.component_edits = edits;
         }
         if (description !== position.description) {
             update.description = description;
@@ -165,7 +459,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                             })}
                         </DialogDescription>
                     </div>
-                    <ActionButton onClick={() => void calculate(colour)} disabled={isLoading}>
+                    <ActionButton onClick={() => void calculate(tried)} disabled={isLoading}>
                         <RefreshCw className={cn(isLoading && "animate-spin")} />
                         {t("offer.configurator.recalculate")}
                     </ActionButton>
@@ -183,6 +477,21 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                     ) : (
                         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
                             <div className="flex min-w-0 flex-col gap-4">
+                                {/* Quantity and finishing are tried out here, the setup, print and handling rows follow at once (Tim, 01.12.2026). */}
+                                <Panel className="flex flex-col gap-2.5">
+                                    <PanelLabel>{t("offer.configurator.setup")}</PanelLabel>
+                                    <div className="grid items-end gap-3 sm:grid-cols-[9rem_minmax(0,2fr)_auto]">
+                                        <NumberField
+                                            label={t("offer.configurator.quantity")}
+                                            value={quantity}
+                                            onCommit={(value) => value !== null && value > 0 && setQuantity(value)}
+                                            inputClassName="font-semibold"
+                                        />
+                                        {(articleOptions !== null || finishingCodes.length > 0) && (
+                                            <FinishingFields codes={finishingCodes} options={articleOptions} onChange={setFinishingCodes} extraClassName="sm:col-start-2" />
+                                        )}
+                                    </div>
+                                </Panel>
                                 {calculation === null ? (
                                     <Panel>
                                         <p className="text-sm text-muted-foreground">{t("offer.configurator.noArticle")}</p>
@@ -200,12 +509,23 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                         <Panel className={cn("transition-opacity", isLoading && "opacity-60")}>
                                             <div className="mb-2 flex items-center justify-between gap-3">
                                                 <PanelLabel>{t("offer.configurator.components")}</PanelLabel>
-                                                <ActionButton disabled title={t("offer.configurator.addComponentLater")}>
-                                                    <Plus />
-                                                    {t("offer.configurator.addComponent")}
-                                                </ActionButton>
+                                                {/* Ancillary costs are added from bb's list of P-Konfig articles (Tim, 01.12.2026). */}
+                                                <SelectField
+                                                    value=""
+                                                    options={[
+                                                        { value: "", label: t("offer.configurator.addCost") },
+                                                        ...costArticles.map((article, index) => ({
+                                                            value: String(index),
+                                                            label: `${articleReferenceOf(article, rowContext.articleReference)} · ${article.label}`,
+                                                        })),
+                                                        { value: "free", label: t("offer.configurator.freeRow") },
+                                                    ]}
+                                                    onChange={(choice) => choice !== "" && addRow(choice === "free" ? null : costArticles[Number(choice)])}
+                                                    className="w-80"
+                                                />
                                             </div>
-                                            <ComponentTable calculation={calculation} article={configuration.article} />
+                                            <ComponentTable calculation={calculation} article={configuration.article} context={rowContext} onChange={changeRow} onDrop={dropRow} />
+                                            {edits.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{t("offer.configurator.editedRows")}</p>}
                                         </Panel>
                                     </>
                                 )}
@@ -218,14 +538,28 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                                 {t("offer.configurator.regenerate")}
                                             </ActionButton>
                                         </div>
-                                        <label className="flex flex-col gap-1">
+                                        {/* The whole description lives here (Tim, 01.12.2026): article text and addition in one box, as the PDF
+                                            prints them. They stay two texts, as the finishing line in the addition is rewritten with the finishing. */}
+                                        <div className="flex flex-col gap-1">
                                             <span className="text-xs text-muted-foreground">{t("offer.configurator.description")}</span>
-                                            <AutoTextarea value={description} rows={3} onChange={(event) => setDescription(event.target.value)} />
-                                        </label>
-                                        <label className="flex flex-col gap-1">
-                                            <span className="text-xs text-muted-foreground">{t("offer.configurator.details")}</span>
-                                            <AutoTextarea value={details} rows={1} onChange={(event) => setDetails(event.target.value)} />
-                                        </label>
+                                            <div className={JOINED_BOX_CLASS_NAME}>
+                                                <AutoTextarea
+                                                    value={description}
+                                                    rows={3}
+                                                    aria-label={t("offer.configurator.description")}
+                                                    onChange={(event) => setDescription(event.target.value)}
+                                                    className={cn(JOINED_FIELD_CLASS_NAME, "pb-1 font-semibold")}
+                                                />
+                                                <AutoTextarea
+                                                    value={details}
+                                                    rows={1}
+                                                    aria-label={t("offer.configurator.details")}
+                                                    placeholder={t("offer.configurator.details")}
+                                                    onChange={(event) => setDetails(event.target.value)}
+                                                    className={cn(JOINED_FIELD_CLASS_NAME, "pt-1")}
+                                                />
+                                            </div>
+                                        </div>
                                     </Panel>
                                     <Panel className="flex flex-col gap-2.5">
                                         <PanelLabel>{t("offer.configurator.variants")}</PanelLabel>
@@ -276,7 +610,20 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                     <PriceDifference manualPrice={appliedManual} formulaPrice={formulaPrice} manualMargin={manualMargin} formulaMargin={formulaMargin} />
                                     <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border pt-3">
                                         <Metric label={t("offer.configurator.marginPercent")}>
-                                            <span className={cn("rounded px-1.5", marginClassName(margin))}>{margin !== null ? `${margin.toFixed(2)} %` : "–"}</span>
+                                            {/* A typed margin sets the manual price (Tim, 01.12.2026). */}
+                                            <MarginField
+                                                percent={margin}
+                                                isDisabled={cost === null}
+                                                onCommit={(percent) => {
+                                                    const typedPrice = cost !== null ? priceForMargin(cost, percent) : null;
+                                                    if (typedPrice !== null) {
+                                                        setManualPrice(typedPrice);
+                                                        setMode("manual");
+                                                    }
+                                                }}
+                                                className="w-24"
+                                                inputClassName="py-0.5"
+                                            />
                                         </Metric>
                                         <Metric label={t("offer.configurator.marginPerUnit")}>{cost !== null && price !== null ? formatChf(price - cost) : "–"}</Metric>
                                         <Metric label={t("offer.configurator.positionValue")}>{price !== null ? formatChf(price * quantity) : "–"}</Metric>
@@ -409,16 +756,121 @@ const CostBars: FunctionComponent<CostBarsProps> = ({ calculation, cost, formula
     );
 };
 
-const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article: ShopArticleInfo | null }> = ({ calculation, article }) => {
+const CELL_CLASS_NAME = "w-full min-w-0 rounded border border-transparent bg-transparent px-1 py-0.5 hover:border-input focus:border-ink focus:bg-white focus:outline-none";
+
+// "1.2345" for a typed value: up to maxDecimals, at least minDecimals, without thousands separators so it can be typed again.
+const inputText = (value: number, minDecimals: number, maxDecimals: number): string =>
+    value.toLocaleString("de-CH", { minimumFractionDigits: minDecimals, maximumFractionDigits: maxDecimals, useGrouping: false });
+
+const parseCell = (text: string): number | null => {
+    const cleaned = text.replace(/['’\s]/g, "").replace(",", ".");
+    if (cleaned === "") {
+        return null;
+    }
+    const number = Number(cleaned);
+    return Number.isNaN(number) ? null : number;
+};
+
+// A number in the table: typed freely, taken with Enter, Tab or leaving the cell; an invalid text goes back to the value.
+const NumberCell: FunctionComponent<{ value: number; onCommit: (value: number) => void; minDecimals?: number; maxDecimals?: number; className?: string; title?: string }> = ({
+    value,
+    onCommit,
+    minDecimals = 2,
+    maxDecimals = 4,
+    className,
+    title,
+}) => {
+    const shown = inputText(value, minDecimals, maxDecimals);
+    const [text, setText] = useState(shown);
+    useEffect(() => setText(shown), [shown]);
+    const commit = () => {
+        const number = parseCell(text);
+        if (number === null || number < 0) {
+            setText(shown);
+        } else if (inputText(number, minDecimals, maxDecimals) !== shown) {
+            onCommit(number);
+        }
+    };
+    return (
+        <input
+            inputMode="decimal"
+            value={text}
+            title={title}
+            size={Math.max(text.length, 4)}
+            onChange={(event) => setText(event.target.value)}
+            onBlur={commit}
+            onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                    event.currentTarget.blur();
+                } else if (event.key === "Escape") {
+                    setText(shown);
+                }
+            }}
+            className={cn(CELL_CLASS_NAME, "text-right tabular-nums", className)}
+        />
+    );
+};
+
+// A text in the table; grows with its text (no cut texts, Tim 30.11.2026).
+const TextCell: FunctionComponent<{ value: string; onCommit: (value: string) => void; list?: string; multiline?: boolean; className?: string }> = ({
+    value,
+    onCommit,
+    list,
+    multiline = false,
+    className,
+}) => {
+    const [text, setText] = useState(value);
+    useEffect(() => setText(value), [value]);
+    const commit = () => text !== value && onCommit(text);
+    if (multiline) {
+        return (
+            <AutoTextarea
+                value={text}
+                rows={1}
+                onChange={(event) => setText(event.target.value)}
+                onBlur={commit}
+                className={cn(CELL_CLASS_NAME, "min-w-[12rem] resize-none", className)}
+            />
+        );
+    }
+    return (
+        <input
+            value={text}
+            list={list}
+            size={Math.max(text.length, 4)}
+            onChange={(event) => setText(event.target.value)}
+            onBlur={commit}
+            onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                    event.currentTarget.blur();
+                } else if (event.key === "Escape") {
+                    setText(value);
+                }
+            }}
+            className={cn(CELL_CLASS_NAME, className)}
+        />
+    );
+};
+
+interface ComponentTableProps {
+    calculation: LineCalculation;
+    article: ShopArticleInfo | null;
+    context: RowContext;
+    onChange: (component: CalculationComponent, field: RowField, value: RowValue) => void;
+    onDrop: (key: string) => void;
+}
+
+const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, article, context, onChange, onDrop }) => {
     const { t } = useTranslation();
+    const listId = useId();
     const components = [...calculation.components].sort(
         (first, second) => GROUP_ORDER.indexOf(first.group) - GROUP_ORDER.indexOf(second.group) || first.position - second.position,
     );
     const pending = PENDING_GROUPS.filter((group) => !components.some((component) => component.group === group));
     // The columns of the P-Konfig in enventa (Tim, 01.12.2026): Pos in steps of 10; Artikel is the enventa number with «_P» (only in the
-    // P-Konfig); a flat row (Pauschal X) has the EK for all pieces, so EK and VP brutto are totals and VP netto is per piece; VP brutto =
-    // EK × Kurs × LF (× AF × IQ); Menge is always 1; AF (Artikelfaktor) is 1 except e.g. brands or transport (0.67); IQ (Importquote)
-    // comes from the transport and sustainability calculation, 1 until then.
+    // P-Konfig); a flat row (Pauschal) has the EK for all pieces, so EK and VP brutto are totals and VP netto is per piece; VP brutto =
+    // EK × Kurs × LF × AF × IQ; Menge mostly 1; AF (Artikelfaktor) and IQ (Importquote) come from the shop export; VK fix keeps the price.
+    // Every value can be changed (Tim, 01.12.2026); the row is then kept over the calculated one and shown yellow.
     const columns = [
         "position",
         "reference",
@@ -436,91 +888,166 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
         "factor",
         "articleFactor",
         "importQuota",
+        "fixed",
         "source",
     ] as const;
     const rightAligned = new Set<string>(["purchase", "rate", "purchaseChf", "gross", "discount", "sales", "quantity", "factor", "articleFactor", "importQuota"]);
-    const grossOf = (component: CalculationComponent): number => {
-        if (!component.flat) {
-            return component.gross_price_per_unit;
-        }
-        if (component.sales_price !== null) {
-            return component.sales_price;
-        }
-        const factor = Object.entries(component.factors)
-            .filter(([name]) => name !== RATE_FACTOR)
-            .reduce((total, [, value]) => total * value, 1);
-        return purchaseOf(component) * rateOf(component) * factor;
-    };
-
-    const factorCell = (component: CalculationComponent): { text: string; title: string } => {
-        if (component.sales_price !== null) {
-            const factor = component.cost_price_per_unit > 0 ? component.gross_price_per_unit / component.cost_price_per_unit : null;
-            return { text: factor !== null ? FACTOR_FORMAT.format(factor) : "–", title: t("offer.configurator.fromShop") };
-        }
-        if (SUPPLIER_FACTOR in component.factors) {
-            return { text: FACTOR_FORMAT.format(component.factors[SUPPLIER_FACTOR]), title: "" };
-        }
-        const factors = Object.entries(component.factors).filter(([name]) => !NAMED_FACTORS.includes(name));
-        const product = factors.reduce((total, [, factor]) => total * factor, 1);
-        return { text: FACTOR_FORMAT.format(product), title: factors.map(([name, factor]) => `${name} ${factor}`).join(" · ") };
-    };
-    const namedFactor = (component: CalculationComponent, name: string): string => FACTOR_FORMAT.format(component.factors[name] ?? 1);
+    const centred = new Set<string>(["flat", "fixed"]);
+    const groupOptions = GROUP_ORDER.map((group) => ({ value: group, label: t(`offer.configurator.groups.${group}`) }));
 
     return (
         <div className="overflow-x-auto">
-            <table className="w-full min-w-[1100px] text-sm">
+            <datalist id={listId}>
+                {context.articles.map((costArticle) => (
+                    <option key={costArticle.reference} value={articleReferenceOf(costArticle, context.articleReference)}>
+                        {costArticle.label}
+                    </option>
+                ))}
+            </datalist>
+            <table className="w-full min-w-[1200px] text-sm">
                 <thead>
                     <tr className="border-b border-border text-left text-[0.7rem] tracking-[0.06em] text-muted-foreground uppercase">
                         {columns.map((column) => (
-                            <th key={column} className={cn("px-2 py-2 font-medium whitespace-nowrap", rightAligned.has(column) && "text-right")}>
+                            <th
+                                key={column}
+                                className={cn("px-2 py-2 font-medium whitespace-nowrap", rightAligned.has(column) && "text-right", centred.has(column) && "text-center")}
+                            >
                                 {t(`offer.configurator.columns.${column}`)}
                             </th>
                         ))}
+                        <th className="px-1 py-2" />
                     </tr>
                 </thead>
                 <tbody className="tabular-nums">
                     {components.map((component) => {
                         const purchase = purchaseOf(component);
                         const rate = rateOf(component);
-                        const factor = factorCell(component);
+                        const change = (field: RowField) => (value: RowValue) => onChange(component, field, value);
+                        const isChanged = component.edited || component.manual;
                         return (
-                            <tr key={`${component.position}-${component.reference}-${component.label}`} className="border-b border-border" title={component.note}>
-                                <td className="px-2 py-2 whitespace-nowrap">
-                                    <div className="font-semibold tabular-nums">{component.position}</div>
-                                    <div className="text-[0.7rem] text-muted-foreground">{t(`offer.configurator.groups.${component.group}`)}</div>
+                            <tr key={component.key} className={cn("border-b border-border align-top", isChanged && "bg-bb-gelb-25")} title={component.note}>
+                                <td className="px-1 py-1.5 whitespace-nowrap">
+                                    <NumberCell value={component.position} minDecimals={0} maxDecimals={0} onCommit={change("position")} className="w-12 text-left font-semibold" />
+                                    <select
+                                        value={component.group}
+                                        onChange={(event) => change("group")(event.target.value)}
+                                        className="mt-0.5 cursor-pointer bg-transparent text-[0.7rem] text-muted-foreground focus:outline-none"
+                                    >
+                                        {groupOptions.map((option) => (
+                                            <option key={option.value} value={option.value}>
+                                                {option.label}
+                                            </option>
+                                        ))}
+                                    </select>
                                 </td>
-                                <td className="px-2 py-2 text-xs whitespace-nowrap">{component.reference !== "" ? pkonfigArticle(component.reference) : "–"}</td>
-                                <td className="min-w-[11rem] px-2 py-2">{component.label}</td>
-                                <td className="px-2 py-2 whitespace-nowrap" title={component.supplier_name}>
-                                    {component.supplier || "–"}
+                                <td className="px-1 py-1.5 text-xs whitespace-nowrap">
+                                    {/* The article number of the P-Konfig with «_P»; the list offers bb's cost articles. */}
+                                    <TextCell value={component.reference} list={listId} onCommit={change("reference")} />
+                                    {component.reference !== "" && <div className="px-1 text-[0.7rem] text-muted-foreground">{pkonfigArticle(component.reference)}</div>}
                                 </td>
-                                <td className="px-2 py-2 whitespace-nowrap">{component.purchase_currency}</td>
+                                <td className="px-1 py-1.5">
+                                    <TextCell value={component.label} multiline onCommit={change("label")} />
+                                </td>
+                                <td className="px-1 py-1.5 whitespace-nowrap" title={component.supplier_name}>
+                                    <TextCell value={component.supplier} onCommit={change("supplier")} />
+                                </td>
+                                <td className="px-1 py-1.5 whitespace-nowrap">
+                                    <TextCell value={component.purchase_currency} onCommit={change("currency")} className="uppercase" />
+                                </td>
                                 <td
-                                    className="px-2 py-2 text-right whitespace-nowrap"
+                                    className="px-1 py-1.5 text-right whitespace-nowrap"
                                     title={
                                         component.list_price !== null && component.supplier_discount_percent > 0
                                             ? t("offer.configurator.listPrice", { price: RATE_FORMAT.format(component.list_price), percent: component.supplier_discount_percent })
                                             : undefined
                                     }
                                 >
-                                    {RATE_FORMAT.format(purchase)}
+                                    <NumberCell value={purchase} onCommit={change("purchase")} />
                                     {component.list_price !== null && component.supplier_discount_percent > 0 && (
                                         <div className="text-[0.7rem] text-muted-foreground">−{component.supplier_discount_percent} %</div>
                                     )}
                                 </td>
-                                <td className="px-2 py-2 text-right">{RATE_FORMAT.format(rate)}</td>
-                                <td className="px-2 py-2 text-right">{formatChf(purchase * rate)}</td>
-                                <td className="px-2 py-2 text-center font-semibold">{component.flat ? "X" : ""}</td>
-                                <td className="px-2 py-2 text-right">{formatChf(grossOf(component))}</td>
-                                <td className="px-2 py-2 text-right whitespace-nowrap">{component.discount_percent > 0 ? `${component.discount_percent} %` : "–"}</td>
-                                <td className="px-2 py-2 text-right font-semibold">{formatChf(component.sales_price_per_unit)}</td>
-                                <td className="px-2 py-2 text-right">1</td>
-                                <td className="px-2 py-2 text-right whitespace-nowrap" title={factor.title}>
-                                    {factor.text}
+                                <td className="px-1 py-1.5 text-right">
+                                    <NumberCell value={rate} onCommit={change("rate")} />
                                 </td>
-                                <td className="px-2 py-2 text-right">{namedFactor(component, ARTICLE_FACTOR)}</td>
-                                <td className="px-2 py-2 text-right">{namedFactor(component, IMPORT_QUOTA)}</td>
+                                <td className="px-2 py-2 text-right">{formatChf(purchase * rate)}</td>
+                                <td className="px-2 py-2 text-center">
+                                    {/* Pauschal: the EK is for all pieces; without, it is per piece (Tim, 01.12.2026). */}
+                                    <input
+                                        type="checkbox"
+                                        checked={component.flat}
+                                        onChange={(event) => change("flat")(event.target.checked)}
+                                        aria-label={t("offer.configurator.columns.flat")}
+                                        className="size-4 cursor-pointer accent-ink"
+                                    />
+                                </td>
+                                <td className="px-1 py-1.5 text-right">
+                                    <NumberCell value={grossOf(component)} maxDecimals={2} onCommit={change("gross")} />
+                                    {/* VK fix: the price stays, the stored calculation is shown below it (Tim, 01.12.2026). */}
+                                    {component.fixed_price && (
+                                        <div className="px-1 text-[0.7rem] whitespace-nowrap text-muted-foreground">
+                                            {t("offer.configurator.calculatedGross", { price: formatChf(calculatedGrossOf(component)) })}
+                                        </div>
+                                    )}
+                                </td>
+                                <td className="px-1 py-1.5 text-right whitespace-nowrap">
+                                    <NumberCell value={component.discount_percent} minDecimals={0} maxDecimals={2} onCommit={change("discount")} />
+                                </td>
+                                <td className="px-1 py-1.5 text-right">
+                                    <NumberCell value={component.sales_price_per_unit} maxDecimals={2} onCommit={change("sales")} className="font-semibold" />
+                                </td>
+                                <td className="px-1 py-1.5 text-right">
+                                    <NumberCell value={piecesOf(component)} minDecimals={0} maxDecimals={3} onCommit={change("quantity")} />
+                                </td>
+                                <td className="px-1 py-1.5 text-right whitespace-nowrap">
+                                    <NumberCell
+                                        value={supplierFactorOf(component)}
+                                        maxDecimals={2}
+                                        onCommit={change("factor")}
+                                        title={component.sales_price !== null && !component.fixed_price ? t("offer.configurator.fromShop") : undefined}
+                                    />
+                                </td>
+                                <td className="px-1 py-1.5 text-right">
+                                    <NumberCell value={component.factors[ARTICLE_FACTOR] ?? 1} onCommit={change("articleFactor")} />
+                                </td>
+                                <td className="px-1 py-1.5 text-right">
+                                    <NumberCell value={component.factors[IMPORT_QUOTA] ?? 1} onCommit={change("importQuota")} />
+                                </td>
+                                <td className="px-2 py-2 text-center" title={t("offer.configurator.fixedHint")}>
+                                    <input
+                                        type="checkbox"
+                                        checked={component.fixed_price}
+                                        onChange={(event) => change("fixed")(event.target.checked)}
+                                        aria-label={t("offer.configurator.columns.fixed")}
+                                        className="size-4 cursor-pointer accent-ink"
+                                    />
+                                </td>
                                 <td className="px-2 py-2 whitespace-nowrap text-muted-foreground">{component.source || "–"}</td>
+                                <td className="px-1 py-1.5">
+                                    {component.manual ? (
+                                        <button
+                                            type="button"
+                                            title={t("offer.configurator.removeRow")}
+                                            aria-label={t("offer.configurator.removeRow")}
+                                            onClick={() => onDrop(component.key)}
+                                            className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-surface hover:text-ink [&_svg]:size-4"
+                                        >
+                                            <Trash2 />
+                                        </button>
+                                    ) : (
+                                        component.edited && (
+                                            <button
+                                                type="button"
+                                                title={t("offer.configurator.resetRow")}
+                                                aria-label={t("offer.configurator.resetRow")}
+                                                onClick={() => onDrop(component.key)}
+                                                className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-surface hover:text-ink [&_svg]:size-4"
+                                            >
+                                                <RotateCcw />
+                                            </button>
+                                        )
+                                    )}
+                                </td>
                             </tr>
                         );
                     })}
@@ -539,10 +1066,11 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
                                     : t("offer.configurator.pendingTransport")}
                             </td>
                             <td className="px-2 py-2 text-right">{formatChf(0)}</td>
-                            <td className="px-2 py-2 text-right" colSpan={4}>
+                            <td className="px-2 py-2 text-right" colSpan={5}>
                                 –
                             </td>
                             <td className="px-2 py-2">{t("offer.configurator.pending")}</td>
+                            <td />
                         </tr>
                     ))}
                     <tr className="bg-[#fafafa] font-semibold">
@@ -553,7 +1081,7 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
                             )}
                         </td>
                         <td className="px-2 py-2 text-right">{calculation.calculated_price !== null ? formatChf(calculation.calculated_price) : "–"}</td>
-                        <td className="px-2 py-2" colSpan={5} />
+                        <td className="px-2 py-2" colSpan={7} />
                     </tr>
                 </tbody>
             </table>
@@ -593,6 +1121,7 @@ const VariantChips: FunctionComponent<{ article: ShopArticleInfo; onPick: (colou
 const MasterData: FunctionComponent<{ article: ShopArticleInfo | null; calculation: LineCalculation | null }> = ({ article, calculation }) => {
     const { t } = useTranslation();
     const articleComponent = calculation?.components.find((component) => component.group === ComponentGroups.ARTICLE);
+    const selected = article?.variants.find((variant) => variant.sku === article.selected_variant);
     const supplier = article?.supplier || articleComponent?.supplier || "";
     const supplierName = article?.supplier_name || (articleComponent !== undefined && articleComponent.supplier_name !== "Onlineshop" ? articleComponent.supplier_name : "");
     const rows: { label: string; value: string; title?: string }[] = [
@@ -601,6 +1130,8 @@ const MasterData: FunctionComponent<{ article: ShopArticleInfo | null; calculati
         { label: t("offer.configurator.origin"), value: article?.origin || "–" },
         { label: t("offer.configurator.customsTariff"), value: article?.customs_tariff || "–" },
         { label: t("offer.configurator.minimum"), value: article?.min_quantity != null ? `${formatQuantity(article.min_quantity)} Stk` : "–" },
+        ...(selected !== undefined && selected.discount_group !== "" ? [{ label: t("offer.configurator.discountGroup"), value: selected.discount_group }] : []),
+        ...(selected?.fixed_sales_price === true ? [{ label: t("offer.configurator.fixedPrice"), value: t("offer.configurator.yes") }] : []),
         ...(article !== null && article.article_note !== "" ? [{ label: t("offer.configurator.articleNote"), value: article.article_note }] : []),
     ];
     return (

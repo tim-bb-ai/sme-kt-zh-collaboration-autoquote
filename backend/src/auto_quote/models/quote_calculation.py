@@ -47,6 +47,16 @@ class CalculationComponent(BaseModel):
     # Where the price comes from, e.g. "Shop live", "Shop-Export", "Preisliste".
     source: str = ""
     note: str = ""
+    # Pieces of this component per quoted piece (Menge in enventa, mostly 1).
+    quantity: float = 1.0
+    # The sales price is fixed (VK fix in the shop): the factors still show the calculation from the purchase price, but do not change
+    # the price.
+    fixed_price: bool = False
+    # Identifies the row across recalculations: "<group>|<reference>" for calculated rows, an own id for rows added in the P-Konfig.
+    key: str = ""
+    # Changed (edited) or added (manual) in the P-Konfig; such rows win over the calculated ones (see apply_component_edits).
+    edited: bool = False
+    manual: bool = False
 
 
 class ArticleCalculation(BaseModel):

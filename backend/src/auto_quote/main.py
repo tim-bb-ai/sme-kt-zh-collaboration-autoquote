@@ -4,6 +4,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from auto_quote.auth.session_cookie import SessionCookieProvider
+from auto_quote.controllers.customer_directory import CustomerDirectory
 from auto_quote.controllers.document_index import DocumentIndexController
 from auto_quote.controllers.erp_handover import ErpHandoverController
 from auto_quote.controllers.extraction import ExtractionController
@@ -19,6 +20,7 @@ from auto_quote.controllers.quote_configuration import DEFAULT_QUOTE_CONFIGURATI
 from auto_quote.controllers.quote_draft import QuoteDraftController
 from auto_quote.controllers.quote_template import QuoteTemplateController
 from auto_quote.controllers.retrieval import RetrievalController
+from auto_quote.controllers.staff_directory import StaffDirectory
 from auto_quote.controllers.supplier_article import SupplierArticleController
 from auto_quote.controllers.supplier_directory import SupplierDirectory
 from auto_quote.controllers.translation import TranslationController
@@ -41,6 +43,7 @@ from auto_quote.models.json_file.indexed_document import JSONFileIndexedDocument
 from auto_quote.models.json_file.product import JSONFileProductDatabase
 from auto_quote.models.json_file.quote_configuration import JSONFileQuoteConfigurationDatabase
 from auto_quote.models.quote_template import QuoteTemplate
+from auto_quote.routes.customers import create_customers_router
 from auto_quote.routes.erp_handover import create_erp_handover_router
 from auto_quote.routes.mail_request import create_mail_request_router
 from auto_quote.routes.onlineshop import create_onlineshop_router
@@ -171,6 +174,7 @@ extraction_controller = ExtractionController(
     quote_controller=quote_controller,
     llm=llm,
     translation_controller=translation_controller,
+    exchange_rate=lambda currency: onlineshop_controller.get_config().exchange_rates.get(currency),
 )
 
 app = create_app(
@@ -214,6 +218,8 @@ app.include_router(
 )
 app.include_router(create_onlineshop_router(onlineshop_controller=onlineshop_controller, auth_provider=auth_provider))
 # The quote draft the salesperson edits in the one-screen view (see QuoteDraftController).
+# bb's customer list (enventa export), local only: suggestions in the customer fields and the data of a customer number.
+customer_directory = CustomerDirectory(Path(os.getenv("CUSTOMER_LIST_FOLDER") or DATA_FOLDER / "kunden"))
 quote_draft_controller = QuoteDraftController(
     extraction_database=extraction_database,
     quote_controller=quote_controller,
@@ -225,8 +231,13 @@ quote_draft_controller = QuoteDraftController(
     onlineshop_controller=onlineshop_controller,
     translation_controller=translation_controller,
     supplier_article_controller=supplier_article_controller,
+    header_options_file=DATA_FOLDER / "kopfdaten.json",
+    customer_directory=customer_directory,
+    pkonfig_articles_file=DATA_FOLDER / "pkonfig_artikel.json",
+    staff_directory=StaffDirectory(Path(os.getenv("STAFF_LIST_FOLDER") or DATA_FOLDER / "mitarbeitende")),
 )
 app.include_router(create_quote_draft_router(quote_draft_controller=quote_draft_controller, auth_provider=auth_provider))
+app.include_router(create_customers_router(customer_directory=customer_directory, auth_provider=auth_provider))
 app.include_router(create_translation_router(translation_controller=translation_controller, auth_provider=auth_provider))
 # "Ins enventa übernehmen": a folder per handover for the RPA robot; it holds purchase prices, so it lies outside the repository.
 erp_handover_controller = ErpHandoverController(
