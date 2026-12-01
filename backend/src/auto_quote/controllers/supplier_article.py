@@ -50,7 +50,7 @@ READ_SYSTEM_PROMPT = (
     "You read supplier articles for bb trading werbeartikel ag, a Swiss supplier of promotional products. The input is a supplier's "
     "product page (text) with screenshots of its prices, or a supplier's offer. Return every article the salesperson could quote; "
     "usually it is one.\n"
-    "- Prices are the supplier's purchase prices (EK) per piece, exactly as shown, in the currency shown (CHF, EUR or USD). Never "
+    "- Prices are the supplier's purchase prices (EK) per piece, exactly as shown, in the currency shown (CHF, EUR, USD or GBP). Never "
     "invent a price; leave a list empty when no price is visible and say so in notes.\n"
     "- price_tiers: the article price per piece by quantity («ab 100 Stk.» is from_quantity 100). A single price is one tier from 0.\n"
     "- costs: print or finishing prices per piece (per_piece true, one entry per quantity tier) and one-off costs for the order such as "
@@ -88,7 +88,7 @@ def _article_schema() -> dict:
             "name": {"type": "string"},
             "description_lines": {"type": "array", "items": {"type": "string"}},
             "colours": {"type": "array", "items": {"type": "string"}},
-            "currency": {"type": "string", "enum": ["CHF", "EUR", "USD"]},
+            "currency": {"type": "string", "enum": ["CHF", "EUR", "USD", "GBP"]},
             "price_tiers": {"type": "array", "items": tier},
             "costs": {"type": "array", "items": cost},
             "min_quantity": {"type": ["number", "null"]},

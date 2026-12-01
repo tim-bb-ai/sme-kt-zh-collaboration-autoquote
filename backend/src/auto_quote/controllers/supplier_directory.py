@@ -5,9 +5,9 @@ from openpyxl import load_workbook
 from pydantic import BaseModel
 
 
-# enventa's currency codes in bb's supplier list (Tim, 01.12.2026); the list itself has the same table in its columns F and G,
+# enventa's currency codes in bb's supplier list (Tim, 01.12.2026; 4 = GBP confirmed by Tim); the list itself has the same table in its columns F and G,
 # which wins when it is there.
-DEFAULT_CURRENCY_CODES = {1: "CHF", 2: "EUR", 3: "USD"}
+DEFAULT_CURRENCY_CODES = {1: "CHF", 2: "EUR", 3: "USD", 4: "GBP"}
 NUMBER_COLUMN, NAME_COLUMN, CURRENCY_COLUMN = 0, 1, 3
 CODE_COLUMN, CODE_CURRENCY_COLUMN = 5, 6
 
