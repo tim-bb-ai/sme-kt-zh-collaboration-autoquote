@@ -13,6 +13,7 @@ from pathlib import Path, PurePath
 
 from loguru import logger
 
+from auto_quote.controllers.supplier_directory import SupplierDirectory
 from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType
 from auto_quote.errors import NotFoundError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
@@ -130,6 +131,8 @@ class SupplierArticleController:
         document_readers: dict[DocumentType, DocumentReader],
         # CHF per unit of a currency (the rates bb's CFO sets, kept in the online shop configuration).
         exchange_rates: Callable[[], dict[str, float]],
+        # bb's supplier list: name and the currency bb buys in, per supplier number.
+        supplier_directory: SupplierDirectory | None = None,
     ):
         self.llm = llm
         self.extraction_database = extraction_database
@@ -138,6 +141,7 @@ class SupplierArticleController:
         self.factors_file = factors_file
         self.document_readers = document_readers
         self.exchange_rates = exchange_rates
+        self.supplier_directory = supplier_directory
 
     def get_factors(self) -> SupplierFactors:
         if not self.factors_file.is_file():
@@ -243,12 +247,14 @@ class SupplierArticleController:
         stored = [self._store(extraction_id, image) for image in pictures]
         content = f"Product page: {url.strip() or '(none)'}\n\n<page>\n{page_text or '(not readable)'}\n</page>\n\n"
         content += f"{len(pictures)} screenshot(s) of the prices follow." if pictures else "No screenshots."
+        content += self._currency_hint(supplier_number)
         message = LLMMessage(role=LLMRole.USER, content=content, images=[_data_url(image) for image in pictures])
         articles = await self._ask_model(message)
         for article in articles:
             article.url = url.strip()
             article.supplier_number = supplier_number.strip()
             article.source_files = stored
+        warnings += self._check_supplier(supplier_number, articles)
         if not articles:
             warnings.append("Kein Artikel erkannt")
         return SupplierArticleReadResult(articles=articles, warnings=warnings)
@@ -267,8 +273,9 @@ class SupplierArticleController:
         else:
             return SupplierArticleReadResult(articles=[], warnings=["Keine Datei gewählt"])
         warnings: list[str] = []
+        hint = self._currency_hint(supplier_number)
         if _image_type(file) is not None:
-            message = LLMMessage(role=LLMRole.USER, content="A supplier's offer as a picture follows.", images=[_data_url(file)])
+            message = LLMMessage(role=LLMRole.USER, content=f"A supplier's offer as a picture follows.{hint}", images=[_data_url(file)])
         else:
             text = await asyncio.to_thread(read_attachment_text, file.file_name, file.data, self.document_readers)
             if not text:
@@ -276,15 +283,46 @@ class SupplierArticleController:
             if len(text) > MAX_OFFER_CHARS:
                 warnings.append("Offerte sehr lang, nur der Anfang wurde gelesen")
             message = LLMMessage(
-                role=LLMRole.USER, content=f"Supplier offer «{file.file_name}»:\n\n<offer>\n{text[:MAX_OFFER_CHARS]}\n</offer>"
+                role=LLMRole.USER, content=f"Supplier offer «{file.file_name}»:\n\n<offer>\n{text[:MAX_OFFER_CHARS]}\n</offer>{hint}"
             )
         articles = await self._ask_model(message)
         for article in articles:
             article.supplier_number = supplier_number.strip()
             article.source_files = stored
+        warnings += self._check_supplier(supplier_number, articles)
         if not articles:
             warnings.append("Kein Artikel erkannt")
         return SupplierArticleReadResult(articles=articles, warnings=warnings)
+
+    # The currency bb buys in from the supplier, as a hint for the model when the document does not say it clearly.
+    def _currency_hint(self, supplier_number: str) -> str:
+        supplier = self.supplier_directory.find(supplier_number) if self.supplier_directory is not None else None
+        if supplier is None or supplier.currency is None:
+            return ""
+        return f"\n\nbb buys from this supplier ({supplier.name}) in {supplier.currency}; use it when the document shows no currency."
+
+    # Fills in the supplier's name from bb's list and names a currency that differs from the one bb buys in (Tim, 01.12.2026: the
+    # currency of the EK follows the supplier). The price stays in the currency of the document; sales decides.
+    def _check_supplier(self, supplier_number: str, articles: list[SupplierArticleData]) -> list[str]:
+        number = supplier_number.strip()
+        if not number or self.supplier_directory is None:
+            return []
+        supplier = self.supplier_directory.find(number)
+        if supplier is None:
+            return [f"Lieferant {number} steht nicht in der Lieferantenliste, bitte Nummer prüfen"]
+        warnings = []
+        if supplier.currency is None:
+            warnings.append(
+                f"Lieferant {number} ({supplier.name}) hat in der Lieferantenliste den Währungscode {supplier.currency_code}, der keiner Währung zugeordnet ist"
+            )
+        for article in articles:
+            article.supplier_name = supplier.name
+            if supplier.currency is not None and article.currency.upper() != supplier.currency:
+                warnings.append(
+                    f"{article.name}: Preise in {article.currency.upper()}, bb kauft bei {supplier.name} laut Lieferantenliste in "
+                    f"{supplier.currency}. Bitte Währung prüfen."
+                )
+        return warnings
 
     async def _ask_model(self, message: LLMMessage) -> list[SupplierArticleData]:
         result = await self.llm.generate_json(

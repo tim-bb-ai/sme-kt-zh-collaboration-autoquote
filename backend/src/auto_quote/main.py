@@ -20,6 +20,7 @@ from auto_quote.controllers.quote_draft import QuoteDraftController
 from auto_quote.controllers.quote_template import QuoteTemplateController
 from auto_quote.controllers.retrieval import RetrievalController
 from auto_quote.controllers.supplier_article import SupplierArticleController
+from auto_quote.controllers.supplier_directory import SupplierDirectory
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.documents.reader.document_reader import DocumentType
 from auto_quote.documents.reader.docx import DOCXDocumentReader
@@ -191,6 +192,8 @@ supplier_article_controller = SupplierArticleController(
     factors_file=DATA_FOLDER / "lieferantenfaktoren.json",
     document_readers=document_readers,
     exchange_rates=lambda: onlineshop_controller.get_config().exchange_rates,
+    # bb's supplier list (enventa export, local): replace the file with a new export, it is read again by itself.
+    supplier_directory=SupplierDirectory(Path(os.getenv("SUPPLIER_LIST_FILE") or DATA_FOLDER / "lieferanten" / "bb_Lieferanten.xlsx")),
 )
 app.include_router(create_supplier_article_router(supplier_article_controller=supplier_article_controller, auth_provider=auth_provider))
 # The bottom-up calculation of a quote (purchase prices, factors, margin), from a file next to the other data; see QuoteCalculationController.

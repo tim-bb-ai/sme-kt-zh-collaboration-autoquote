@@ -4,12 +4,15 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 
 from auto_quote.auth.auth_provider import AuthProvider, User
 from auto_quote.controllers.supplier_article import SupplierArticleController, UploadedFile
+from auto_quote.controllers.supplier_directory import Supplier
+from auto_quote.errors import NotFoundError
 from auto_quote.models.supplier_article import SupplierArticleReadResult
 from auto_quote.routes.paths import ApiPaths
 
 
 SUPPLIER_ARTICLES_FROM_URL = f"{ApiPaths.API}/extractions/{{extraction_id}}/supplier-articles/from-url"
 SUPPLIER_ARTICLES_FROM_OFFER = f"{ApiPaths.API}/extractions/{{extraction_id}}/supplier-articles/from-offer"
+SUPPLIER = f"{ApiPaths.API}/suppliers/{{supplier_number}}"
 
 
 def create_supplier_article_router(supplier_article_controller: SupplierArticleController, auth_provider: AuthProvider) -> APIRouter:
@@ -39,6 +42,16 @@ def create_supplier_article_router(supplier_article_controller: SupplierArticleC
     ) -> SupplierArticleReadResult:
         upload = await _uploaded(file) if file is not None else None
         return await supplier_article_controller.read_from_offer(extraction_id, supplier_number, attachment_id or None, upload)
+
+    # A supplier from bb's supplier list: name and the currency bb buys in.
+    @router.get(SUPPLIER)
+    async def get_supplier(supplier_number: str, user: CurrentUser) -> Supplier:
+        supplier = (
+            supplier_article_controller.supplier_directory.find(supplier_number) if supplier_article_controller.supplier_directory else None
+        )
+        if supplier is None:
+            raise NotFoundError("Lieferant", supplier_number)
+        return supplier
 
     return router
 

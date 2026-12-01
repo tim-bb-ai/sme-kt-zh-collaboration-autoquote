@@ -6,7 +6,7 @@ import { cn } from "cn";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ActionButton, formatChf, formatQuantity } from "@/components/offer/fields";
 import { PositionSources, quoteDraftService } from "@/services/quote-draft";
-import type { ReceivedMail, ShopSearchResult, SupplierArticleData, SupplierArticleReadResult } from "@/services/quote-draft";
+import type { ReceivedMail, ShopSearchResult, Supplier, SupplierArticleData, SupplierArticleReadResult } from "@/services/quote-draft";
 
 const RESULT_LIMIT = 12;
 const MAX_SCREENSHOTS = 8;
@@ -285,18 +285,54 @@ interface SupplierPaneProps {
     onPick: (article: SupplierArticleData) => void;
 }
 
+const SUPPLIER_LOOKUP_DELAY_MS = 400;
+
+// The supplier number with the supplier's name and the currency bb buys in, from bb's supplier list.
 const SupplierNumberField: FunctionComponent<{ value: string; onChange: (value: string) => void }> = ({ value, onChange }) => {
     const { t } = useTranslation();
+    const [found, setFound] = useState<{ number: string; supplier: Supplier | null } | null>(null);
+    const number = value.trim();
+
+    useEffect(() => {
+        if (number === "") {
+            return;
+        }
+        let isCurrent = true;
+        const timer = setTimeout(() => {
+            void quoteDraftService.getSupplier(number).then((supplier) => {
+                if (isCurrent) {
+                    setFound({ number, supplier });
+                }
+            });
+        }, SUPPLIER_LOOKUP_DELAY_MS);
+        return () => {
+            isCurrent = false;
+            clearTimeout(timer);
+        };
+    }, [number]);
+
+    const shown = found !== null && found.number === number ? found.supplier : undefined;
     return (
-        <label className="flex w-48 flex-col gap-1">
-            <span className="text-xs text-muted-foreground">{t("offer.source.supplierNumber")}</span>
-            <input
-                value={value}
-                onChange={(event) => onChange(event.target.value)}
-                placeholder={t("offer.source.supplierNumberPlaceholder")}
-                className="rounded-md border border-input px-2.5 py-1.5 text-sm outline-none focus:border-ink"
-            />
-        </label>
+        <div className="flex flex-col gap-1">
+            <label className="flex w-48 flex-col gap-1">
+                <span className="text-xs text-muted-foreground">{t("offer.source.supplierNumber")}</span>
+                <input
+                    value={value}
+                    onChange={(event) => onChange(event.target.value)}
+                    placeholder={t("offer.source.supplierNumberPlaceholder")}
+                    className="rounded-md border border-input px-2.5 py-1.5 text-sm outline-none focus:border-ink"
+                />
+            </label>
+            {number !== "" && shown !== undefined && (
+                <span role="status" className={shown === null || shown.currency === null ? "w-fit rounded bg-bb-rot-25 px-1.5 text-xs" : "text-xs text-muted-foreground"}>
+                    {shown === null
+                        ? t("offer.source.supplierUnknown")
+                        : shown.currency !== null
+                          ? t("offer.source.supplierFound", { name: shown.name, currency: shown.currency })
+                          : t("offer.source.supplierNoCurrency", { name: shown.name, code: shown.currency_code })}
+                </span>
+            )}
+        </div>
     );
 };
 

@@ -221,4 +221,3 @@ PKONFIG_SUFFIX = "_P"
 def pkonfig_article(reference: str) -> str:
     reference = reference.strip()
     return reference if not reference or reference.endswith(PKONFIG_SUFFIX) else f"{reference}{PKONFIG_SUFFIX}"
-

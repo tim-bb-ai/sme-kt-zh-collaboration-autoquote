@@ -109,6 +109,13 @@ export interface SupplierCost {
 
 // An article read by the model from a supplier's page and screenshots or from a supplier's offer. Its prices are purchase prices (EK):
 // shown only on the salesperson's screen, never in the PDF or the reply mail.
+export interface Supplier {
+    number: string;
+    name: string;
+    currency: string | null;
+    currency_code: number | null;
+}
+
 export interface SupplierArticleData {
     supplier_name: string;
     supplier_number: string;
@@ -414,6 +421,15 @@ class QuoteDraftService extends ApiClient {
     searchPriceLists(query: string, quantity: number, limit = 10): Promise<ShopSearchResult[]> {
         const params = new URLSearchParams({ q: query, quantity: String(quantity), limit: String(limit) });
         return this.get<ShopSearchResult[]>(`${PRICE_LISTS_PATH}/search?${params.toString()}`);
+    }
+
+    // A supplier from bb's supplier list (name, currency bb buys in); null when the number is not in the list.
+    async getSupplier(supplierNumber: string): Promise<Supplier | null> {
+        try {
+            return await this.get<Supplier>(`/suppliers/${encodeURIComponent(supplierNumber)}`);
+        } catch {
+            return null;
+        }
     }
 
     readSupplierFromUrl(extractionId: string, url: string, supplierNumber: string, files: File[]): Promise<SupplierArticleReadResult> {
