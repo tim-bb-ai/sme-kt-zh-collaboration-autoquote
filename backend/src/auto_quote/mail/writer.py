@@ -1,9 +1,11 @@
+import re
 from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formataddr
 
 
-SUBJECT_PREFIXES = ("subject:", "betreff:")
+# The subject line as the model writes it, also when the reply was translated (Objet, Oggetto; French puts a space before the colon).
+SUBJECT_LINE = re.compile(r"^(subject|betreff|objet|oggetto)\s*:", re.IGNORECASE)
 REPLY_PREFIX = "AW: "
 
 
@@ -37,7 +39,7 @@ def build_draft_eml(
 # The model writes the reply as "Subject: …" followed by the text; the subject line becomes the mail's subject.
 def split_subject(text: str) -> tuple[str, str]:
     lines = text.strip().splitlines()
-    if lines and lines[0].strip().lower().startswith(SUBJECT_PREFIXES):
+    if lines and SUBJECT_LINE.match(lines[0].strip()):
         subject = lines[0].split(":", 1)[1].strip()
         return subject, "\n".join(lines[1:]).strip() + "\n"
     return "", text.strip() + "\n"
@@ -47,4 +49,4 @@ def reply_subject(original_subject: str, fallback: str, prefix: str = REPLY_PREF
     subject = original_subject.strip()
     if not subject:
         return fallback
-    return subject if subject.lower().startswith(("aw:", "re:")) else prefix + subject
+    return subject if subject.lower().startswith(("aw:", "re:", "r:")) else prefix + subject

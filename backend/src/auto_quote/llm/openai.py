@@ -56,7 +56,7 @@ class OpenAILLM(LLM):
         tools: list[dict[str, Any]] | None = None,
         tool_choice: dict[str, Any] | None = None,
     ) -> Response:
-        input_messages = [{"role": message.role.value, "content": message.content} for message in messages]
+        input_messages = [_input_message(message) for message in messages]
         try:
             return await self.client.responses.create(
                 model=self.model,
@@ -73,3 +73,12 @@ class OpenAILLM(LLM):
         if not response.output_text:
             raise LLMResponseError(f"Model {self.model} returned an empty response")
         return response.output_text
+
+
+# A message with pictures is sent as text and image parts; one without stays plain text.
+def _input_message(message: LLMMessage) -> dict[str, Any]:
+    if not message.images:
+        return {"role": message.role.value, "content": message.content}
+    parts: list[dict[str, Any]] = [{"type": "input_text", "text": message.content}]
+    parts += [{"type": "input_image", "image_url": image, "detail": "high"} for image in message.images]
+    return {"role": message.role.value, "content": parts}

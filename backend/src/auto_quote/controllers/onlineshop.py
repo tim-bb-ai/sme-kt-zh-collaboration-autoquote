@@ -23,6 +23,7 @@ from auto_quote.onlineshop.search import (
     article_info,
     article_options,
     supplier_number,
+    variant_size,
 )
 from auto_quote.price_lists.calculation import calculate_components
 from auto_quote.price_lists.catalogue import is_price_list_product
@@ -36,6 +37,8 @@ FINISHING_SEPARATOR = "+"
 FINISHING_TEXT_PREFIX = "Veredelung: "
 _ARTICLE_NUMBER = re.compile(r"[^0-9a-z]")
 _WORD = re.compile(r"[\wäöüÄÖÜ]+")
+_SIZE_LINE = re.compile(r"grösse:\s*((?:(?!grösse:)[^\n])+)", re.IGNORECASE)
+_SIZE_PART = re.compile(r"(?:^|,)\s*(?:\d+\s*[x×]\s*)?([0-9A-Za-z]{1,5})\s*(?=,|$)")
 
 
 @dataclass
@@ -256,11 +259,28 @@ def _choose_variant(article: ShopArticle, text: str) -> ShopVariant:
     words = f" {' '.join(_WORD.findall(text.casefold()))} "
     main = next(variant for variant in article.variants if variant.sku == article.main_variant)
     named = [variant for variant in article.variants if _colour_phrase(variant.colour) and f" {_colour_phrase(variant.colour)} " in words]
-    if not named:
-        return main
-    longest = max(len(_colour_phrase(variant.colour)) for variant in named)
-    named = [variant for variant in named if len(_colour_phrase(variant.colour)) == longest]
-    return main if main in named else named[0]
+    if named:
+        longest = max(len(_colour_phrase(variant.colour)) for variant in named)
+        named = [variant for variant in named if len(_colour_phrase(variant.colour)) == longest]
+        chosen = main if main in named else named[0]
+    else:
+        chosen = main
+    # A textile: the first size named after «Grösse:» picks the variant of that size in the chosen colour (Tim, 30.11.2026).
+    same_colour = [variant for variant in article.variants if variant.colour == chosen.colour]
+    for wanted in _sizes_in_text(text):
+        sized = [variant for variant in same_colour if variant_size(variant).casefold() == wanted]
+        if sized:
+            return sized[0]
+    return chosen
+
+
+# The sizes named in a position text: «Grösse: M» or «Grösse: 20× M, 30× L» (see DraftPosition.variant_text), in order. The last
+# «Grösse:» counts: the size of the position comes at the end, an article text may name its dimensions before («Grösse: 8,4 cm»).
+def _sizes_in_text(text: str) -> list[str]:
+    found = _SIZE_LINE.findall(text)
+    if not found:
+        return []
+    return [part.casefold() for part in _SIZE_PART.findall(found[-1])]
 
 
 # "toppoint" -> "Toppoint"; names written properly ("SIGG Switzerland Bottles AG") stay as they are.

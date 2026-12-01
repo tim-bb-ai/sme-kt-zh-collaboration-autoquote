@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field, computed_field
 
 from auto_quote.models.quote import Quote, QuoteLanguage, QuoteLine, QuoteLineType
 from auto_quote.models.quote_calculation import LineCalculation
+from auto_quote.models.supplier_article import SupplierArticleData
 from auto_quote.onlineshop.search import ShopArticleInfo, ShopSearchResult
 
 
@@ -11,6 +12,8 @@ from auto_quote.onlineshop.search import ShopArticleInfo, ShopSearchResult
 # the model. It starts as a copy of the model's quote and is the quote printed and mailed from then on (see Extraction.draft).
 
 PRICE_DECIMALS = 2
+# Marks the size in the variant text (see DraftPosition.variant_text and OnlineshopController._choose_variant).
+SIZE_PREFIX = "Grösse:"
 
 
 class PositionSource(StrEnum):
@@ -72,8 +75,12 @@ class DraftPosition(BaseModel):
     unit: str = ""
     # Colour of the article; chooses the variant for the price. Not printed yet (the printed colour line is still open).
     color: str = ""
+    # Size of a textile, as the customer gives it, e.g. «M» or «20× M, 30× L»; the first size chooses the shop variant.
+    size: str = ""
     finishing: str = ""
     finishing_sides: int = 0
+    # The supplier article of a position from «URL mit Screenshot» or «Lieferantenofferte», with its purchase prices.
+    supplier_article: SupplierArticleData | None = None
     # Unit price from the calculation (shop formula, price list, or the price the line came with); None when it cannot be calculated.
     formula_price: float | None = None
     # Unit price set by the salesperson; when set it wins over the formula price.
@@ -96,10 +103,11 @@ class DraftPosition(BaseModel):
     def total(self) -> float:
         return round(self.unit_price * self.quantity, PRICE_DECIMALS)
 
-    # The text that picks the variant of a shop article (see OnlineshopController._choose_variant): details and colour.
+    # The text that picks the variant of a shop article (see OnlineshopController._choose_variant): details, colour and size.
     @property
     def variant_text(self) -> str:
-        return " ".join(text for text in (self.details, self.color) if text.strip())
+        size = f"{SIZE_PREFIX} {self.size.strip()}" if self.size.strip() else ""
+        return " ".join(text for text in (self.details, self.color, size) if text.strip())
 
     def to_quote_line(self) -> QuoteLine:
         return QuoteLine(
@@ -208,10 +216,12 @@ class DraftPositionInput(BaseModel):
     quantity: float = Field(default=1, gt=0)
     unit: str = ""
     color: str = ""
+    size: str = ""
     finishing: str = ""
     finishing_sides: int = Field(default=0, ge=0)
     manual_price: float | None = Field(default=None, ge=0)
     image: str = ""
+    supplier_article: SupplierArticleData | None = None
     # Index in the list of positions; None adds the position before the closing lines (ancillary costs, postage).
     index: int | None = Field(default=None, ge=0)
     # The review item the position answers (e.g. a suggestion taken for a missing product); it is marked done.
@@ -219,12 +229,17 @@ class DraftPositionInput(BaseModel):
 
 
 class DraftPositionUpdate(BaseModel):
+    # Another source with its article: the shop or a price list with product_reference, «URL mit Screenshot» or «Lieferantenofferte»
+    # with supplier_article.
+    source: PositionSource | None = None
+    supplier_article: SupplierArticleData | None = None
     product_reference: str | None = None
     description: str | None = None
     details: str | None = None
     quantity: float | None = Field(default=None, gt=0)
     unit: str | None = None
     color: str | None = None
+    size: str | None = None
     finishing: str | None = None
     finishing_sides: int | None = Field(default=None, ge=0)
     manual_price: float | None = Field(default=None, ge=0)
@@ -235,6 +250,7 @@ class DraftPositionUpdate(BaseModel):
 # Values the P-Konfig tries out for a position without saving it; None keeps the value of the position.
 class PositionConfigurationRequest(BaseModel):
     color: str | None = None
+    size: str | None = None
     quantity: float | None = Field(default=None, gt=0)
     finishing: str | None = None
     finishing_sides: int | None = Field(default=None, ge=0)

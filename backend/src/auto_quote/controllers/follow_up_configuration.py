@@ -6,7 +6,7 @@ from auto_quote.models.follow_up_configuration import (
     FollowUpConfigurationPreview,
 )
 from auto_quote.utils.extraction_prompt import CUSTOMER_MESSAGE_PLACEHOLDER
-from auto_quote.utils.follow_up_prompt import SENDER_PLACEHOLDER, build_follow_up_prompt
+from auto_quote.utils.follow_up_prompt import build_follow_up_prompt
 
 
 DEFAULT_FOLLOW_UP_CONFIGURATION = FollowUpConfigurationInput(
@@ -14,7 +14,7 @@ DEFAULT_FOLLOW_UP_CONFIGURATION = FollowUpConfigurationInput(
         "You write short, polite and professional email replies to customers on behalf of the company that received their request. "
         "Thank the customer for their request and briefly restate what we understood. "
         "Start with a line “Subject: …”, then the email body. "
-        f"Sign it as {SENDER_PLACEHOLDER}. Do not mention prices and do not promise anything the details you are given do not support."
+        "Do not mention prices and do not promise anything the details you are given do not support."
     ),
     missing_information_instructions="Ask the customer for the following information, as a short numbered list of questions:",
     quote_instructions="Tell the customer we are pleased to send them our quote. Do not ask any questions.",

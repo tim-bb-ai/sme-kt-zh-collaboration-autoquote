@@ -76,6 +76,8 @@ export interface ShopArticleOptions {
     product_reference: string;
     name: string;
     colours: string[];
+    // Sizes of a textile in the usual order (XS, S, M, ...); empty for articles without sizes.
+    sizes: string[];
     min_quantity: number | null;
     finishings: ShopFinishing[];
 }
@@ -86,6 +88,43 @@ export interface ShopVariantInfo {
     supplier_article: string;
     order_number: string;
     customs_tariff: string;
+}
+
+export interface SupplierPriceTier {
+    from_quantity: number;
+    price: number;
+}
+
+export interface SupplierCost {
+    label: string;
+    price: number;
+    // true: per piece (print price); false: once for the order (setup, cliché), spread over the quantity.
+    per_piece: boolean;
+    from_quantity: number;
+}
+
+// An article read by the model from a supplier's page and screenshots or from a supplier's offer. Its prices are purchase prices (EK):
+// shown only on the salesperson's screen, never in the PDF or the reply mail.
+export interface SupplierArticleData {
+    supplier_name: string;
+    supplier_number: string;
+    article_number: string;
+    name: string;
+    description_lines: string[];
+    colours: string[];
+    url: string;
+    currency: string;
+    price_tiers: SupplierPriceTier[];
+    costs: SupplierCost[];
+    min_quantity: number | null;
+    delivery_time: string;
+    notes: string;
+    source_files: string[];
+}
+
+export interface SupplierArticleReadResult {
+    articles: SupplierArticleData[];
+    warnings: string[];
 }
 
 // Master data of a shop article for the P-Konfig.
@@ -108,6 +147,7 @@ export interface ShopArticleInfo {
 // Values the P-Konfig tries out without saving.
 export interface PositionConfigurationRequest {
     color?: string;
+    size?: string;
     quantity?: number;
     finishing?: string;
     finishing_sides?: number;
@@ -152,6 +192,8 @@ export interface DraftPosition {
     quantity: number;
     unit: string;
     color: string;
+    // Sizes of a textile, e.g. «20× M, 30× L»; the first one picks the shop variant.
+    size: string;
     finishing: string;
     finishing_sides: number;
     formula_price: number | null;
@@ -161,6 +203,8 @@ export interface DraftPosition {
     closing: boolean;
     unit_price: number;
     total: number;
+    // Set for the sources «URL + Screenshot» and «Lieferantenofferte».
+    supplier_article: SupplierArticleData | null;
 }
 
 export interface QuoteDraft {
@@ -223,14 +267,21 @@ export interface DraftPositionInput {
     quantity?: number;
     unit?: string;
     color?: string;
+    size?: string;
     finishing?: string;
     finishing_sides?: number;
     manual_price?: number | null;
+    supplier_article?: SupplierArticleData | null;
     index?: number | null;
     review_item_id?: string | null;
 }
 
 export interface DraftPositionUpdate {
+    // Another source with its article: shop or price list with product_reference, «URL + Screenshot» or «Lieferantenofferte» with
+    // supplier_article.
+    source?: PositionSource;
+    supplier_article?: SupplierArticleData;
+    size?: string;
     product_reference?: string | null;
     description?: string;
     details?: string;
@@ -245,6 +296,7 @@ export interface DraftPositionUpdate {
 
 const EXTRACTIONS_PATH = "/extractions";
 const SHOP_PATH = "/onlineshop";
+const PRICE_LISTS_PATH = "/price-lists";
 
 const draftPath = (extractionId: string): string => `${EXTRACTIONS_PATH}/${extractionId}/draft`;
 
@@ -325,6 +377,31 @@ class QuoteDraftService extends ApiClient {
     searchShop(query: string, quantity: number, limit = 10): Promise<ShopSearchResult[]> {
         const params = new URLSearchParams({ q: query, quantity: String(quantity), limit: String(limit) });
         return this.get<ShopSearchResult[]>(`${SHOP_PATH}/search?${params.toString()}`);
+    }
+
+    searchPriceLists(query: string, quantity: number, limit = 10): Promise<ShopSearchResult[]> {
+        const params = new URLSearchParams({ q: query, quantity: String(quantity), limit: String(limit) });
+        return this.get<ShopSearchResult[]>(`${PRICE_LISTS_PATH}/search?${params.toString()}`);
+    }
+
+    readSupplierFromUrl(extractionId: string, url: string, supplierNumber: string, files: File[]): Promise<SupplierArticleReadResult> {
+        const formData = new FormData();
+        formData.append("url", url);
+        formData.append("supplier_number", supplierNumber);
+        files.forEach((file) => formData.append("files", file));
+        return this.postForm<SupplierArticleReadResult>(`${EXTRACTIONS_PATH}/${extractionId}/supplier-articles/from-url`, formData);
+    }
+
+    // An attachment of the run's mails or an uploaded file.
+    readSupplierFromOffer(extractionId: string, supplierNumber: string, source: { attachmentId: string } | { file: File }): Promise<SupplierArticleReadResult> {
+        const formData = new FormData();
+        formData.append("supplier_number", supplierNumber);
+        if ("file" in source) {
+            formData.append("file", source.file);
+        } else {
+            formData.append("attachment_id", source.attachmentId);
+        }
+        return this.postForm<SupplierArticleReadResult>(`${EXTRACTIONS_PATH}/${extractionId}/supplier-articles/from-offer`, formData);
     }
 
     configurePosition(extractionId: string, positionId: string, request: PositionConfigurationRequest): Promise<PositionConfiguration> {

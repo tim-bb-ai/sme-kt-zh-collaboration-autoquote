@@ -21,6 +21,7 @@ class ReplyLanguage(StrEnum):
     ENGLISH = "en"
     FRENCH = "fr"
     GERMAN = "de"
+    ITALIAN = "it"
 
 
 class FollowUpType(StrEnum):

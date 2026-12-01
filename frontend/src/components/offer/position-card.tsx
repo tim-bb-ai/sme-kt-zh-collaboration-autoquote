@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import type { FunctionComponent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, ImageIcon, Replace, SlidersHorizontal, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, SlidersHorizontal, Trash2 } from "lucide-react";
 import { cn } from "cn";
 import { ActionButton, NumberField, SelectField, TextField, formatChf, marginClassName } from "@/components/offer/fields";
 import { PositionConfigurator } from "@/components/offer/position-configurator";
-import { ShopSearchDialog } from "@/components/offer/shop-search-dialog";
+import { SourceDialog, SourceTabs } from "@/components/offer/source-dialog";
+import type { ArticleSource } from "@/components/offer/source-dialog";
 import { PositionSources, quoteDraftService } from "@/services/quote-draft";
 import type { DraftPosition, ShopArticleOptions } from "@/services/quote-draft";
 import type { LineCalculation } from "@/services/extraction";
@@ -58,7 +59,8 @@ interface Props {
 export const PositionCard: FunctionComponent<Props> = ({ position, number, calculation, isFirst, isLast, workspace }) => {
     const { t } = useTranslation();
     const options = useArticleOptions(position);
-    const [isChangingArticle, setIsChangingArticle] = useState(false);
+    // The source tab the article dialog is open at; null while it is closed.
+    const [sourceDialog, setSourceDialog] = useState<ArticleSource | null>(null);
     const [isConfiguring, setIsConfiguring] = useState(false);
     const update = workspace.updatePosition.bind(null, position.id);
 
@@ -71,6 +73,7 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
     const hasNoPrice = position.formula_price === null && position.manual_price === null;
 
     const colourOptions = options?.colours ?? [];
+    const sizeOptions = options?.sizes ?? [];
     const finishingOptions = [
         { value: "", label: t("offer.positions.noFinishing") },
         ...(options?.finishings.map((finishing) => ({
@@ -87,17 +90,18 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-5 py-2.5">
                 <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-ink px-1.5 text-xs font-bold text-white tabular-nums">{number}</span>
                 {position.product_reference !== null && <span className="text-sm font-semibold tabular-nums">{position.product_reference}</span>}
-                <span className="rounded bg-bb-blau-25 px-1.5 py-0.5 text-xs">{t(`offer.positions.sources.${position.source}`)}</span>
-                {position.note !== "" && <span className="text-xs text-muted-foreground">{position.note}</span>}
+                <span className="text-xs text-muted-foreground">{t("offer.positions.sourceLabel")}</span>
+                <SourceTabs active={position.source} onSelect={setSourceDialog} compact />
+                {position.source === PositionSources.MANUAL && (
+                    <span className="rounded bg-bb-gelb-50 px-1.5 py-0.5 text-xs">{t(`offer.positions.sources.${position.source}`)}</span>
+                )}
+                {position.note !== "" && <span className="w-full text-xs text-muted-foreground">{position.note}</span>}
                 <div className="ml-auto flex items-center gap-0.5">
                     <IconButton title={t("offer.positions.moveUp")} disabled={isFirst} onClick={() => void workspace.movePosition(position.id, -1)}>
                         <ArrowUp />
                     </IconButton>
                     <IconButton title={t("offer.positions.moveDown")} disabled={isLast} onClick={() => void workspace.movePosition(position.id, 1)}>
                         <ArrowDown />
-                    </IconButton>
-                    <IconButton title={t("offer.positions.changeArticle")} onClick={() => setIsChangingArticle(true)}>
-                        <Replace />
                     </IconButton>
                     <IconButton title={t("offer.positions.delete")} onClick={() => void workspace.deletePosition(position.id)}>
                         <Trash2 />
@@ -106,13 +110,6 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
             </div>
 
             <div className="flex flex-col gap-5 p-5 sm:flex-row">
-                <div
-                    title={t("offer.positions.imageLater")}
-                    className="flex size-24 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-bb-grau-hell text-center text-[0.7rem] text-muted-foreground"
-                >
-                    <ImageIcon className="size-5" />
-                    {t("offer.positions.image")}
-                </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-3">
                     <TextField
                         label={t("offer.positions.descriptionLabel")}
@@ -156,6 +153,19 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                             onCommit={(sides) => sides !== null && sides <= MAX_SIDES && void update({ finishing_sides: Math.round(sides) })}
                         />
                     </div>
+                    {(sizeOptions.length > 0 || position.size !== "") && (
+                        <div className="flex flex-col gap-1">
+                            <TextField
+                                label={t("offer.positions.size")}
+                                value={position.size}
+                                placeholder={t("offer.positions.sizePlaceholder")}
+                                onCommit={(size) => void update({ size })}
+                            />
+                            {sizeOptions.length > 0 && (
+                                <span className="text-xs text-muted-foreground">{t("offer.positions.sizesAvailable", { sizes: sizeOptions.join(", ") })}</span>
+                            )}
+                        </div>
+                    )}
                 </div>
             </div>
 
@@ -253,16 +263,23 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                 </ActionButton>
             </div>
             {isConfiguring && <PositionConfigurator position={position} number={number} workspace={workspace} onClose={() => setIsConfiguring(false)} />}
-            {isChangingArticle && (
-                <ShopSearchDialog
-                    title={t("offer.positions.changeArticle")}
-                    initialQuery={position.description}
+            {sourceDialog !== null && workspace.extraction !== null && (
+                <SourceDialog
+                    title={t("offer.source.changeTitle", { number })}
+                    extractionId={workspace.extraction.id}
+                    mails={workspace.extraction.mails ?? []}
+                    initialSource={sourceDialog}
+                    initialQuery={position.description.split("\n")[0]}
                     initialQuantity={position.quantity}
-                    onClose={() => setIsChangingArticle(false)}
-                    onPick={(result) => {
-                        setIsChangingArticle(false);
+                    onClose={() => setSourceDialog(null)}
+                    onPickArticle={(source, result) => {
+                        setSourceDialog(null);
                         // A new article brings its own description, colours and finishings.
-                        void update({ product_reference: result.product_reference, color: "", finishing: "", finishing_sides: 0 });
+                        void update({ source, product_reference: result.product_reference, color: "", finishing: "", finishing_sides: 0 });
+                    }}
+                    onPickSupplierArticle={(source, article) => {
+                        setSourceDialog(null);
+                        void update({ source, supplier_article: article });
                     }}
                 />
             )}

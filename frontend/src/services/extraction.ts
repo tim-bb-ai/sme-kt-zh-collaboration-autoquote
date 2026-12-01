@@ -18,6 +18,7 @@ export const ReplyLanguages = {
     ENGLISH: "en",
     FRENCH: "fr",
     GERMAN: "de",
+    ITALIAN: "it",
 } as const;
 
 export type ReplyLanguage = (typeof ReplyLanguages)[keyof typeof ReplyLanguages];

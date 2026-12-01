@@ -1,4 +1,5 @@
 import math
+import re
 from collections import Counter
 
 from pydantic import BaseModel
@@ -50,6 +51,8 @@ class ShopArticleOptions(BaseModel):
     product_reference: str
     name: str
     colours: list[str]
+    # Sizes of a textile (from the variants' order numbers, «Basic-T - Weiss 000 / M»); empty for articles without sizes.
+    sizes: list[str] = []
     min_quantity: float | None
     finishings: list[ShopFinishing]
 
@@ -161,6 +164,7 @@ def article_options(article: ShopArticle, index: ShopIndex) -> ShopArticleOption
         product_reference=article.sku,
         name=article.name,
         colours=sorted({variant.colour for variant in article.variants if variant.colour}),
+        sizes=article_sizes(article),
         min_quantity=_min_quantity(article),
         finishings=[ShopFinishing(code=code, label=label, places=places) for code, label, places in finishing_choices(article, index)],
     )
@@ -247,4 +251,32 @@ def _result(article: ShopArticle, quantity: float, reason: str) -> ShopSearchRes
         min_quantity=_min_quantity(article),
         price=_price(article, quantity),
         reason=reason,
+    )
+
+
+SIZE_ORDER = ["XXS", "XS", "S", "M", "L", "XL", "XXL", "2XL", "3XL", "XXXL", "4XL", "5XL", "6XL"]
+# What the export writes as a size: XS to 6XL, 36, K42 / L42 (short and long fit of work trousers), 32/34, 36-38, 120, one size.
+_SIZE = re.compile(r"^(?:\d?X{0,4}[SML]|X{1,4}L|[KLU]?\d{2,3}|\d{1,3}[/-]\d{1,3}|one ?size|uni)$", re.IGNORECASE)
+
+
+# The size of a textile variant from the end of its order number: «M» in «Basic-T - Weiss 000 / M» or in «... / Anthrazitgrau/ M».
+# The export also puts colours and shapes there («6006-03: weiss / eckig»); those are not sizes.
+def variant_size(variant: ShopVariant) -> str:
+    _, separator, suffix = variant.order_number.rpartition(" / ")
+    if not separator:
+        return ""
+    for candidate in (suffix.strip(), suffix.rpartition("/")[2].strip()):
+        if _SIZE.match(candidate):
+            return candidate
+    return ""
+
+
+# The sizes of a textile in the usual order (XS, S, M, ...); empty when the article has fewer than two sizes or when its variants
+# differ in something else than size and colour.
+def article_sizes(article: ShopArticle) -> list[str]:
+    sizes = list(dict.fromkeys(size for variant in article.variants if (size := variant_size(variant))))
+    if len(sizes) < 2 or any(" / " in variant.order_number and not variant_size(variant) for variant in article.variants):
+        return []
+    return sorted(
+        sizes, key=lambda size: (SIZE_ORDER.index(size.upper()) if size.upper() in SIZE_ORDER else len(SIZE_ORDER), sizes.index(size))
     )

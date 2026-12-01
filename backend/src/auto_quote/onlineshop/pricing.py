@@ -219,6 +219,8 @@ def tier_for(tiers: list[PriceTier], quantity: float) -> PriceTier | None:
 
 
 def round_to_step(value: Decimal, config: ShopConfig) -> Decimal:
+    if config.rounding_mode == RoundingMode.EXACT:
+        return round_cent(value)
     step = decimal(config.rounding_step) if config.rounding_step > 0 else Decimal("0.01")
     if config.rounding_mode == RoundingMode.BELOW:
         below = ((value / step).quantize(Decimal(1), rounding=ROUND_CEILING) - 1) * step
@@ -229,6 +231,8 @@ def round_to_step(value: Decimal, config: ShopConfig) -> Decimal:
 
 
 def _rounding_text(config: ShopConfig) -> str:
+    if config.rounding_mode == RoundingMode.EXACT:
+        return "exakter Shoppreis"
     if config.rounding_mode == RoundingMode.BELOW:
         return f"auf {config.rounding_step:.2f} unter dem Shoppreis abgerundet"
     mode = {RoundingMode.DOWN: "abgerundet", RoundingMode.HALF_UP: "gerundet", RoundingMode.UP: "aufgerundet"}[config.rounding_mode]

@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from loguru import logger
@@ -6,6 +7,7 @@ from loguru import logger
 from auto_quote.errors import ConfigurationFileError
 from auto_quote.models.product import Product, ProductDatabase, ProductInput
 from auto_quote.models.quote_calculation import CalculatedComponent
+from auto_quote.onlineshop.search import ShopSearchResult
 from auto_quote.price_lists.calculation import (
     build_article_components,
     calculate_components,
@@ -24,10 +26,19 @@ from auto_quote.price_lists.models import (
 )
 from auto_quote.price_lists.price_basis import detect_currency, detect_price_basis
 from auto_quote.price_lists.readers import read_price_list
+from auto_quote.utils.product_selection import text_words
 
 
 SUPPLIER_CONFIG_FILE = "lieferant.json"
 DEFAULT_CURRENCY = "CHF"
+MODEL_SPEC = "Modell"
+
+
+# «Victorinox Taschenmesser Bantam Alox»: the title of the article text with its model.
+def _search_name(product: Product) -> str:
+    title = product.description.splitlines()[0].strip() if product.description.strip() else product.product_reference
+    model = product.spec.get(MODEL_SPEC, "").strip()
+    return f"{title} {model}" if model and model.casefold() not in title.casefold() else title
 
 
 class PriceListController:
@@ -117,6 +128,44 @@ class PriceListController:
     def price(self, product_reference: str, quantity: float, finishing_id: str, finishing_sides: int) -> float | None:
         components = self.calculate(product_reference, quantity, finishing_id, finishing_sides)
         return sales_price(components) if components is not None else None
+
+    # Price list articles matching the words or the article number, best first, with the price for the quantity (for the source switch
+    # «Preisliste» of a position). Shop articles from the same supplier are left out: the shop prices them.
+    async def search(
+        self, query: str, quantity: float, limit: int, exclude: Callable[[Product], bool] | None = None
+    ) -> list[ShopSearchResult]:
+        data = self.get_data()
+        wanted = text_words(query)
+        number = query.strip().casefold()
+        if not wanted and not number:
+            return []
+        scored: list[tuple[float, Product]] = []
+        for product in await self.product_database.get_products():
+            if not self.is_priced_from_list(product) or (exclude is not None and exclude(product)):
+                continue
+            words = text_words(f"{product.product_reference} {product.description} {product.spec.get(MODEL_SPEC, '')}")
+            score = len(wanted & words) / len(wanted) if wanted else 0.0
+            if number and number in product.product_reference.casefold():
+                score += 1
+            if score > 0:
+                scored.append((score, product))
+        scored.sort(key=lambda item: (-item[0], len(_search_name(item[1])), item[1].product_reference))
+        results = []
+        for score, product in scored[:limit]:
+            entry = data.catalogue.get(catalogue_key(product.product_reference))
+            supplier = data.suppliers.get(entry.supplier_number) if entry is not None else None
+            results.append(
+                ShopSearchResult(
+                    product_reference=product.product_reference,
+                    name=_search_name(product),
+                    categories=[supplier.supplier_name] if supplier is not None else [],
+                    colours=sorted(entry.article_numbers) if entry is not None and len(entry.article_numbers) > 1 else [],
+                    min_quantity=None,
+                    price=self.price(product.product_reference, quantity, "", 0),
+                    reason="Artikelnummer" if number in product.product_reference.casefold() else f"{round(score * 100)} % der Suchwörter",
+                )
+            )
+        return results
 
     def provisional_note(self, product_reference: str) -> str:
         data = self.get_data()

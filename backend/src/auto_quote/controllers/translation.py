@@ -17,16 +17,22 @@ REPLY_LANGUAGES = {
     ReplyLanguage.GERMAN: QuoteLanguage.GERMAN,
     ReplyLanguage.ENGLISH: QuoteLanguage.ENGLISH,
     ReplyLanguage.FRENCH: QuoteLanguage.FRENCH,
+    ReplyLanguage.ITALIAN: QuoteLanguage.ITALIAN,
 }
 TRANSLATION_SYSTEM_PROMPT = (
     "You translate the texts of a quote of bb trading werbeartikel ag, a Swiss supplier of promotional products, for its customer. "
     "Translate each text into {language}; a text already in that language stays as it is.\n"
     "- Keep product names, brands, article numbers, sizes, units, colour codes (e.g. Pantone), numbers and amounts exactly as they are.\n"
     "- Keep the line breaks and the structure of each text, e.g. a label followed by a colon at the start of a line.\n"
-    "- Promotional products wording: Veredelung = branding, Druck = print, Gravur = engraving, Stick = embroidery, "
-    "Position = print position, Drucknebenkosten = print setup costs, Porto und Verpackung = postage and packing, Offerte = quote.\n"
-    "- A salutation becomes the usual salutation of a business letter (e.g. 'Guten Tag Herr Muster' becomes 'Dear Mr Muster'); "
-    "in a contact name only the title is translated (e.g. 'Frau Anna Muster' becomes 'Ms Anna Muster').\n"
+    "- Promotional products wording (English / French / Italian): Veredelung = branding / marquage / personalizzazione, "
+    "Druck = print / impression / stampa, Gravur = engraving / gravure / incisione, Stick = embroidery / broderie / ricamo, "
+    "Position = print position / emplacement d'impression / posizione di stampa, "
+    "Drucknebenkosten = print setup costs / frais techniques / costi tecnici di stampa, "
+    "Porto und Verpackung = postage and packing / frais de port et d'emballage / spese di porto e imballaggio, "
+    "Offerte = quote / offre / offerta.\n"
+    "- A salutation becomes the usual salutation of a business letter (e.g. 'Guten Tag Herr Muster' becomes 'Dear Mr Muster', "
+    "'Bonjour Monsieur Muster' or 'Buongiorno signor Muster'); in a contact name only the title is translated (e.g. 'Frau Anna "
+    "Muster' becomes 'Ms Anna Muster', 'Madame Anna Muster' or 'Signora Anna Muster').\n"
     "- Plain text only, no Markdown. Do not add or leave out content.\n"
     "Return the translations in the order of the texts, exactly one for each text."
 )

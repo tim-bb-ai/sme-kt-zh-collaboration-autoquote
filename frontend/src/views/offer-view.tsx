@@ -10,7 +10,7 @@ import { InboxPanel } from "@/components/offer/inbox-panel";
 import { PipelinePanel } from "@/components/offer/pipeline-panel";
 import { PositionCard } from "@/components/offer/position-card";
 import { ReviewPanel, openReviewItems } from "@/components/offer/review-panel";
-import { ShopSearchDialog } from "@/components/offer/shop-search-dialog";
+import { SourceDialog } from "@/components/offer/source-dialog";
 import { TotalBar } from "@/components/offer/total-bar";
 import { ErpHandoverDialog } from "@/components/offer/erp-handover-dialog";
 import { useQuoteWorkspace } from "@/hooks/useQuoteWorkspace";
@@ -19,10 +19,12 @@ import { QuoteLanguages } from "@/services/extraction";
 import type { QuoteLanguage } from "@/services/extraction";
 import { cn } from "cn";
 
-// The customer documents (PDF, reply mail) are German or English; the view itself stays German.
+// The customer documents (PDF, reply mail) are German, English, French or Italian; the view itself stays German.
 const LANGUAGE_OPTIONS: { language: QuoteLanguage; label: string }[] = [
     { language: QuoteLanguages.GERMAN, label: "DE" },
     { language: QuoteLanguages.ENGLISH, label: "EN" },
+    { language: QuoteLanguages.FRENCH, label: "FR" },
+    { language: QuoteLanguages.ITALIAN, label: "IT" },
 ];
 
 interface Props {
@@ -182,14 +184,21 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                 </div>
             </div>
 
-            {isAdding && draft !== null && (
-                <ShopSearchDialog
+            {isAdding && draft !== null && workspace.extraction !== null && (
+                <SourceDialog
                     title={t("offer.positions.add")}
+                    extractionId={workspace.extraction.id}
+                    mails={workspace.extraction.mails ?? []}
+                    initialSource={PositionSources.SHOP}
                     initialQuantity={quantityHint}
                     onClose={() => setIsAdding(false)}
-                    onPick={(result, quantity) => {
+                    onPickArticle={(source, result, quantity) => {
                         setIsAdding(false);
-                        void workspace.addPosition({ source: PositionSources.SHOP, product_reference: result.product_reference, quantity });
+                        void workspace.addPosition({ source, product_reference: result.product_reference, quantity });
+                    }}
+                    onPickSupplierArticle={(source, article) => {
+                        setIsAdding(false);
+                        void workspace.addPosition({ source, supplier_article: article, quantity: article.min_quantity ?? quantityHint });
                     }}
                     onPickFree={() => {
                         setIsAdding(false);

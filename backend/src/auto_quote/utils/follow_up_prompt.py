@@ -1,12 +1,24 @@
+import re
+
 from auto_quote.models.extraction import ExtractedField, FieldStatus, ReplyLanguage
 from auto_quote.models.follow_up_configuration import FollowUpConfigurationInput
 from auto_quote.models.quote import Quote
 from auto_quote.utils.extraction_prompt import format_understood_fields
 
 
-SENDER_PLACEHOLDER = "[Sender name]"
-
 REPLY_INSTRUCTION = "Write a reply to the customer message below."
+
+# The salesperson sends the reply from Outlook, which adds their own signature (Tim, 30.11.2026: no signature in the mail). So the
+# mail ends with the greeting; this stays out of the editable configuration.
+SIGN_OFF_INSTRUCTION = (
+    "End the email with the usual closing greeting of a business email in its language (e.g. “Freundliche Grüsse”, “Kind regards”, "
+    "“Meilleures salutations”, “Cordiali saluti”) and nothing after it: no name, no company, no signature and no placeholder."
+)
+
+# A line that is only a placeholder for a name or signature, e.g. “[Sender name]” or “[Ihr Name]”, from replies written before
+# the mail went out without a signature.
+PLACEHOLDER_LINE = re.compile(r"^[ \t]*\[[^\]\n]{1,40}\][ \t]*$", re.MULTILINE)
+BLANK_LINES = re.compile(r"\n{3,}")
 
 # The quote is sent as a PDF next to the email, so this stays out of the editable configuration.
 QUOTE_ATTACHMENT_INSTRUCTION = "Mention that the quote is attached as a PDF. Do not list its lines or prices."
@@ -16,6 +28,7 @@ REPLY_LANGUAGE_INSTRUCTIONS: dict[ReplyLanguage, str] = {
     ReplyLanguage.ENGLISH: "English",
     ReplyLanguage.FRENCH: "French",
     ReplyLanguage.GERMAN: "German",
+    ReplyLanguage.ITALIAN: "Italian",
 }
 
 
@@ -38,7 +51,7 @@ def build_follow_up_prompt(
         f"{REPLY_INSTRUCTION}\n\n"
         f"{task}\n\n"
         f"What we understood:\n{understood_lines or '- Nothing yet'}\n\n"
-        f"Write the reply in {REPLY_LANGUAGE_INSTRUCTIONS[reply_language]}.\n\n"
+        f"Write the reply in {REPLY_LANGUAGE_INSTRUCTIONS[reply_language]}. {SIGN_OFF_INSTRUCTION}\n\n"
         f"Customer message:\n<message>\n{message}\n</message>"
     )
 
@@ -57,3 +70,9 @@ def _describe_missing_field(field: ExtractedField) -> str:
 def _build_quote_task(instructions: str, quote: Quote | None) -> str:
     quote_summary = f"\nAttached quote: {quote.title}." if quote is not None else ""
     return f"{instructions}\n{QUOTE_ATTACHMENT_INSTRUCTION}{quote_summary}"
+
+
+# Takes out placeholder lines for a name or signature, so a reply never goes out with “[Sender name]” in it.
+def remove_placeholder_lines(text: str) -> str:
+    cleaned = PLACEHOLDER_LINE.sub("", text)
+    return BLANK_LINES.sub("\n\n", cleaned).strip()

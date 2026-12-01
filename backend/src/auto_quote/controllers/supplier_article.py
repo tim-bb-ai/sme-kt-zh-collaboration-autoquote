@@ -1,0 +1,347 @@
+import asyncio
+import base64
+import html
+import json
+import re
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path, PurePath
+
+from loguru import logger
+
+from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType
+from auto_quote.errors import NotFoundError
+from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
+from auto_quote.mail.attachments import read_attachment_text, safe_file_name
+from auto_quote.models.extraction import ExtractionDatabase
+from auto_quote.models.quote_calculation import CalculatedComponent, CalculationComponent, ComponentGroup
+from auto_quote.models.supplier_article import (
+    SupplierArticleData,
+    SupplierArticleReadResult,
+    SupplierCost,
+    SupplierFactors,
+    SupplierPriceTier,
+)
+from auto_quote.price_lists.calculation import EXCHANGE_RATE_LABEL, SUPPLIER_FACTOR_LABEL, calculate_components
+from auto_quote.utils.json_schema import build_strict_object
+
+
+CHF = "CHF"
+SOURCE_URL = "URL mit Screenshot"
+SOURCE_OFFER = "Lieferantenofferte"
+ARTICLE_POSITION = 10
+USER_AGENT = "Mozilla/5.0 (compatible; AutoQuote/1.0)"
+PAGE_TIMEOUT_SECONDS = 15
+MAX_PAGE_CHARS = 15_000
+MAX_OFFER_CHARS = 30_000
+MAX_IMAGES = 8
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+_SCRIPT = re.compile(r"<(script|style|noscript|svg)\b.*?</\1>", re.IGNORECASE | re.DOTALL)
+_TAG = re.compile(r"<[^>]+>")
+_SPACE = re.compile(r"[ \t\r\f\v]+")
+_BLANK_LINES = re.compile(r"\n\s*\n+")
+
+READ_SYSTEM_PROMPT = (
+    "You read supplier articles for bb trading werbeartikel ag, a Swiss supplier of promotional products. The input is a supplier's "
+    "product page (text) with screenshots of its prices, or a supplier's offer. Return every article the salesperson could quote; "
+    "usually it is one.\n"
+    "- Prices are the supplier's purchase prices (EK) per piece, exactly as shown, in the currency shown (CHF, EUR or USD). Never "
+    "invent a price; leave a list empty when no price is visible and say so in notes.\n"
+    "- price_tiers: the article price per piece by quantity («ab 100 Stk.» is from_quantity 100). A single price is one tier from 0.\n"
+    "- costs: print or finishing prices per piece (per_piece true, one entry per quantity tier) and one-off costs for the order such as "
+    "setup, film, cliché, screen or digitising (per_piece false, from_quantity 0). Use the supplier's wording, in German.\n"
+    "- name: a short German article title without the brand's marketing words. description_lines: German, one attribute per line "
+    "as «Label: Wert», e.g. «Material: Baumwolle», «Grösse: 38 x 42 cm», «Füllmenge: 500 ml». No prices in the text.\n"
+    "- colours: the colours offered, in German. article_number: the supplier's article number. supplier_name: the supplier "
+    "(company), not the brand, when it can be told.\n"
+    "- min_quantity: the minimum order quantity when given, else null. delivery_time: as written, else empty.\n"
+    "- notes: short German remarks on what was unclear or missing (e.g. «Druckpreise nicht sichtbar»). Empty when all is clear."
+)
+
+
+def _article_schema() -> dict:
+    tier = build_strict_object({"from_quantity": {"type": "number"}, "price": {"type": "number"}})
+    cost = build_strict_object(
+        {
+            "label": {"type": "string"},
+            "price": {"type": "number"},
+            "per_piece": {"type": "boolean"},
+            "from_quantity": {"type": "number"},
+        }
+    )
+    article = build_strict_object(
+        {
+            "supplier_name": {"type": "string"},
+            "article_number": {"type": "string"},
+            "name": {"type": "string"},
+            "description_lines": {"type": "array", "items": {"type": "string"}},
+            "colours": {"type": "array", "items": {"type": "string"}},
+            "currency": {"type": "string", "enum": ["CHF", "EUR", "USD"]},
+            "price_tiers": {"type": "array", "items": tier},
+            "costs": {"type": "array", "items": cost},
+            "min_quantity": {"type": ["number", "null"]},
+            "delivery_time": {"type": "string"},
+            "notes": {"type": "string"},
+        }
+    )
+    return build_strict_object({"articles": {"type": "array", "items": article}})
+
+
+@dataclass
+class UploadedFile:
+    file_name: str
+    content_type: str
+    data: bytes
+
+
+@dataclass
+class SupplierPrice:
+    price: float | None
+    components: list[CalculatedComponent]
+    note: str
+
+
+class SupplierArticleController:
+    """Reads supplier articles that are neither in the online shop nor in a price list, and prices them as the ERP's P-Konfig does:
+    every component (article, print per piece, one-off costs spread over the quantity) is EK × exchange rate × supplier factor (LF).
+    The model may read purchase prices here (Tim's exception for supplier offers and screenshots, 30.11.2026); they never go into the
+    catalogue, the PDF or the reply mail."""
+
+    def __init__(
+        self,
+        llm: LLM,
+        extraction_database: ExtractionDatabase,
+        requests_folder: Path,
+        files_folder: Path,
+        factors_file: Path,
+        document_readers: dict[DocumentType, DocumentReader],
+        # CHF per unit of a currency (the rates bb's CFO sets, kept in the online shop configuration).
+        exchange_rates: Callable[[], dict[str, float]],
+    ):
+        self.llm = llm
+        self.extraction_database = extraction_database
+        self.requests_folder = requests_folder
+        self.files_folder = files_folder
+        self.factors_file = factors_file
+        self.document_readers = document_readers
+        self.exchange_rates = exchange_rates
+
+    def get_factors(self) -> SupplierFactors:
+        if not self.factors_file.is_file():
+            self.factors_file.parent.mkdir(parents=True, exist_ok=True)
+            self.factors_file.write_text(json.dumps(SupplierFactors().model_dump(), ensure_ascii=False, indent=2), encoding="utf-8")
+        return SupplierFactors.model_validate_json(self.factors_file.read_text(encoding="utf-8"))
+
+    def exchange_rate(self, currency: str) -> float | None:
+        code = currency.strip().upper() or CHF
+        return 1.0 if code == CHF else self.exchange_rates().get(code)
+
+    def price(self, article: SupplierArticleData, quantity: float, source_label: str) -> SupplierPrice:
+        rate = self.exchange_rate(article.currency)
+        factors = self.get_factors()
+        factor = factors.factor_for(article)
+        if rate is None:
+            return SupplierPrice(None, [], f"Kein Wechselkurs für {article.currency}, Preis bitte von Hand setzen")
+        if not article.price_tiers:
+            return SupplierPrice(None, [], "Kein Einkaufspreis gelesen, Preis bitte von Hand setzen")
+        components = calculate_components(self._components(article, quantity, rate, factor, source_label), quantity)
+        price = round(sum(component.sales_price_per_unit for component in components), 2)
+        provisional = " (vorläufig)" if factors.provisional and not _has_own_factor(factors, article) else ""
+        currency = article.currency.upper()
+        rate_text = "" if currency == CHF else f" × Kurs {rate:g}"
+        supplier = article.supplier_name or article.supplier_number or "Lieferant"
+        note = f"{source_label}: {supplier}, EK {currency}{rate_text} × LF {factor:g}{provisional}"
+        return SupplierPrice(price, components, note)
+
+    def _components(
+        self, article: SupplierArticleData, quantity: float, rate: float, factor: float, source_label: str
+    ) -> list[CalculationComponent]:
+        factors = {EXCHANGE_RATE_LABEL: rate, SUPPLIER_FACTOR_LABEL: factor}
+        common = {
+            "supplier": article.supplier_number,
+            "supplier_name": article.supplier_name,
+            "purchase_currency": article.currency.upper(),
+            "exchange_rate": rate,
+            "source": source_label,
+            "factors": factors,
+        }
+        tier = _reached(article.price_tiers, quantity)
+        components = [
+            CalculationComponent(
+                position=ARTICLE_POSITION,
+                reference=article.reference,
+                label=article.name or "Artikel",
+                group=ComponentGroup.ARTICLE,
+                purchase_price=tier.price,
+                purchase_price_in_currency=tier.price,
+                **common,
+            )
+        ]
+        per_piece: dict[str, list[SupplierCost]] = {}
+        for cost in article.costs:
+            if cost.per_piece:
+                per_piece.setdefault(cost.label.strip() or "Veredelung", []).append(cost)
+        position = ARTICLE_POSITION
+        for label, tiers in per_piece.items():
+            reached = _reached([SupplierPriceTier(from_quantity=cost.from_quantity, price=cost.price) for cost in tiers], quantity)
+            position += 10
+            components.append(
+                CalculationComponent(
+                    position=position,
+                    reference=article.reference,
+                    label=label,
+                    group=ComponentGroup.FINISHING,
+                    purchase_price=reached.price,
+                    purchase_price_in_currency=reached.price,
+                    **common,
+                )
+            )
+        for cost in article.costs:
+            if not cost.per_piece:
+                position += 10
+                components.append(
+                    CalculationComponent(
+                        position=position,
+                        reference=article.reference,
+                        label=cost.label.strip() or "Einmalkosten",
+                        group=ComponentGroup.ANCILLARY,
+                        purchase_price=cost.price,
+                        purchase_price_in_currency=cost.price,
+                        flat=True,
+                        **common,
+                    )
+                )
+        return components
+
+    # Source «URL mit Screenshot»: the page gives the article data, the screenshots its prices (they need the supplier login).
+    async def read_from_url(
+        self, extraction_id: str, url: str, supplier_number: str, images: list[UploadedFile]
+    ) -> SupplierArticleReadResult:
+        await self.extraction_database.get_extraction_by_id(extraction_id)
+        warnings: list[str] = []
+        page_text, page_warning = await asyncio.to_thread(_page_text, url.strip()) if url.strip() else ("", None)
+        if page_warning:
+            warnings.append(page_warning)
+        pictures = [image for image in images if _image_type(image) is not None][:MAX_IMAGES]
+        if len(pictures) < len(images):
+            warnings.append("Nur Bilder (PNG, JPG, WebP, GIF) werden gelesen, höchstens 8")
+        if not page_text and not pictures:
+            warnings.append("Weder Seite noch Screenshots lesbar")
+            return SupplierArticleReadResult(articles=[], warnings=warnings)
+        stored = [self._store(extraction_id, image) for image in pictures]
+        content = f"Product page: {url.strip() or '(none)'}\n\n<page>\n{page_text or '(not readable)'}\n</page>\n\n"
+        content += f"{len(pictures)} screenshot(s) of the prices follow." if pictures else "No screenshots."
+        message = LLMMessage(role=LLMRole.USER, content=content, images=[_data_url(image) for image in pictures])
+        articles = await self._ask_model(message)
+        for article in articles:
+            article.url = url.strip()
+            article.supplier_number = supplier_number.strip()
+            article.source_files = stored
+        if not articles:
+            warnings.append("Kein Artikel erkannt")
+        return SupplierArticleReadResult(articles=articles, warnings=warnings)
+
+    # Source «Lieferantenofferte»: an attachment of the run's mails or an uploaded file (PDF, Excel, Word, text or a picture).
+    async def read_from_offer(
+        self, extraction_id: str, supplier_number: str, attachment_id: str | None, upload: UploadedFile | None
+    ) -> SupplierArticleReadResult:
+        if upload is not None:
+            await self.extraction_database.get_extraction_by_id(extraction_id)
+            file = upload
+            stored = [self._store(extraction_id, upload)]
+        elif attachment_id:
+            file = await self._attachment(extraction_id, attachment_id)
+            stored = [file.file_name]
+        else:
+            return SupplierArticleReadResult(articles=[], warnings=["Keine Datei gewählt"])
+        warnings: list[str] = []
+        if _image_type(file) is not None:
+            message = LLMMessage(role=LLMRole.USER, content="A supplier's offer as a picture follows.", images=[_data_url(file)])
+        else:
+            text = await asyncio.to_thread(read_attachment_text, file.file_name, file.data, self.document_readers)
+            if not text:
+                return SupplierArticleReadResult(articles=[], warnings=[f"«{file.file_name}» ist nicht lesbar (kein Text gefunden)"])
+            if len(text) > MAX_OFFER_CHARS:
+                warnings.append("Offerte sehr lang, nur der Anfang wurde gelesen")
+            message = LLMMessage(
+                role=LLMRole.USER, content=f"Supplier offer «{file.file_name}»:\n\n<offer>\n{text[:MAX_OFFER_CHARS]}\n</offer>"
+            )
+        articles = await self._ask_model(message)
+        for article in articles:
+            article.supplier_number = supplier_number.strip()
+            article.source_files = stored
+        if not articles:
+            warnings.append("Kein Artikel erkannt")
+        return SupplierArticleReadResult(articles=articles, warnings=warnings)
+
+    async def _ask_model(self, message: LLMMessage) -> list[SupplierArticleData]:
+        result = await self.llm.generate_json(
+            messages=[LLMMessage(role=LLMRole.SYSTEM, content=READ_SYSTEM_PROMPT), message],
+            json_schema=_article_schema(),
+            schema_name="supplier_articles",
+        )
+        articles = []
+        for raw in result.get("articles", []):
+            try:
+                articles.append(SupplierArticleData.model_validate(raw))
+            except ValueError as e:
+                logger.warning(f"A supplier article the model returned is not valid: {e}")
+        return articles
+
+    async def _attachment(self, extraction_id: str, attachment_id: str) -> UploadedFile:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        for mail in extraction.mails:
+            for attachment in mail.attachments:
+                if attachment.id == attachment_id:
+                    data = (self.requests_folder / mail.id / attachment.stored_name).read_bytes()
+                    return UploadedFile(file_name=attachment.file_name, content_type=attachment.content_type, data=data)
+        raise NotFoundError("Attachment", attachment_id)
+
+    def _store(self, extraction_id: str, file: UploadedFile) -> str:
+        folder = self.files_folder / safe_file_name(extraction_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"{datetime.now():%Y%m%d-%H%M%S}_{safe_file_name(file.file_name)}"
+        (folder / name).write_bytes(file.data)
+        return name
+
+
+def _reached(tiers: list[SupplierPriceTier], quantity: float) -> SupplierPriceTier:
+    ordered = sorted(tiers, key=lambda tier: tier.from_quantity)
+    reached = [tier for tier in ordered if quantity >= tier.from_quantity]
+    return reached[-1] if reached else ordered[0]
+
+
+def _has_own_factor(factors: SupplierFactors, article: SupplierArticleData) -> bool:
+    keys = {key.strip().casefold() for key in factors.factors}
+    return any(key.strip() and key.strip().casefold() in keys for key in (article.supplier_number, article.supplier_name))
+
+
+def _image_type(file: UploadedFile) -> str | None:
+    if file.content_type.startswith("image/") and file.content_type in IMAGE_TYPES.values():
+        return file.content_type
+    return IMAGE_TYPES.get(PurePath(file.file_name).suffix.lower())
+
+
+def _data_url(file: UploadedFile) -> str:
+    return f"data:{_image_type(file)};base64,{base64.b64encode(file.data).decode('ascii')}"
+
+
+# The visible text of a product page; supplier pages that need a login or JavaScript give little, the screenshots carry the prices.
+def _page_text(url: str) -> tuple[str, str | None]:
+    if not url.lower().startswith(("http://", "https://")):
+        return "", "Die URL muss mit http:// oder https:// beginnen"
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "de-CH,de;q=0.9"})
+    try:
+        with urllib.request.urlopen(request, timeout=PAGE_TIMEOUT_SECONDS) as response:
+            charset = response.headers.get_content_charset() or "utf-8"
+            raw = response.read(3_000_000).decode(charset, errors="replace")
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+        logger.info(f"Supplier page {url} not readable: {e}")
+        return "", "Seite nicht lesbar, nur die Screenshots werden verwendet"
+    text = html.unescape(_TAG.sub("\n", _SCRIPT.sub(" ", raw)))
+    lines = [_SPACE.sub(" ", line).strip() for line in text.splitlines()]
+    text = _BLANK_LINES.sub("\n", "\n".join(line for line in lines if line)).strip()
+    return text[:MAX_PAGE_CHARS], None if text else "Seite ohne lesbaren Text, nur die Screenshots werden verwendet"

@@ -13,6 +13,8 @@ class LLMRole(StrEnum):
 class LLMMessage(BaseModel):
     role: LLMRole
     content: str
+    # Pictures sent with a user message, as data URLs ("data:image/png;base64,..."), e.g. screenshots of supplier prices.
+    images: list[str] = []
 
 
 class LLM(ABC):

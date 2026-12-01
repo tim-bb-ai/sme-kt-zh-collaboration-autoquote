@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FunctionComponent } from "react";
-import { DatabaseZapIcon, LoaderCircleIcon, Trash2Icon } from "lucide-react";
+import { DatabaseZapIcon, LoaderCircleIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { CatalogueSourcesPanel } from "@/components/admin/catalogue-sources-panel";
@@ -8,7 +8,6 @@ import { DocumentIndexPanel } from "@/components/admin/document-index-panel";
 import { ProductDialog } from "@/components/admin/product-dialog";
 import { ProductsTable } from "@/components/admin/products-table";
 import { Button } from "@/components/ui/button";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBanner } from "@/components/ui/notice-banner";
 import { useDocuments } from "@/hooks/useDocuments";
 import { NoticeTypes } from "@/lib/notice";
@@ -26,9 +25,8 @@ interface EditingProduct {
 
 export const DocumentsEditor: FunctionComponent = () => {
     const { t } = useTranslation();
-    const { indexStatus, products, isLoading, isIndexing, isSaving, notice, dismissNotice, startIndexing, deleteIndex, reload } = useDocuments();
+    const { indexStatus, products, isLoading, isIndexing, isSaving, notice, dismissNotice, startIndexing, reload } = useDocuments();
     const [editingProduct, setEditingProduct] = useState<EditingProduct | null>(null);
-    const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
 
     if (isLoading) {
         return <p className="text-muted-foreground">{t("common.loading")}</p>;
@@ -41,11 +39,6 @@ export const DocumentsEditor: FunctionComponent = () => {
         }
     };
 
-    const handleConfirmDelete = async () => {
-        await deleteIndex();
-        setIsDeleteDialogOpen(false);
-    };
-
     const createTimestamp = indexStatus?.create_timestamp ?? null;
     const updateTimestamp = indexStatus?.update_timestamp ?? null;
     const meta =
@@ -53,7 +46,6 @@ export const DocumentsEditor: FunctionComponent = () => {
             ? t("admin.documents.notIndexed")
             : t("admin.documents.indexDates", { createDate: formatIsoDate(createTimestamp), updateDate: formatIsoDate(updateTimestamp) });
     const isBusy = isIndexing || isSaving;
-    const hasIndex = createTimestamp !== null || products.length > 0;
     const indexing = indexStatus?.indexing ?? null;
     const indexingPercentage = indexing === null ? 0 : getIndexingPercentage(indexing);
 
@@ -72,17 +64,12 @@ export const DocumentsEditor: FunctionComponent = () => {
                     <DocumentIndexPanel
                         indexStatus={indexStatus}
                         meta={meta}
+                        // The catalogue cannot be deleted in the tool (Tim, 30.11.2026); the index is only read in again.
                         actions={
-                            <>
-                                <Button variant="text" disabled={isBusy || !hasIndex} onClick={() => setIsDeleteDialogOpen(true)}>
-                                    <Trash2Icon />
-                                    {t("admin.documents.deleteIndex")}
-                                </Button>
-                                <Button variant="outline" disabled={isBusy} onClick={() => void startIndexing()}>
-                                    {isIndexing ? <LoaderCircleIcon aria-hidden="true" className="animate-spin" /> : <DatabaseZapIcon />}
-                                    {isIndexing ? t("admin.documents.indexing", { percentage: indexingPercentage }) : t("admin.documents.index.run")}
-                                </Button>
-                            </>
+                            <Button variant="outline" disabled={isBusy} onClick={() => void startIndexing()}>
+                                {isIndexing ? <LoaderCircleIcon aria-hidden="true" className="animate-spin" /> : <DatabaseZapIcon />}
+                                {isIndexing ? t("admin.documents.indexing", { percentage: indexingPercentage }) : t("admin.documents.index.run")}
+                            </Button>
                         }
                     />
                     {editingProduct !== null && (
@@ -91,17 +78,6 @@ export const DocumentsEditor: FunctionComponent = () => {
                             productId={editingProduct.productId}
                             initialProductInput={editingProduct.productInput}
                             onClose={() => setEditingProduct(null)}
-                        />
-                    )}
-                    {isDeleteDialogOpen && (
-                        <ConfirmDialog
-                            title={t("admin.documents.deleteDialog.title")}
-                            description={t("admin.documents.deleteDialog.description")}
-                            confirmLabel={t("admin.documents.deleteDialog.confirm")}
-                            cancelLabel={t("common.cancel")}
-                            isDisabled={isSaving}
-                            onConfirm={() => void handleConfirmDelete()}
-                            onClose={() => setIsDeleteDialogOpen(false)}
                         />
                     )}
                 </>

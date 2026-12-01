@@ -1,3 +1,4 @@
+import re
 from datetime import date
 
 from loguru import logger
@@ -31,12 +32,18 @@ from auto_quote.utils.extraction_prompt import (
     build_extraction_prompt,
     parse_extraction_result,
 )
-from auto_quote.utils.follow_up_prompt import build_follow_up_prompt
+from auto_quote.utils.follow_up_prompt import build_follow_up_prompt, remove_placeholder_lines
 from auto_quote.utils.ids import generate_id
 
 
 EXTRACTION_RESULT_NAME = "extraction"
 MISSING_STATUSES = {FieldStatus.MISSING, FieldStatus.PARTIAL}
+# A textile needs its sizes: they come from the request or, at the latest, from the answer to the follow-up (Tim, 30.11.2026).
+SIZES_FIELD = "groessen"
+ARTICLE_FIELD = "artikel"
+TEXTILE_WORDS = re.compile(
+    r"t-?shirt|polo|hoodie|pulli|pullover|sweat|jacke|weste|fleece|softshell|hemd|bluse|trikot|kapuzen|textil", re.IGNORECASE
+)
 
 
 class ExtractionController:
@@ -62,7 +69,7 @@ class ExtractionController:
     async def create_extraction(self, extraction_input: ExtractionInput) -> Extraction:
         extraction_configuration = await self.extraction_configuration_database.get_extraction_configuration()
         extracted_fields = await self._extract_fields(extraction_configuration=extraction_configuration, message=extraction_input.message)
-        missing_fields = [field for field in extracted_fields if field.is_required and field.status in MISSING_STATUSES]
+        missing_fields = _missing_fields(extracted_fields)
 
         # A quote is only worth building once every required detail is known; until then the follow-up asks for them.
         similar_documents = (
@@ -95,7 +102,7 @@ class ExtractionController:
     async def continue_extraction(self, extraction: Extraction, message: str) -> Extraction:
         extraction_configuration = await self.extraction_configuration_database.get_extraction_configuration()
         extracted_fields = await self._extract_fields(extraction_configuration=extraction_configuration, message=message)
-        missing_fields = [field for field in extracted_fields if field.is_required and field.status in MISSING_STATUSES]
+        missing_fields = _missing_fields(extracted_fields)
         latest_quote = get_latest_quote(extraction)
         similar_documents = extraction.similar_documents
         new_quote = None
@@ -188,7 +195,7 @@ class ExtractionController:
         return FollowUp(
             type=FollowUpType.MISSING_INFORMATION if missing_fields else FollowUpType.QUOTE,
             missing_field_keys=[field.key for field in missing_fields],
-            email=email,
+            email=remove_placeholder_lines(email),
         )
 
     async def _extract_fields(self, extraction_configuration: ExtractionConfiguration, message: str) -> list[ExtractedField]:
@@ -217,3 +224,13 @@ def _get_latest_quote(extraction: Extraction) -> Quote:
     if latest_quote is None:
         raise MissingQuoteError(f"Extraction {extraction.id} has no quote")
     return latest_quote
+
+
+# Required details that are missing, and the sizes when a textile is asked for without them.
+def _missing_fields(fields: list[ExtractedField]) -> list[ExtractedField]:
+    missing = [field for field in fields if field.is_required and field.status in MISSING_STATUSES]
+    article = next((field for field in fields if field.key == ARTICLE_FIELD), None)
+    sizes = next((field for field in fields if field.key == SIZES_FIELD), None)
+    if sizes is not None and sizes.status in MISSING_STATUSES and article is not None and TEXTILE_WORDS.search(str(article.value or "")):
+        missing.append(sizes)
+    return missing

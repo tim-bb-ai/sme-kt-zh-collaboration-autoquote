@@ -77,6 +77,8 @@ class ShopIndex(BaseModel):
 
 
 class RoundingMode(StrEnum):
+    # The shop price to the cent, not rounded (bb's rule since 30.11.2026).
+    EXACT = "exact"
     # The next step strictly below the shop price: 23.95 -> 23.90, 23.52 -> 23.50.
     BELOW = "below"
     DOWN = "down"
@@ -86,10 +88,10 @@ class RoundingMode(StrEnum):
 
 class ShopConfig(BaseModel):
     # The quoted unit price is the shop's price per piece (one-off costs included, to the cent), rounded to rounding_step in
-    # rounding_mode. bb's rule (Tim, 27.11.2026): shop price first, then down to the next 0.05 below it, so the quoted price is always
-    # rounded and below the shop. F01: the shop gives 23.95 for 100 Climber with 1-colour pad printing, bb quoted 23.90.
+    # rounding_mode. bb's rule (Tim, 30.11.2026): always the exact shop price, no rounding. Until then it was the next 0.05 below the
+    # shop price; F01 (Soll 23.90) is quoted at the shop's 23.95 since.
     rounding_step: float = 0.05
-    rounding_mode: RoundingMode = RoundingMode.BELOW
+    rounding_mode: RoundingMode = RoundingMode.EXACT
     # The shop converts the supplier's handling fee per print position (in EUR) with this factor (0.12 EUR -> 0.13, 0.45 EUR -> 0.50).
     handling_factor: float = 1.1
     # Today's rates (CHF per unit of the currency): for the purchase prices in the calculation tab (contribution margin) and, together

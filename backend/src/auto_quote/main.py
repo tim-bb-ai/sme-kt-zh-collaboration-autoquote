@@ -19,6 +19,7 @@ from auto_quote.controllers.quote_configuration import DEFAULT_QUOTE_CONFIGURATI
 from auto_quote.controllers.quote_draft import QuoteDraftController
 from auto_quote.controllers.quote_template import QuoteTemplateController
 from auto_quote.controllers.retrieval import RetrievalController
+from auto_quote.controllers.supplier_article import SupplierArticleController
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.documents.reader.document_reader import DocumentType
 from auto_quote.documents.reader.docx import DOCXDocumentReader
@@ -45,6 +46,7 @@ from auto_quote.routes.onlineshop import create_onlineshop_router
 from auto_quote.routes.price_list import create_price_list_router
 from auto_quote.routes.quote_calculation import create_quote_calculation_router
 from auto_quote.routes.quote_draft import create_quote_draft_router
+from auto_quote.routes.supplier_article import create_supplier_article_router
 from auto_quote.server import create_app
 
 
@@ -176,15 +178,34 @@ app = create_app(
     product_controller=product_controller,
     auth_provider=auth_provider,
 )
+# Articles that are neither in the shop nor in a price list: read by the model from a supplier's page and screenshots or from a
+# supplier's offer. The files and the supplier factors (LF) stay in the data folder, outside the repository; see SupplierArticleController.
+supplier_article_controller = SupplierArticleController(
+    llm=llm,
+    extraction_database=extraction_database,
+    requests_folder=DATA_FOLDER / "requests",
+    files_folder=DATA_FOLDER / "lieferantenartikel",
+    factors_file=DATA_FOLDER / "lieferantenfaktoren.json",
+    document_readers=document_readers,
+    exchange_rates=lambda: onlineshop_controller.get_config().exchange_rates,
+)
+app.include_router(create_supplier_article_router(supplier_article_controller=supplier_article_controller, auth_provider=auth_provider))
 # The bottom-up calculation of a quote (purchase prices, factors, margin), from a file next to the other data; see QuoteCalculationController.
 quote_calculation_controller = QuoteCalculationController(
     extraction_database=extraction_database,
     data_file=QUOTE_CALCULATION_FILE,
     price_list_controller=price_list_controller,
     onlineshop_controller=onlineshop_controller,
+    supplier_article_controller=supplier_article_controller,
 )
 app.include_router(create_quote_calculation_router(quote_calculation_controller=quote_calculation_controller, auth_provider=auth_provider))
-app.include_router(create_price_list_router(price_list_controller=price_list_controller, auth_provider=auth_provider))
+app.include_router(
+    create_price_list_router(
+        price_list_controller=price_list_controller,
+        auth_provider=auth_provider,
+        covered_by_shop=onlineshop_controller.covers_price_list_product,
+    )
+)
 app.include_router(create_onlineshop_router(onlineshop_controller=onlineshop_controller, auth_provider=auth_provider))
 # The quote draft the salesperson edits in the one-screen view (see QuoteDraftController).
 quote_draft_controller = QuoteDraftController(
@@ -197,6 +218,7 @@ quote_draft_controller = QuoteDraftController(
     calculation_controller=quote_calculation_controller,
     onlineshop_controller=onlineshop_controller,
     translation_controller=translation_controller,
+    supplier_article_controller=supplier_article_controller,
 )
 app.include_router(create_quote_draft_router(quote_draft_controller=quote_draft_controller, auth_provider=auth_provider))
 # "Ins enventa übernehmen": a folder per handover for the RPA robot; it holds purchase prices, so it lies outside the repository.

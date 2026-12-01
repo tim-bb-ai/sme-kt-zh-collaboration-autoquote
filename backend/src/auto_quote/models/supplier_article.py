@@ -1,0 +1,79 @@
+from pydantic import BaseModel, Field
+
+
+# A supplier article that is neither in the online shop nor in a price list: read by the model from the supplier's product page and
+# screenshots of its prices (source «URL mit Screenshot»), or from a supplier's offer (PDF, Excel). Its prices are purchase prices (EK)
+# in the supplier's currency; they stay on the salesperson's screen and in the ERP handover, never in the PDF, the reply mail or the
+# catalogue.
+
+
+class SupplierPriceTier(BaseModel):
+    from_quantity: float = Field(ge=0)
+    price: float = Field(ge=0)
+
+
+class SupplierCost(BaseModel):
+    # e.g. «Tampondruck 1-farbig», «Einrichtekosten», «Klischee».
+    label: str
+    price: float = Field(ge=0)
+    # True: per piece (print price); False: once for the order (setup, film, cliché), spread over the quantity.
+    per_piece: bool
+    # A per-piece cost with tiers is one entry per tier; the tier reached by the quantity counts.
+    from_quantity: float = Field(default=0, ge=0)
+
+
+class SupplierArticleData(BaseModel):
+    supplier_name: str = ""
+    # bb's supplier number in the ERP, typed in by the salesperson; the article becomes <Lieferantennummer>_<Lieferanten-Artikelnummer>.
+    supplier_number: str = ""
+    article_number: str = ""
+    # Short German title, e.g. «Baumwolltasche Bio».
+    name: str
+    # One attribute per line in bb's format, e.g. «Material: Baumwolle», «Grösse: 38 x 42 cm».
+    description_lines: list[str] = []
+    colours: list[str] = []
+    url: str = ""
+    currency: str = "CHF"
+    price_tiers: list[SupplierPriceTier] = []
+    costs: list[SupplierCost] = []
+    min_quantity: float | None = None
+    delivery_time: str = ""
+    # What the model could not read or is unsure about, shown to the salesperson.
+    notes: str = ""
+    # Files it was read from (screenshots, offer), stored with the run.
+    source_files: list[str] = []
+
+    @property
+    def reference(self) -> str:
+        number = self.article_number.strip()
+        supplier = self.supplier_number.strip()
+        if supplier and number:
+            return f"{supplier}_{number}"
+        return number or supplier
+
+    # The article text in bb's structure: title, blank line, one attribute per line.
+    def description(self) -> str:
+        lines = [line.strip() for line in self.description_lines if line.strip()]
+        return "\n".join([self.name.strip(), "", *lines]) if lines else self.name.strip()
+
+
+class SupplierArticleReadResult(BaseModel):
+    articles: list[SupplierArticleData]
+    # e.g. «Seite nicht lesbar, nur Screenshots verwendet».
+    warnings: list[str] = []
+
+
+# Supplier factors (LF) of the ERP: sales price = EK × exchange rate × LF. Tim sends the real factors per supplier later; until then
+# the default from the P-Konfig example (Mappe1, LF 2.25) is used and every such price is marked provisional.
+class SupplierFactors(BaseModel):
+    default_factor: float = 2.25
+    # By supplier number or name (compared without case), e.g. {"1238": 1.55}.
+    factors: dict[str, float] = {}
+    provisional: bool = True
+
+    def factor_for(self, article: SupplierArticleData) -> float:
+        by_key = {key.strip().casefold(): value for key, value in self.factors.items()}
+        for key in (article.supplier_number, article.supplier_name):
+            if key.strip() and key.strip().casefold() in by_key:
+                return by_key[key.strip().casefold()]
+        return self.default_factor

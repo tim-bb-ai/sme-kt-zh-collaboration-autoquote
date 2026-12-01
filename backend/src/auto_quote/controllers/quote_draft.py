@@ -2,7 +2,8 @@ from collections.abc import Awaitable, Callable
 
 from auto_quote.controllers.onlineshop import FINISHING_TEXT_PREFIX, OnlineshopController
 from auto_quote.controllers.quote import QuoteController
-from auto_quote.controllers.quote_calculation import QuoteCalculationController
+from auto_quote.controllers.quote_calculation import QuoteCalculationController, line_calculation
+from auto_quote.controllers.supplier_article import SOURCE_OFFER, SOURCE_URL, SupplierArticleController
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.errors import ConflictError, NotFoundError
 from auto_quote.mail.addresses import is_own_address
@@ -28,6 +29,7 @@ from auto_quote.utils.ids import generate_id
 
 
 NOTE_SHOP = "Onlineshop"
+NOTE_PRICE_LIST = "Preisliste"
 NOTE_CATALOGUE = "Katalog"
 NOTE_UNKNOWN_ARTICLE = "Artikel nicht im Katalog, Preis bitte von Hand setzen"
 NOTE_NO_PRICE = "Preis nicht berechenbar, bitte von Hand setzen"
@@ -47,7 +49,11 @@ REVIEW_MISSING_PRODUCT = "Kein Shopartikel gefunden für «{description}»"
 REVIEW_CUSTOMER_QUESTION = "{question}"
 SALUTATION_FORMAT = "Guten Tag {title} {last_name}"
 # Changing one of these prices the position again.
-PRICE_FIELDS = {"product_reference", "quantity", "finishing", "finishing_sides", "details", "color"}
+PRICE_FIELDS = {"product_reference", "quantity", "finishing", "finishing_sides", "details", "color", "size", "supplier_article", "source"}
+# Sources whose article is a supplier article read by the model (see SupplierArticleController), not a catalogue product.
+SUPPLIER_SOURCES = {PositionSource.URL: SOURCE_URL, PositionSource.SUPPLIER_OFFER: SOURCE_OFFER}
+# Value of the request that gives the sizes of a textile (key of the extraction configuration).
+SIZE_FIELD_KEYS = ("groessen", "sizes")
 COLOUR_LINE_PREFIX = "Farben:"
 
 
@@ -73,6 +79,8 @@ class QuoteDraftController:
         onlineshop_controller: OnlineshopController | None = None,
         # Translates the customer documents when the quote goes out in another language; None leaves the texts German.
         translation_controller: TranslationController | None = None,
+        # Prices positions from «URL mit Screenshot» and «Lieferantenofferte»; None leaves them without price.
+        supplier_article_controller: SupplierArticleController | None = None,
     ):
         self.extraction_database = extraction_database
         self.quote_controller = quote_controller
@@ -83,6 +91,7 @@ class QuoteDraftController:
         self.calculation_controller = calculation_controller
         self.onlineshop_controller = onlineshop_controller
         self.translation_controller = translation_controller
+        self.supplier_article_controller = supplier_article_controller
 
     async def get_draft(self, extraction_id: str) -> QuoteDraft:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -129,13 +138,14 @@ class QuoteDraftController:
 
     async def add_position(self, extraction_id: str, position_input: DraftPositionInput) -> QuoteDraft:
         draft = await self.get_draft(extraction_id)
-        position = DraftPosition(
-            id=generate_id(),
-            source=position_input.source,
-            type=QuoteLineType.EXTRA,
-            **position_input.model_dump(exclude={"source", "index", "review_item_id"}),
-        )
-        position = await self._price(position, reference_changed=True, description_given=bool(position_input.description.strip()))
+        values = position_input.model_dump(exclude={"source", "index", "review_item_id"})
+        article = position_input.supplier_article
+        if article is not None and not position_input.description.strip():
+            # A supplier article brings its text in bb's structure (title, blank line, one attribute per line).
+            values["description"] = article.description()
+        position = DraftPosition(id=generate_id(), source=position_input.source, type=QuoteLineType.EXTRA, **values)
+        description_given = bool(position_input.description.strip()) or article is not None
+        position = await self._price(position, reference_changed=True, description_given=description_given)
         positions = list(draft.positions)
         index = position_input.index if position_input.index is not None else self._closing_index(positions)
         positions.insert(min(index, len(positions)), position)
@@ -151,9 +161,25 @@ class QuoteDraftController:
         draft = await self.get_draft(extraction_id)
         index = _find_index(draft, position_id)
         position = draft.positions[index]
-        changes = position_update.model_dump(exclude_none=True, exclude={"clear_manual_price"})
+        changes = position_update.model_dump(exclude_none=True, exclude={"clear_manual_price", "supplier_article"})
         if position_update.clear_manual_price:
             changes["manual_price"] = None
+        if position_update.supplier_article is not None:
+            # A supplier article brings its number, text and colours; the source says where it was read from.
+            article = position_update.supplier_article
+            changes.update(
+                supplier_article=article,
+                source=position_update.source if position_update.source in SUPPLIER_SOURCES else PositionSource.URL,
+                product_reference=article.reference or None,
+                description=position_update.description or article.description(),
+                color="",
+                size="",
+                finishing="",
+                finishing_sides=0,
+            )
+        elif "product_reference" in changes or position_update.source not in (None, *SUPPLIER_SOURCES):
+            # Back to the shop, a price list or a free line: the supplier article goes.
+            changes["supplier_article"] = None
         changed_fields = {key for key, value in changes.items() if getattr(position, key) != value}
         updated = position.model_copy(update=changes)
         if changed_fields & PRICE_FIELDS:
@@ -174,6 +200,14 @@ class QuoteDraftController:
         tried = position.model_copy(update=changes)
         if {key for key, value in changes.items() if getattr(position, key) != value} & PRICE_FIELDS:
             tried = await self._price(tried, reference_changed=False, description_given=True)
+        if tried.supplier_article is not None and tried.source in SUPPLIER_SOURCES and self.supplier_article_controller is not None:
+            priced = self.supplier_article_controller.price(tried.supplier_article, tried.quantity, SUPPLIER_SOURCES[tried.source])
+            return PositionConfiguration(
+                position=tried,
+                calculation=line_calculation(tried.to_quote_line(), priced.components, priced.note),
+                suggested_description=tried.supplier_article.description(),
+                suggested_details=tried.details,
+            )
         reference = (tried.product_reference or "").strip()
         if not reference:
             return PositionConfiguration(position=tried, suggested_description=tried.description, suggested_details=tried.details)
@@ -256,7 +290,7 @@ class QuoteDraftController:
             scope_of_work=quote.scope_of_work,
             terms=quote.terms,
             language=quote.language,
-            positions=[await self._position_from_line(line) for line in quote.lines],
+            positions=[await self._position_from_line(line, _first(values, SIZE_FIELD_KEYS)) for line in quote.lines],
         )
 
     async def _missing_product_item(self, description: str, quantity: float) -> ReviewItem:
@@ -270,9 +304,16 @@ class QuoteDraftController:
         )
 
     # The position keeps the line's price as its formula price, so the draft prints exactly the quote it was made from.
-    async def _position_from_line(self, line: QuoteLine) -> DraftPosition:
+    async def _position_from_line(self, line: QuoteLine, sizes: str = "") -> DraftPosition:
         product = await self.quote_controller.find_product(line.product_reference) if line.product_reference else None
+        # The sizes of the request go to the shop articles that come in sizes (textiles).
+        options = (
+            self.onlineshop_controller.article_options(product.product_reference)
+            if product is not None and sizes and self.onlineshop_controller is not None
+            else None
+        )
         return DraftPosition(
+            size=sizes if options is not None and options.sizes else "",
             id=generate_id(),
             source=self._source(product),
             type=line.type,
@@ -290,6 +331,8 @@ class QuoteDraftController:
 
     # Prices the position by code as a new quote would; a changed article also brings its description, unit and source along.
     async def _price(self, position: DraftPosition, reference_changed: bool, description_given: bool) -> DraftPosition:
+        if position.supplier_article is not None and position.source in SUPPLIER_SOURCES:
+            return self._price_supplier_article(position)
         reference = (position.product_reference or "").strip()
         if not reference:
             source = position.source if position.source != PositionSource.SHOP else PositionSource.MANUAL
@@ -309,13 +352,36 @@ class QuoteDraftController:
             "source": source,
             "type": QuoteLineType.PRODUCT if price is not None else QuoteLineType.EXTRA,
             "formula_price": price,
-            "note": (NOTE_SHOP if source == PositionSource.SHOP else NOTE_CATALOGUE) if price is not None else NOTE_NO_PRICE,
+            "note": self._source_note(product, source) if price is not None else NOTE_NO_PRICE,
         }
         if reference_changed:
             changes["unit"] = position.unit or product.unit
             if not description_given:
                 changes["description"] = product.description
         return position.model_copy(update=changes)
+
+    def _price_supplier_article(self, position: DraftPosition) -> DraftPosition:
+        article = position.supplier_article
+        assert article is not None
+        if self.supplier_article_controller is None:
+            return position.model_copy(update={"formula_price": None, "type": QuoteLineType.EXTRA, "note": NOTE_NO_PRICE})
+        priced = self.supplier_article_controller.price(article, position.quantity, SUPPLIER_SOURCES[position.source])
+        return position.model_copy(
+            update={
+                "closing": False,
+                "product_reference": article.reference or None,
+                "unit": position.unit or "Stk",
+                "type": QuoteLineType.PRODUCT if priced.price is not None else QuoteLineType.EXTRA,
+                "formula_price": priced.price,
+                "note": priced.note,
+            }
+        )
+
+    def _source_note(self, product: Product, source: PositionSource) -> str:
+        if source == PositionSource.SHOP:
+            return NOTE_SHOP
+        price_lists = self.quote_controller.price_list_controller
+        return NOTE_PRICE_LIST if price_lists is not None and price_lists.is_priced_from_list(product) else NOTE_CATALOGUE
 
     def _source(self, product: Product | None) -> PositionSource:
         if product is None:

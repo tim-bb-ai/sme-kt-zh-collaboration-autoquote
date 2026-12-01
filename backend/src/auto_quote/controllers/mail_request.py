@@ -24,6 +24,7 @@ from auto_quote.models.extraction import (
 )
 from auto_quote.models.quote import QuoteLanguage
 from auto_quote.models.received_mail import AttachmentCategory, CategorySource, ReceivedAttachment, ReceivedMail
+from auto_quote.utils.follow_up_prompt import remove_placeholder_lines
 from auto_quote.utils.ids import generate_id
 from auto_quote.utils.json_schema import build_strict_object
 from auto_quote.utils.time import get_current_timestamp
@@ -49,6 +50,25 @@ CLASSIFICATION_SYSTEM_PROMPT = (
 )
 EML_MEDIA_TYPE = "message/rfc822"
 PDF_MEDIA_TYPE = "application/pdf"
+# The reply mail in the language of the quote: name of the attached PDF, subject when the request had none, reply prefix.
+QUOTE_FILE_NAMES = {
+    QuoteLanguage.GERMAN: "Offerte",
+    QuoteLanguage.ENGLISH: "Quote",
+    QuoteLanguage.FRENCH: "Offre",
+    QuoteLanguage.ITALIAN: "Offerta",
+}
+FALLBACK_SUBJECTS = {
+    QuoteLanguage.GERMAN: "Ihre Anfrage",
+    QuoteLanguage.ENGLISH: "Your enquiry",
+    QuoteLanguage.FRENCH: "Votre demande",
+    QuoteLanguage.ITALIAN: "La vostra richiesta",
+}
+REPLY_PREFIXES = {
+    QuoteLanguage.GERMAN: "AW: ",
+    QuoteLanguage.ENGLISH: "RE: ",
+    QuoteLanguage.FRENCH: "RE: ",
+    QuoteLanguage.ITALIAN: "R: ",
+}
 
 
 class MailRequestController:
@@ -129,7 +149,7 @@ class MailRequestController:
     async def build_follow_up_eml(self, extraction_id: str) -> tuple[str, bytes]:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         follow_up = get_latest_follow_up(extraction)
-        text = follow_up.email
+        text = remove_placeholder_lines(follow_up.email)
         if self.translation_controller is not None:
             text = await self.translation_controller.mail_for_output(extraction, text)
         subject, body = split_subject(text)
@@ -141,10 +161,10 @@ class MailRequestController:
         to_name = (draft.customer.contact if draft is not None else "") or (customer_mail.sender_name if customer_mail else "")
         attachments = []
         quote = get_latest_quote(extraction)
-        english = quote is not None and quote.language == QuoteLanguage.ENGLISH
+        language = quote.language if quote is not None else QuoteLanguage.GERMAN
         if follow_up.type == FollowUpType.QUOTE and quote is not None:
             pdf = await self.extraction_controller.render_quote_pdf(extraction_id)
-            kind = "Quote" if english else "Offerte"
+            kind = QUOTE_FILE_NAMES[language]
             name = f"{kind}_{quote.number}.pdf" if quote.number else f"{kind}.pdf"
             attachments.append(OutgoingAttachment(file_name=name, content_type=PDF_MEDIA_TYPE, data=pdf))
         eml = build_draft_eml(
@@ -152,8 +172,8 @@ class MailRequestController:
             to_email=to_email,
             subject=reply_subject(
                 last_mail.subject if last_mail else "",
-                fallback=subject or ("Your enquiry" if english else "Ihre Anfrage"),
-                prefix="RE: " if english else "AW: ",
+                fallback=subject or FALLBACK_SUBJECTS[language],
+                prefix=REPLY_PREFIXES[language],
             ),
             body=body,
             attachments=attachments,
