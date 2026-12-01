@@ -1,6 +1,6 @@
 from enum import StrEnum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 
 # The online shop export (PIM) as the app keeps it: per shop article (head article) its variants with the sales price tiers of the
@@ -84,6 +84,25 @@ class RoundingMode(StrEnum):
     DOWN = "down"
     HALF_UP = "half_up"
     UP = "up"
+
+
+# The exchange rates bb's CFO sets (CHF per unit of the currency), editable in the admin under «Artikel und Preise». They price the
+# purchase prices of the shop, the price lists and the supplier articles (URL, offer), see Kurs in the P-Konfig.
+class ExchangeRates(BaseModel):
+    rates: dict[str, float]
+
+    @field_validator("rates")
+    @classmethod
+    def _check_rates(cls, rates: dict[str, float]) -> dict[str, float]:
+        checked = {}
+        for currency, rate in rates.items():
+            code = currency.strip().upper()
+            if len(code) != 3 or not code.isalpha() or code == "CHF":
+                raise ValueError(f"Ungültige Währung «{currency}» (drei Buchstaben, nicht CHF)")
+            if rate <= 0:
+                raise ValueError(f"Kurs für {code} muss grösser als 0 sein")
+            checked[code] = rate
+        return checked
 
 
 class ShopConfig(BaseModel):

@@ -49,10 +49,19 @@ class PriceListController:
     price less the discount named in the file name or, failing that, in the document. Purchase prices are kept in the data file only;
     the catalogue gets the sales prices, so they never reach the model."""
 
-    def __init__(self, product_database: ProductDatabase, source_folder: Path | None, data_file: Path):
+    def __init__(
+        self,
+        product_database: ProductDatabase,
+        source_folder: Path | None,
+        data_file: Path,
+        # The CFO's rates (CHF per unit), kept in the online shop configuration and editable in the admin; they win over a rate in
+        # the supplier's lieferant.json.
+        exchange_rates: Callable[[], dict[str, float]] | None = None,
+    ):
         self.product_database = product_database
         self.source_folder = source_folder
         self.data_file = data_file
+        self.exchange_rates = exchange_rates
         self._data: PriceListData | None = None
         self._data_mtime: float | None = None
 
@@ -122,6 +131,8 @@ class PriceListController:
         if supplier is None or article is None:
             return None
         finishing = next((option for option in supplier.finishings if option.id == finishing_id), None)
+        if self.exchange_rates is not None:
+            supplier = supplier.model_copy(update={"exchange_rates": {**supplier.exchange_rates, **self.exchange_rates()}})
         components = build_article_components(entry, article, supplier, quantity, finishing, finishing_sides)
         return calculate_components(components, quantity) if components is not None else None
 

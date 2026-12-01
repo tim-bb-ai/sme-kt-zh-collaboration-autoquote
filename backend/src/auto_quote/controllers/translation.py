@@ -1,9 +1,10 @@
 from loguru import logger
 
-from auto_quote.errors import LLMResponseError
+from auto_quote.errors import ConflictError, LLMResponseError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
 from auto_quote.models.extraction import Extraction, ExtractionDatabase, ReplyLanguage, get_current_draft, get_latest_quote
 from auto_quote.models.quote import Quote, QuoteLanguage
+from auto_quote.models.quote_draft import QuoteTranslation, TranslatedText
 from auto_quote.utils.json_schema import build_strict_object
 
 
@@ -79,6 +80,30 @@ class TranslationController:
             return text
         translations = await self._translate(extraction, [text], quote.language)
         return translations.get(text, text)
+
+    # The texts of the quote in its language, translated where still missing, for the salesperson to check.
+    async def quote_translation(self, extraction_id: str) -> QuoteTranslation:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        quote = get_latest_quote(extraction)
+        if quote is None or quote.language == QuoteLanguage.GERMAN:
+            return QuoteTranslation(language=QuoteLanguage.GERMAN, texts=[])
+        texts = list(dict.fromkeys(_quote_texts(quote)))
+        translations = await self._translate(extraction, texts, quote.language)
+        return QuoteTranslation(
+            language=quote.language, texts=[TranslatedText(source=text, text=translations.get(text, text)) for text in texts]
+        )
+
+    # A translation corrected by the salesperson; the PDF uses it from now on.
+    async def set_translation(self, extraction_id: str, translated: TranslatedText) -> QuoteTranslation:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        draft = get_current_draft(extraction)
+        quote = get_latest_quote(extraction)
+        if draft is None or quote is None or quote.language == QuoteLanguage.GERMAN:
+            raise ConflictError("The quote has no translation to correct")
+        language_texts = {**draft.translations.get(quote.language, {}), translated.source: translated.text.strip()}
+        stored = {**draft.translations, quote.language: language_texts}
+        await self.extraction_database.save_draft(extraction_id, draft.model_copy(update={"translations": stored}))
+        return await self.quote_translation(extraction_id)
 
     async def translate_draft(self, extraction_id: str) -> None:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)

@@ -75,12 +75,25 @@ class QuoteAdjustment(QuoteAdjustmentInput):
 
 # The top-level quote and follow-up are those of the first run; each adjustment keeps the ones it produced. The draft is the quote the
 # salesperson edits in the one-screen view; once it exists, it is the quote that is printed and calculated.
+# A missing detail the salesperson answered himself, e.g. the sizes after a call to the customer (Tim, 01.12.2026).
+class SalesAnswer(BaseModel):
+    key: str
+    label: str
+    value: str
+
+
+class SalesAnswersInput(BaseModel):
+    answers: list[SalesAnswer]
+
+
 class Extraction(ExtractionInput, ExtractionResult):
     id: str
     adjustments: list[QuoteAdjustment]
     draft: QuoteDraft | None = None
     # The customer mails the run was made from, oldest first; empty for a run started from pasted text.
     mails: list[ReceivedMail] = []
+    # Read together with the mails, as if the customer had written them; a later answer to the same detail replaces the earlier one.
+    sales_answers: list[SalesAnswer] = []
     create_timestamp: int
     update_timestamp: int
 

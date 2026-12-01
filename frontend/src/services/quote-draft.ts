@@ -1,6 +1,6 @@
 import { ApiClient } from "@/services/api";
 import type { DownloadedFile } from "@/services/api";
-import type { Extraction, LineCalculation, QuoteCalculation, QuoteLanguage, QuoteLineType, ReplyLanguage } from "@/services/extraction";
+import type { Extraction, LineCalculation, QuoteCalculation, QuoteLanguage, QuoteLineType, ReplyLanguage, SalesAnswer } from "@/services/extraction";
 
 // The one-screen view (Ein-Screen-Ansicht): a run started from a customer mail, its editable quote draft and the shop search.
 
@@ -101,6 +101,10 @@ export interface SupplierCost {
     // true: per piece (print price); false: once for the order (setup, cliché), spread over the quantity.
     per_piece: boolean;
     from_quantity: number;
+    // Per carton: the number of cartons follows from the article's pieces_per_carton.
+    per_carton: boolean;
+    // false when the offer excludes the cost from its reseller discount (e.g. freight).
+    discountable: boolean;
 }
 
 // An article read by the model from a supplier's page and screenshots or from a supplier's offer. Its prices are purchase prices (EK):
@@ -117,6 +121,9 @@ export interface SupplierArticleData {
     price_tiers: SupplierPriceTier[];
     costs: SupplierCost[];
     min_quantity: number | null;
+    // Reseller discount of the offer on its prices (e.g. 29), the prices stay as shown.
+    discount_percent: number;
+    pieces_per_carton: number | null;
     delivery_time: string;
     notes: string;
     source_files: string[];
@@ -226,6 +233,17 @@ export interface QuoteDraft {
     positions_without_price: string[];
 }
 
+// The texts of a quote in English, French or Italian: German text of the draft and its translation (checked and corrected by sales).
+export interface TranslatedText {
+    source: string;
+    text: string;
+}
+
+export interface QuoteTranslation {
+    language: QuoteLanguage;
+    texts: TranslatedText[];
+}
+
 export interface HandoverRecord {
     created_at: string;
     folder: string;
@@ -322,6 +340,11 @@ class QuoteDraftService extends ApiClient {
         return this.post<Extraction>(`${EXTRACTIONS_PATH}/${extractionId}/reextract`);
     }
 
+    // Missing details answered by the salesperson; the run goes on as with an answer of the customer.
+    answerMissing(extractionId: string, answers: SalesAnswer[]): Promise<Extraction> {
+        return this.post<Extraction>(`${EXTRACTIONS_PATH}/${extractionId}/sales-answers`, { answers });
+    }
+
     updateAttachment(extractionId: string, attachmentId: string, category: AttachmentCategory): Promise<Extraction> {
         return this.patch<Extraction>(`${EXTRACTIONS_PATH}/${extractionId}/attachments/${attachmentId}`, { category });
     }
@@ -344,6 +367,15 @@ class QuoteDraftService extends ApiClient {
 
     getDraft(extractionId: string): Promise<QuoteDraft> {
         return this.get<QuoteDraft>(draftPath(extractionId));
+    }
+
+    // Translates what is still missing (model call), so it can take a few seconds.
+    getTranslation(extractionId: string): Promise<QuoteTranslation> {
+        return this.get<QuoteTranslation>(`${draftPath(extractionId)}/translation`);
+    }
+
+    setTranslation(extractionId: string, text: TranslatedText): Promise<QuoteTranslation> {
+        return this.put<QuoteTranslation>(`${draftPath(extractionId)}/translation`, text);
     }
 
     updateDraft(extractionId: string, update: QuoteDraftUpdate): Promise<QuoteDraft> {

@@ -2,6 +2,7 @@ import asyncio
 import base64
 import html
 import json
+import math
 import re
 import urllib.error
 import urllib.request
@@ -52,7 +53,12 @@ READ_SYSTEM_PROMPT = (
     "invent a price; leave a list empty when no price is visible and say so in notes.\n"
     "- price_tiers: the article price per piece by quantity («ab 100 Stk.» is from_quantity 100). A single price is one tier from 0.\n"
     "- costs: print or finishing prices per piece (per_piece true, one entry per quantity tier) and one-off costs for the order such as "
-    "setup, film, cliché, screen or digitising (per_piece false, from_quantity 0). Use the supplier's wording, in German.\n"
+    "setup, film, cliché, screen or digitising (per_piece false, from_quantity 0). Use the supplier's wording, in German. A cost per "
+    "carton or box (e.g. labels per carton) has per_carton true and per_piece false; then give pieces_per_carton from the packing unit. "
+    "discountable false when the offer excludes the cost from its discount (e.g. «nicht rabattierbar»). Freight «auf Anfrage» is no "
+    "cost: say so in notes.\n"
+    "- discount_percent: a reseller discount the offer grants on its prices (e.g. «Wiederverkäuferrabatt 29 %» is 29), else 0. Keep "
+    "all prices as shown, before the discount.\n"
     "- name: a short German article title without the brand's marketing words. description_lines: German, one attribute per line "
     "as «Label: Wert», e.g. «Material: Baumwolle», «Grösse: 38 x 42 cm», «Füllmenge: 500 ml». No prices in the text.\n"
     "- colours: the colours offered, in German. article_number: the supplier's article number. supplier_name: the supplier "
@@ -70,6 +76,8 @@ def _article_schema() -> dict:
             "price": {"type": "number"},
             "per_piece": {"type": "boolean"},
             "from_quantity": {"type": "number"},
+            "per_carton": {"type": "boolean"},
+            "discountable": {"type": "boolean"},
         }
     )
     article = build_strict_object(
@@ -83,6 +91,8 @@ def _article_schema() -> dict:
             "price_tiers": {"type": "array", "items": tier},
             "costs": {"type": "array", "items": cost},
             "min_quantity": {"type": ["number", "null"]},
+            "discount_percent": {"type": "number"},
+            "pieces_per_carton": {"type": ["number", "null"]},
             "delivery_time": {"type": "string"},
             "notes": {"type": "string"},
         }
@@ -153,7 +163,8 @@ class SupplierArticleController:
         currency = article.currency.upper()
         rate_text = "" if currency == CHF else f" × Kurs {rate:g}"
         supplier = article.supplier_name or article.supplier_number or "Lieferant"
-        note = f"{source_label}: {supplier}, EK {currency}{rate_text} × LF {factor:g}{provisional}"
+        discount = f" − {article.discount_percent:g} % Rabatt" if article.discount_percent else ""
+        note = f"{source_label}: {supplier}, EK {currency}{discount}{rate_text} × LF {factor:g}{provisional}"
         return SupplierPrice(price, components, note)
 
     def _components(
@@ -168,52 +179,50 @@ class SupplierArticleController:
             "source": source_label,
             "factors": factors,
         }
-        tier = _reached(article.price_tiers, quantity)
-        components = [
-            CalculationComponent(
-                position=ARTICLE_POSITION,
+
+        # A price as the offer shows it, less the offer's reseller discount: the P-Konfig shows the list price and the discount.
+        def _priced(
+            position: int, label: str, group: ComponentGroup, price: float, discount: float, flat: bool = False
+        ) -> CalculationComponent:
+            net = round(price * (1 - discount / 100), 4)
+            return CalculationComponent(
+                position=position,
                 reference=article.reference,
-                label=article.name or "Artikel",
-                group=ComponentGroup.ARTICLE,
-                purchase_price=tier.price,
-                purchase_price_in_currency=tier.price,
+                label=label,
+                group=group,
+                list_price=price if discount else None,
+                supplier_discount_percent=discount,
+                purchase_price=net,
+                purchase_price_in_currency=net,
+                flat=flat,
                 **common,
             )
-        ]
+
+        tier = _reached(article.price_tiers, quantity)
+        components = [_priced(ARTICLE_POSITION, article.name or "Artikel", ComponentGroup.ARTICLE, tier.price, article.discount_percent)]
         per_piece: dict[str, list[SupplierCost]] = {}
         for cost in article.costs:
-            if cost.per_piece:
+            if cost.per_piece and not cost.per_carton:
                 per_piece.setdefault(cost.label.strip() or "Veredelung", []).append(cost)
         position = ARTICLE_POSITION
         for label, tiers in per_piece.items():
             reached = _reached([SupplierPriceTier(from_quantity=cost.from_quantity, price=cost.price) for cost in tiers], quantity)
+            discount = article.discount_percent if all(cost.discountable for cost in tiers) else 0.0
             position += 10
-            components.append(
-                CalculationComponent(
-                    position=position,
-                    reference=article.reference,
-                    label=label,
-                    group=ComponentGroup.FINISHING,
-                    purchase_price=reached.price,
-                    purchase_price_in_currency=reached.price,
-                    **common,
-                )
-            )
+            components.append(_priced(position, label, ComponentGroup.FINISHING, reached.price, discount))
         for cost in article.costs:
-            if not cost.per_piece:
-                position += 10
-                components.append(
-                    CalculationComponent(
-                        position=position,
-                        reference=article.reference,
-                        label=cost.label.strip() or "Einmalkosten",
-                        group=ComponentGroup.ANCILLARY,
-                        purchase_price=cost.price,
-                        purchase_price_in_currency=cost.price,
-                        flat=True,
-                        **common,
-                    )
-                )
+            if cost.per_piece and not cost.per_carton:
+                continue
+            label = cost.label.strip() or "Einmalkosten"
+            amount = cost.price
+            if cost.per_carton:
+                # A flat amount for all cartons of the order, as the P-Konfig's Pauschal rows: cartons × price per carton.
+                cartons = math.ceil(quantity / article.pieces_per_carton) if article.pieces_per_carton else 1
+                amount = cost.price * cartons
+                label = f"{label} ({cartons} × {cost.price:g})"
+            position += 10
+            discount = article.discount_percent if cost.discountable else 0.0
+            components.append(_priced(position, label, ComponentGroup.ANCILLARY, amount, discount, flat=True))
         return components
 
     # Source «URL mit Screenshot»: the page gives the article data, the screenshots its prices (they need the supplier login).

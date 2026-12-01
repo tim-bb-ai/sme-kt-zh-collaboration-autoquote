@@ -52,6 +52,8 @@ class HandoverCustomer(BaseModel):
 class HandoverComponent(BaseModel):
     position: int
     reference: str
+    # The article of the P-Konfig row in enventa: the article number with «_P» (only used in the P-Konfig).
+    pkonfig_article: str = ""
     label: str
     group: ComponentGroup | None
     supplier: str

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { QuoteLanguages, ReplyLanguages } from "@/services/extraction";
-import type { Extraction, QuoteCalculation, QuoteLanguage } from "@/services/extraction";
+import type { Extraction, QuoteCalculation, QuoteLanguage, SalesAnswer } from "@/services/extraction";
 import { quoteDraftService } from "@/services/quote-draft";
 import type { AttachmentCategory, DraftPositionInput, DraftPositionUpdate, QuoteDraft, QuoteDraftUpdate } from "@/services/quote-draft";
 import { downloadFile } from "@/lib/download";
@@ -10,6 +10,7 @@ export const WorkspaceTasks = {
     READING_MAIL: "readingMail",
     ADDING_MAIL: "addingMail",
     REEXTRACTING: "reextracting",
+    ANSWERING: "answering",
     LOADING: "loading",
     TRANSLATING: "translating",
     PREPARING_PDF: "preparingPdf",
@@ -29,6 +30,8 @@ export interface QuoteWorkspace {
     dismissError: () => void;
     dropMail: (file: File) => Promise<void>;
     reextract: () => Promise<void>;
+    // Missing details the salesperson answers himself (e.g. sizes after a call to the customer).
+    answerMissing: (answers: SalesAnswer[]) => Promise<void>;
     setAttachmentCategory: (attachmentId: string, category: AttachmentCategory) => Promise<void>;
     updateDraft: (update: QuoteDraftUpdate) => Promise<void>;
     // Language of the customer documents (PDF, reply mail); the view stays German.
@@ -164,6 +167,20 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         });
     }, [extraction, runTask, showDraft]);
 
+    const answerMissing = useCallback(
+        async (answers: SalesAnswer[]) => {
+            if (extraction === null) {
+                return;
+            }
+            await runTask(WorkspaceTasks.ANSWERING, async () => {
+                const run = await quoteDraftService.answerMissing(extraction.id, answers);
+                setExtraction(run);
+                showDraft(run.id, await quoteDraftService.getDraft(run.id));
+            });
+        },
+        [extraction, runTask, showDraft],
+    );
+
     const setAttachmentCategory = useCallback(
         async (attachmentId: string, category: AttachmentCategory) => {
             if (extraction === null) {
@@ -267,6 +284,7 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         dismissError: () => setError(null),
         dropMail,
         reextract,
+        answerMissing,
         setAttachmentCategory,
         updateDraft: (update) => save((id) => quoteDraftService.updateDraft(id, update)),
         setLanguage,

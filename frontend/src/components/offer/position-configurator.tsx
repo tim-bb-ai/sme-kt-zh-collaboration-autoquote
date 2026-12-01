@@ -17,6 +17,12 @@ import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 // Everything changed here is applied to the position with «Übernehmen»; the colour is tried out at once without saving.
 
 const RATE_FACTOR = "Kurs";
+const SUPPLIER_FACTOR = "LF";
+const ARTICLE_FACTOR = "AF";
+const IMPORT_QUOTA = "IQ";
+const NAMED_FACTORS = [RATE_FACTOR, SUPPLIER_FACTOR, ARTICLE_FACTOR, IMPORT_QUOTA];
+// In the P-Konfig every component is an enventa article with «_P» (e.g. 140_02079_P); only there.
+const pkonfigArticle = (reference: string): string => (reference.endsWith("_P") ? reference : `${reference}_P`);
 const GROUP_ORDER: ComponentGroup[] = [ComponentGroups.ARTICLE, ComponentGroups.FINISHING, ComponentGroups.ANCILLARY, ComponentGroups.CUSTOMS, ComponentGroups.TRANSPORT];
 // Groups without values in Schritt 1: the table shows them with what will follow.
 const PENDING_GROUPS: ComponentGroup[] = [ComponentGroups.CUSTOMS, ComponentGroups.TRANSPORT];
@@ -409,23 +415,60 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
         (first, second) => GROUP_ORDER.indexOf(first.group) - GROUP_ORDER.indexOf(second.group) || first.position - second.position,
     );
     const pending = PENDING_GROUPS.filter((group) => !components.some((component) => component.group === group));
-    const columns = ["group", "label", "supplier", "purchase", "rate", "purchaseChf", "basis", "perUnit", "factor", "sales", "source"] as const;
-    const rightAligned = new Set<string>(["purchase", "rate", "purchaseChf", "perUnit", "factor", "sales"]);
+    // The columns of the P-Konfig in enventa (Tim, 01.12.2026): Pos in steps of 10; Artikel is the enventa number with «_P» (only in the
+    // P-Konfig); a flat row (Pauschal X) has the EK for all pieces, so EK and VP brutto are totals and VP netto is per piece; VP brutto =
+    // EK × Kurs × LF (× AF × IQ); Menge is always 1; AF (Artikelfaktor) is 1 except e.g. brands or transport (0.67); IQ (Importquote)
+    // comes from the transport and sustainability calculation, 1 until then.
+    const columns = [
+        "position",
+        "reference",
+        "label",
+        "supplier",
+        "currency",
+        "purchase",
+        "rate",
+        "purchaseChf",
+        "flat",
+        "gross",
+        "discount",
+        "sales",
+        "quantity",
+        "factor",
+        "articleFactor",
+        "importQuota",
+        "source",
+    ] as const;
+    const rightAligned = new Set<string>(["purchase", "rate", "purchaseChf", "gross", "discount", "sales", "quantity", "factor", "articleFactor", "importQuota"]);
+    const grossOf = (component: CalculationComponent): number => {
+        if (!component.flat) {
+            return component.gross_price_per_unit;
+        }
+        if (component.sales_price !== null) {
+            return component.sales_price;
+        }
+        const factor = Object.entries(component.factors)
+            .filter(([name]) => name !== RATE_FACTOR)
+            .reduce((total, [, value]) => total * value, 1);
+        return purchaseOf(component) * rateOf(component) * factor;
+    };
 
     const factorCell = (component: CalculationComponent): { text: string; title: string } => {
         if (component.sales_price !== null) {
             const factor = component.cost_price_per_unit > 0 ? component.gross_price_per_unit / component.cost_price_per_unit : null;
             return { text: factor !== null ? FACTOR_FORMAT.format(factor) : "–", title: t("offer.configurator.fromShop") };
         }
-        const factors = Object.entries(component.factors).filter(([name]) => name !== RATE_FACTOR);
+        if (SUPPLIER_FACTOR in component.factors) {
+            return { text: FACTOR_FORMAT.format(component.factors[SUPPLIER_FACTOR]), title: "" };
+        }
+        const factors = Object.entries(component.factors).filter(([name]) => !NAMED_FACTORS.includes(name));
         const product = factors.reduce((total, [, factor]) => total * factor, 1);
-        const discount = component.discount_percent > 0 ? ` · −${component.discount_percent} %` : "";
-        return { text: `${FACTOR_FORMAT.format(product)}${discount}`, title: factors.map(([name, factor]) => `${name} ${factor}`).join(" · ") };
+        return { text: FACTOR_FORMAT.format(product), title: factors.map(([name, factor]) => `${name} ${factor}`).join(" · ") };
     };
+    const namedFactor = (component: CalculationComponent, name: string): string => FACTOR_FORMAT.format(component.factors[name] ?? 1);
 
     return (
         <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-sm">
+            <table className="w-full min-w-[1100px] text-sm">
                 <thead>
                     <tr className="border-b border-border text-left text-[0.7rem] tracking-[0.06em] text-muted-foreground uppercase">
                         {columns.map((column) => (
@@ -441,26 +484,42 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
                         const rate = rateOf(component);
                         const factor = factorCell(component);
                         return (
-                            <tr key={`${component.position}-${component.reference}`} className="border-b border-border" title={component.note}>
-                                <td className="px-2 py-2 font-semibold whitespace-nowrap">{t(`offer.configurator.groups.${component.group}`)}</td>
-                                <td className="min-w-[12rem] px-2 py-2">
-                                    <div>{component.label}</div>
-                                    <div className="text-xs [overflow-wrap:anywhere] text-muted-foreground">{component.reference}</div>
+                            <tr key={`${component.position}-${component.reference}-${component.label}`} className="border-b border-border" title={component.note}>
+                                <td className="px-2 py-2 whitespace-nowrap">
+                                    <div className="font-semibold tabular-nums">{component.position}</div>
+                                    <div className="text-[0.7rem] text-muted-foreground">{t(`offer.configurator.groups.${component.group}`)}</div>
                                 </td>
+                                <td className="px-2 py-2 text-xs whitespace-nowrap">{component.reference !== "" ? pkonfigArticle(component.reference) : "–"}</td>
+                                <td className="min-w-[11rem] px-2 py-2">{component.label}</td>
                                 <td className="px-2 py-2 whitespace-nowrap" title={component.supplier_name}>
                                     {component.supplier || "–"}
                                 </td>
-                                <td className="px-2 py-2 text-right whitespace-nowrap">
-                                    {component.purchase_currency} {formatChf(purchase)}
+                                <td className="px-2 py-2 whitespace-nowrap">{component.purchase_currency}</td>
+                                <td
+                                    className="px-2 py-2 text-right whitespace-nowrap"
+                                    title={
+                                        component.list_price !== null && component.supplier_discount_percent > 0
+                                            ? t("offer.configurator.listPrice", { price: RATE_FORMAT.format(component.list_price), percent: component.supplier_discount_percent })
+                                            : undefined
+                                    }
+                                >
+                                    {RATE_FORMAT.format(purchase)}
+                                    {component.list_price !== null && component.supplier_discount_percent > 0 && (
+                                        <div className="text-[0.7rem] text-muted-foreground">−{component.supplier_discount_percent} %</div>
+                                    )}
                                 </td>
                                 <td className="px-2 py-2 text-right">{RATE_FORMAT.format(rate)}</td>
                                 <td className="px-2 py-2 text-right">{formatChf(purchase * rate)}</td>
-                                <td className="px-2 py-2 whitespace-nowrap">{component.flat ? t("offer.configurator.flat") : t("offer.configurator.perUnit")}</td>
-                                <td className="px-2 py-2 text-right font-semibold">{formatChf(component.cost_price_per_unit)}</td>
+                                <td className="px-2 py-2 text-center font-semibold">{component.flat ? "X" : ""}</td>
+                                <td className="px-2 py-2 text-right">{formatChf(grossOf(component))}</td>
+                                <td className="px-2 py-2 text-right whitespace-nowrap">{component.discount_percent > 0 ? `${component.discount_percent} %` : "–"}</td>
+                                <td className="px-2 py-2 text-right font-semibold">{formatChf(component.sales_price_per_unit)}</td>
+                                <td className="px-2 py-2 text-right">1</td>
                                 <td className="px-2 py-2 text-right whitespace-nowrap" title={factor.title}>
                                     {factor.text}
                                 </td>
-                                <td className="px-2 py-2 text-right">{formatChf(component.sales_price_per_unit)}</td>
+                                <td className="px-2 py-2 text-right">{namedFactor(component, ARTICLE_FACTOR)}</td>
+                                <td className="px-2 py-2 text-right">{namedFactor(component, IMPORT_QUOTA)}</td>
                                 <td className="px-2 py-2 whitespace-nowrap text-muted-foreground">{component.source || "–"}</td>
                             </tr>
                         );
@@ -468,7 +527,7 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
                     {pending.map((group) => (
                         <tr key={group} className="border-b border-border text-muted-foreground">
                             <td className="px-2 py-2 font-semibold whitespace-nowrap text-ink">{t(`offer.configurator.groups.${group}`)}</td>
-                            <td className="px-2 py-2" colSpan={6}>
+                            <td className="px-2 py-2" colSpan={10}>
                                 {group === ComponentGroups.CUSTOMS
                                     ? [
                                           article !== null && article.customs_tariff !== "" ? t("offer.configurator.customsLine", { tariff: article.customs_tariff }) : "",
@@ -480,19 +539,21 @@ const ComponentTable: FunctionComponent<{ calculation: LineCalculation; article:
                                     : t("offer.configurator.pendingTransport")}
                             </td>
                             <td className="px-2 py-2 text-right">{formatChf(0)}</td>
-                            <td className="px-2 py-2 text-right">–</td>
-                            <td className="px-2 py-2 text-right">–</td>
+                            <td className="px-2 py-2 text-right" colSpan={4}>
+                                –
+                            </td>
                             <td className="px-2 py-2">{t("offer.configurator.pending")}</td>
                         </tr>
                     ))}
                     <tr className="bg-[#fafafa] font-semibold">
-                        <td className="px-2 py-2" colSpan={7}>
+                        <td className="px-2 py-2" colSpan={11}>
                             {t("offer.configurator.total")}
+                            {calculation.cost_price !== null && (
+                                <span className="ml-3 font-normal text-muted-foreground">{t("offer.configurator.costTotal", { price: formatChf(calculation.cost_price) })}</span>
+                            )}
                         </td>
-                        <td className="px-2 py-2 text-right">{calculation.cost_price !== null ? formatChf(calculation.cost_price) : "–"}</td>
-                        <td className="px-2 py-2" />
                         <td className="px-2 py-2 text-right">{calculation.calculated_price !== null ? formatChf(calculation.calculated_price) : "–"}</td>
-                        <td className="px-2 py-2" />
+                        <td className="px-2 py-2" colSpan={5} />
                     </tr>
                 </tbody>
             </table>

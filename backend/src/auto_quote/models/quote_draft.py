@@ -200,6 +200,18 @@ class DraftCustomerUpdate(BaseModel):
     phone: str | None = None
 
 
+# One text of the customer documents in the quote's language: the German text of the draft and its translation, which the
+# salesperson checks and may correct (Tim, 01.12.2026). A corrected translation stays until the German text changes.
+class TranslatedText(BaseModel):
+    source: str
+    text: str
+
+
+class QuoteTranslation(BaseModel):
+    language: QuoteLanguage
+    texts: list[TranslatedText]
+
+
 class QuoteDraftUpdate(BaseModel):
     customer: DraftCustomerUpdate | None = None
     title: str | None = None

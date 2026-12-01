@@ -12,7 +12,7 @@ from auto_quote.models.product import Product, ProductDatabase, ProductInput
 from auto_quote.models.quote_calculation import CalculatedComponent
 from auto_quote.onlineshop.catalogue import build_shop_product, format_finishings, is_shop_product
 from auto_quote.onlineshop.live import LiveShopPrices
-from auto_quote.onlineshop.models import ImportedShopFile, ShopArticle, ShopConfig, ShopImportResult, ShopIndex, ShopVariant
+from auto_quote.onlineshop.models import ExchangeRates, ImportedShopFile, ShopArticle, ShopConfig, ShopImportResult, ShopIndex, ShopVariant
 from auto_quote.onlineshop.pricing import ShopPricing, price_configuration
 from auto_quote.onlineshop.reader import read_shop_export
 from auto_quote.onlineshop.search import (
@@ -144,6 +144,17 @@ class OnlineshopController:
             self.config_file.write_text(json.dumps(ShopConfig().model_dump(mode="json"), ensure_ascii=False, indent=2), encoding="utf-8")
             return ShopConfig()
         return ShopConfig.model_validate_json(self.config_file.read_text(encoding="utf-8"))
+
+    # Only the rates change; the other settings of the file (and its notes) stay as they are.
+    def set_exchange_rates(self, rates: ExchangeRates) -> ExchangeRates:
+        self.get_config()
+        raw = json.loads(self.config_file.read_text(encoding="utf-8"))
+        raw["exchange_rates"] = rates.rates
+        ShopConfig.model_validate(raw)
+        temporary = self.config_file.with_suffix(".tmp")
+        temporary.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(self.config_file)
+        return ExchangeRates(rates=self.get_config().exchange_rates)
 
     def find_article(self, product_reference: str) -> ShopArticle | None:
         return self.get_index().articles.get(product_reference.strip())

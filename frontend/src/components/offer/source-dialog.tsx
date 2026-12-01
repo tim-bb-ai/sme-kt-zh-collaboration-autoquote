@@ -14,17 +14,34 @@ const MAX_SCREENSHOTS = 8;
 const PURCHASE_FORMAT = new Intl.NumberFormat("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const formatPurchase = (price: number): string => PURCHASE_FORMAT.format(price);
 
-// The four branches a position can take its article from; a free position has none.
-export const ArticleSources = [PositionSources.SHOP, PositionSources.CATALOGUE, PositionSources.URL, PositionSources.SUPPLIER_OFFER] as const;
-export type ArticleSource = (typeof ArticleSources)[number];
+// The three parts a position can take its article from (Tim, 01.12.2026): an online shop article, an article from a supplier price
+// list, or a new article read from a supplier's page with screenshots or from a supplier's offer (or, when adding, a free position).
+export const SourceTabKeys = { SHOP: "shop", CATALOGUE: "catalogue", NEW: "new" } as const;
+export type SourceTab = (typeof SourceTabKeys)[keyof typeof SourceTabKeys];
+const SOURCE_TABS: SourceTab[] = [SourceTabKeys.SHOP, SourceTabKeys.CATALOGUE, SourceTabKeys.NEW];
+const NewModes = { URL: PositionSources.URL, OFFER: PositionSources.SUPPLIER_OFFER, FREE: "free" } as const;
+type NewMode = (typeof NewModes)[keyof typeof NewModes];
 type SearchSource = typeof PositionSources.SHOP | typeof PositionSources.CATALOGUE;
 type SupplierSource = typeof PositionSources.URL | typeof PositionSources.SUPPLIER_OFFER;
+
+// The tab of a position's source; a free position (manual) has none.
+export const tabOfSource = (source: string): SourceTab | null => {
+    if (source === PositionSources.SHOP) {
+        return SourceTabKeys.SHOP;
+    }
+    if (source === PositionSources.CATALOGUE) {
+        return SourceTabKeys.CATALOGUE;
+    }
+    return source === PositionSources.URL || source === PositionSources.SUPPLIER_OFFER ? SourceTabKeys.NEW : null;
+};
 
 interface Props {
     title: string;
     extractionId: string;
     mails: ReceivedMail[];
-    initialSource: ArticleSource;
+    initialTab: SourceTab;
+    // The position's own source, to open «Artikel neu erfassen» on the way the article was read (URL or offer).
+    currentSource?: string;
     initialQuery?: string;
     initialQuantity: number;
     // A free position without an article; left out where only an article fits (e.g. changing the article of a position).
@@ -34,61 +51,87 @@ interface Props {
     onClose: () => void;
 }
 
-// Where a position takes its article from: the online shop, a supplier price list, a supplier's page with screenshots of the prices,
-// or a supplier's offer. Each tab can be opened at any time; the chosen article replaces the one of the position.
+// Where a position takes its article from. Each tab can be opened at any time; the chosen article replaces the one of the position.
 export const SourceDialog: FunctionComponent<Props> = (props) => {
     const { t } = useTranslation();
-    const [source, setSource] = useState<ArticleSource>(props.initialSource);
+    const [tab, setTab] = useState<SourceTab>(props.initialTab);
+    const [newMode, setNewMode] = useState<NewMode>(props.currentSource === PositionSources.SUPPLIER_OFFER ? NewModes.OFFER : NewModes.URL);
     const [query, setQuery] = useState(props.initialQuery ?? "");
     const [quantity, setQuantity] = useState(String(props.initialQuantity));
     const [supplierNumber, setSupplierNumber] = useState("");
+    const newModes: NewMode[] = props.onPickFree !== undefined ? [NewModes.URL, NewModes.OFFER, NewModes.FREE] : [NewModes.URL, NewModes.OFFER];
 
     return (
         <Dialog open onOpenChange={(isOpen) => !isOpen && props.onClose()}>
             <DialogContent className="flex max-h-[88vh] flex-col gap-4 sm:max-w-[780px]">
                 <DialogTitle>{props.title}</DialogTitle>
-                <SourceTabs active={source} onSelect={setSource} />
-                {(source === PositionSources.SHOP || source === PositionSources.CATALOGUE) && (
+                <SourceTabs active={tab} onSelect={setTab} />
+                {(tab === SourceTabKeys.SHOP || tab === SourceTabKeys.CATALOGUE) && (
                     <SearchPane
-                        key={source}
-                        source={source}
+                        key={tab}
+                        source={tab}
                         query={query}
                         onQueryChange={setQuery}
                         quantity={quantity}
                         onQuantityChange={setQuantity}
-                        onPick={(result, pickedQuantity) => props.onPickArticle(source, result, pickedQuantity)}
+                        onPick={(result, pickedQuantity) => props.onPickArticle(tab, result, pickedQuantity)}
                     />
                 )}
-                {source === PositionSources.URL && (
-                    <UrlPane
-                        extractionId={props.extractionId}
-                        supplierNumber={supplierNumber}
-                        onSupplierNumberChange={setSupplierNumber}
-                        onPick={(article) => props.onPickSupplierArticle(PositionSources.URL, article)}
-                    />
-                )}
-                {source === PositionSources.SUPPLIER_OFFER && (
-                    <OfferPane
-                        extractionId={props.extractionId}
-                        mails={props.mails}
-                        supplierNumber={supplierNumber}
-                        onSupplierNumberChange={setSupplierNumber}
-                        onPick={(article) => props.onPickSupplierArticle(PositionSources.SUPPLIER_OFFER, article)}
-                    />
-                )}
-                {props.onPickFree !== undefined && (
-                    <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
-                        <span className="text-xs text-muted-foreground">{t("offer.search.freeHint")}</span>
-                        <ActionButton onClick={props.onPickFree}>{t("offer.search.free")}</ActionButton>
-                    </div>
+                {tab === SourceTabKeys.NEW && (
+                    <>
+                        <div className="flex flex-col gap-1.5">
+                            <span className="text-xs text-muted-foreground">{t("offer.source.newHow")}</span>
+                            <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("offer.source.newHow")}>
+                                {newModes.map((mode) => (
+                                    <button
+                                        key={mode}
+                                        type="button"
+                                        aria-pressed={mode === newMode}
+                                        onClick={() => setNewMode(mode)}
+                                        className={cn(
+                                            "cursor-pointer rounded-md border px-3 py-1 text-sm",
+                                            mode === newMode ? "border-ink font-semibold text-ink" : "border-border text-muted-foreground hover:border-ink hover:text-ink",
+                                        )}
+                                    >
+                                        {t(`offer.source.newModes.${mode}`)}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                        {newMode === NewModes.URL && (
+                            <UrlPane
+                                extractionId={props.extractionId}
+                                supplierNumber={supplierNumber}
+                                onSupplierNumberChange={setSupplierNumber}
+                                onPick={(article) => props.onPickSupplierArticle(PositionSources.URL, article)}
+                            />
+                        )}
+                        {newMode === NewModes.OFFER && (
+                            <OfferPane
+                                extractionId={props.extractionId}
+                                mails={props.mails}
+                                supplierNumber={supplierNumber}
+                                onSupplierNumberChange={setSupplierNumber}
+                                onPick={(article) => props.onPickSupplierArticle(PositionSources.SUPPLIER_OFFER, article)}
+                            />
+                        )}
+                        {newMode === NewModes.FREE && props.onPickFree !== undefined && (
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <DialogDescription>{t("offer.search.freeHint")}</DialogDescription>
+                                <ActionButton variant="primary" onClick={props.onPickFree}>
+                                    {t("offer.search.free")}
+                                </ActionButton>
+                            </div>
+                        )}
+                    </>
                 )}
             </DialogContent>
         </Dialog>
     );
 };
 
-// The segmented switch of the four sources; also used on the position card.
-export const SourceTabs: FunctionComponent<{ active: string; onSelect: (source: ArticleSource) => void; compact?: boolean }> = ({ active, onSelect, compact }) => {
+// The segmented switch of the three parts; also used on the position card.
+export const SourceTabs: FunctionComponent<{ active: SourceTab | null; onSelect: (tab: SourceTab) => void; compact?: boolean }> = ({ active, onSelect, compact }) => {
     const { t } = useTranslation();
     return (
         <div
@@ -96,22 +139,22 @@ export const SourceTabs: FunctionComponent<{ active: string; onSelect: (source: 
             aria-label={t("offer.positions.sourceLabel")}
             className={cn("flex flex-wrap rounded-md border border-input bg-white p-0.5", compact ? "text-xs" : "text-sm")}
         >
-            {ArticleSources.map((source) => {
-                const isActive = source === active;
+            {SOURCE_TABS.map((tab) => {
+                const isActive = tab === active;
                 return (
                     <button
-                        key={source}
+                        key={tab}
                         type="button"
                         aria-pressed={isActive}
-                        title={t("offer.positions.sourceSwitch", { source: t(`offer.source.tabs.${source}`) })}
-                        onClick={() => onSelect(source)}
+                        title={t("offer.positions.sourceSwitch", { source: t(`offer.source.tabs.${tab}`) })}
+                        onClick={() => onSelect(tab)}
                         className={cn(
                             "cursor-pointer rounded whitespace-nowrap",
                             compact ? "px-2 py-0.5" : "px-3 py-1",
                             isActive ? "bg-ink font-semibold text-white" : "text-muted-foreground hover:bg-surface hover:text-ink",
                         )}
                     >
-                        {t(`offer.source.tabs.${source}`)}
+                        {t(`offer.source.tabs.${tab}`)}
                     </button>
                 );
             })}
@@ -557,6 +600,9 @@ const SupplierArticleCard: FunctionComponent<{ article: SupplierArticleData; onP
                                 {t("offer.source.fromQuantity", { quantity: formatQuantity(tier.from_quantity) })}: {formatPurchase(tier.price)}
                             </span>
                         ))}
+                        {article.discount_percent > 0 && (
+                            <span className="rounded bg-bb-gelb-50 px-1.5 py-0.5 text-xs tabular-nums">{t("offer.source.discount", { percent: article.discount_percent })}</span>
+                        )}
                     </div>
                 </div>
             )}
@@ -566,18 +612,21 @@ const SupplierArticleCard: FunctionComponent<{ article: SupplierArticleData; onP
                     <ul className="flex flex-col gap-0.5 text-xs">
                         {article.costs.map((cost, index) => (
                             <li key={index} className="tabular-nums">
-                                {cost.label}: {formatPurchase(cost.price)} {cost.per_piece ? t("offer.source.perPiece") : t("offer.source.once")}
+                                {cost.label}: {formatPurchase(cost.price)}{" "}
+                                {cost.per_carton ? t("offer.source.perCarton") : cost.per_piece ? t("offer.source.perPiece") : t("offer.source.once")}
                                 {cost.from_quantity > 0 && ` (${t("offer.source.fromQuantity", { quantity: formatQuantity(cost.from_quantity) })})`}
+                                {article.discount_percent > 0 && !cost.discountable && ` · ${t("offer.source.noDiscount")}`}
                             </li>
                         ))}
                     </ul>
                 </div>
             )}
-            {(article.min_quantity !== null || article.delivery_time !== "" || article.colours.length > 0) && (
+            {(article.min_quantity !== null || article.pieces_per_carton !== null || article.delivery_time !== "" || article.colours.length > 0) && (
                 <div className="text-xs text-muted-foreground">
                     {[
                         article.colours.join(", "),
                         article.min_quantity !== null ? t("offer.source.minQuantity", { quantity: formatQuantity(article.min_quantity) }) : "",
+                        article.pieces_per_carton !== null ? t("offer.source.piecesPerCarton", { quantity: formatQuantity(article.pieces_per_carton) }) : "",
                         article.delivery_time !== "" ? t("offer.source.delivery", { time: article.delivery_time }) : "",
                     ]
                         .filter((part) => part !== "")

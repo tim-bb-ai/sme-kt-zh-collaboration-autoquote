@@ -7,7 +7,13 @@ from auto_quote.controllers.supplier_article import SOURCE_OFFER, SOURCE_URL, Su
 from auto_quote.errors import MissingQuoteError
 from auto_quote.models.extraction import ExtractionDatabase, get_current_draft, get_latest_quote
 from auto_quote.models.quote import QuoteLine
-from auto_quote.models.quote_calculation import CalculatedComponent, LineCalculation, QuoteCalculation, QuoteCalculationData
+from auto_quote.models.quote_calculation import (
+    CalculatedComponent,
+    ComponentGroup,
+    LineCalculation,
+    QuoteCalculation,
+    QuoteCalculationData,
+)
 from auto_quote.models.quote_draft import DraftPosition, PositionSource
 from auto_quote.price_lists.calculation import CENT, HUNDRED, calculate_components, decimal, round_cent
 
@@ -108,6 +114,7 @@ class QuoteCalculationController:
 # The calculation of a line from its components: cost price (Einstand), calculated price and contribution margin per unit.
 def line_calculation(line: QuoteLine, components: list[CalculatedComponent], note: str = "", cost_complete: bool = True) -> LineCalculation:
     title = next((text.strip() for text in line.description.splitlines() if text.strip()), "")
+    components = _numbered(components)
     if not components:
         return LineCalculation(
             product_reference=line.product_reference,
@@ -153,3 +160,19 @@ def _margin_percent(price: Decimal, cost_price: Decimal) -> float | None:
     if price == 0:
         return None
     return float(((price - cost_price) / price * HUNDRED).quantize(CENT, rounding=ROUND_HALF_UP))
+
+
+POSITION_STEP = 10
+GROUP_ORDER = [ComponentGroup.ARTICLE, ComponentGroup.FINISHING, ComponentGroup.ANCILLARY, ComponentGroup.CUSTOMS, ComponentGroup.TRANSPORT]
+
+
+# The positions of the P-Konfig count up in steps of 10 (10, 20, 30, ...) over all its components (Tim, 01.12.2026), group by group.
+def _numbered(components: list[CalculatedComponent]) -> list[CalculatedComponent]:
+    ordered = sorted(
+        components,
+        key=lambda component: (
+            GROUP_ORDER.index(component.group) if component.group in GROUP_ORDER else len(GROUP_ORDER),
+            component.position,
+        ),
+    )
+    return [component.model_copy(update={"position": (index + 1) * POSITION_STEP}) for index, component in enumerate(ordered)]

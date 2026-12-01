@@ -5,8 +5,8 @@ import { ArrowDown, ArrowUp, SlidersHorizontal, Trash2 } from "lucide-react";
 import { cn } from "cn";
 import { ActionButton, NumberField, SelectField, TextField, formatChf, marginClassName } from "@/components/offer/fields";
 import { PositionConfigurator } from "@/components/offer/position-configurator";
-import { SourceDialog, SourceTabs } from "@/components/offer/source-dialog";
-import type { ArticleSource } from "@/components/offer/source-dialog";
+import { SourceDialog, SourceTabs, tabOfSource } from "@/components/offer/source-dialog";
+import type { SourceTab } from "@/components/offer/source-dialog";
 import { PositionSources, quoteDraftService } from "@/services/quote-draft";
 import type { DraftPosition, ShopArticleOptions } from "@/services/quote-draft";
 import type { LineCalculation } from "@/services/extraction";
@@ -60,7 +60,7 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
     const { t } = useTranslation();
     const options = useArticleOptions(position);
     // The source tab the article dialog is open at; null while it is closed.
-    const [sourceDialog, setSourceDialog] = useState<ArticleSource | null>(null);
+    const [sourceDialog, setSourceDialog] = useState<SourceTab | null>(null);
     const [isConfiguring, setIsConfiguring] = useState(false);
     const update = workspace.updatePosition.bind(null, position.id);
 
@@ -91,7 +91,7 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                 <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-ink px-1.5 text-xs font-bold text-white tabular-nums">{number}</span>
                 {position.product_reference !== null && <span className="text-sm font-semibold tabular-nums">{position.product_reference}</span>}
                 <span className="text-xs text-muted-foreground">{t("offer.positions.sourceLabel")}</span>
-                <SourceTabs active={position.source} onSelect={setSourceDialog} compact />
+                <SourceTabs active={tabOfSource(position.source)} onSelect={setSourceDialog} compact />
                 {position.source === PositionSources.MANUAL && (
                     <span className="rounded bg-bb-gelb-50 px-1.5 py-0.5 text-xs">{t(`offer.positions.sources.${position.source}`)}</span>
                 )}
@@ -268,7 +268,8 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                     title={t("offer.source.changeTitle", { number })}
                     extractionId={workspace.extraction.id}
                     mails={workspace.extraction.mails ?? []}
-                    initialSource={sourceDialog}
+                    initialTab={sourceDialog}
+                    currentSource={position.source}
                     initialQuery={position.description.split("\n")[0]}
                     initialQuantity={position.quantity}
                     onClose={() => setSourceDialog(null)}

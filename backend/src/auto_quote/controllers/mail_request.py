@@ -19,6 +19,7 @@ from auto_quote.models.extraction import (
     ExtractionInput,
     FollowUpType,
     ReplyLanguage,
+    SalesAnswer,
     get_latest_follow_up,
     get_latest_quote,
 )
@@ -109,7 +110,7 @@ class MailRequestController:
         mail = await self._receive(file_name, data)
         mails = [*self._mails_of(extraction), mail]
         extraction = extraction.model_copy(update={"mails": mails})
-        return await self.extraction_controller.continue_extraction(extraction, self._compose_message(mails))
+        return await self.extraction_controller.continue_extraction(extraction, self._compose_message(mails, extraction.sales_answers))
 
     # Only the category changes; reading the details again with it is a separate step (reextract), as it costs a model call.
     async def update_attachment(self, extraction_id: str, attachment_id: str, category: AttachmentCategory) -> Extraction:
@@ -134,7 +135,24 @@ class MailRequestController:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         if not extraction.mails:
             raise ConflictError(f"Extraction {extraction_id} was not made from a mail")
-        return await self.extraction_controller.continue_extraction(extraction, self._compose_message(extraction.mails))
+        return await self.extraction_controller.continue_extraction(
+            extraction, self._compose_message(extraction.mails, extraction.sales_answers)
+        )
+
+    # Missing details answered by the salesperson (e.g. the sizes after a call): the run goes on as with a further customer mail.
+    async def answer(self, extraction_id: str, answers: list[SalesAnswer]) -> Extraction:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        given = [answer for answer in answers if answer.value.strip()]
+        if not given:
+            raise ConflictError("No answer given")
+        keys = {answer.key for answer in given}
+        sales_answers = [*(answer for answer in extraction.sales_answers if answer.key not in keys), *given]
+        extraction = extraction.model_copy(update={"sales_answers": sales_answers})
+        if extraction.mails:
+            message = self._compose_message(extraction.mails, sales_answers)
+        else:
+            message = extraction.message.split(SALES_ANSWERS_HEADING)[0].rstrip() + "\n\n" + _sales_answers_text(sales_answers)
+        return await self.extraction_controller.continue_extraction(extraction, message)
 
     async def get_attachment(self, extraction_id: str, attachment_id: str) -> tuple[ReceivedAttachment, bytes]:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -282,7 +300,7 @@ class MailRequestController:
 
     # The message the details are read from: every mail with its sender, subject and text, followed by the readable text of its request
     # and product attachments.
-    def _compose_message(self, mails: list[ReceivedMail]) -> str:
+    def _compose_message(self, mails: list[ReceivedMail], sales_answers: list[SalesAnswer] | None = None) -> str:
         parts = []
         for index, mail in enumerate(mails):
             heading = "Anfrage des Kunden" if index == 0 else "Weitere Mail des Kunden"
@@ -306,6 +324,8 @@ class MailRequestController:
                     text = text[:MAX_ATTACHMENT_CHARS] + "\n[… gekürzt]"
                 lines += ["", f"--- Anhang «{attachment.file_name}» ({CATEGORY_LABELS[attachment.category]}) ---", text]
             parts.append("\n".join(lines).strip())
+        if sales_answers:
+            parts.append(_sales_answers_text(sales_answers))
         return "\n\n".join(parts)
 
     def _is_own(self, email: str) -> bool:
@@ -317,3 +337,12 @@ class MailRequestController:
     @staticmethod
     def _mails_of(extraction: Extraction) -> list[ReceivedMail]:
         return list(extraction.mails)
+
+
+SALES_ANSWERS_HEADING = "=== Angaben des Verkaufs"
+
+
+def _sales_answers_text(answers: list[SalesAnswer]) -> str:
+    lines = [f"{SALES_ANSWERS_HEADING} (vom Kunden telefonisch oder mündlich erhalten, gelten wie eine Antwort des Kunden) ==="]
+    lines += [f"{answer.label}: {answer.value.strip()}" for answer in answers]
+    return "\n".join(lines)

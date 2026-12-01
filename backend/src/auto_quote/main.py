@@ -47,6 +47,7 @@ from auto_quote.routes.price_list import create_price_list_router
 from auto_quote.routes.quote_calculation import create_quote_calculation_router
 from auto_quote.routes.quote_draft import create_quote_draft_router
 from auto_quote.routes.supplier_article import create_supplier_article_router
+from auto_quote.routes.translation import create_translation_router
 from auto_quote.server import create_app
 
 
@@ -87,6 +88,8 @@ price_list_controller = PriceListController(
     product_database=product_database,
     source_folder=Path(os.getenv("PRICE_LISTS_FOLDER") or DATA_FOLDER / "price_lists" / "Lieferanten"),
     data_file=PRICE_LIST_DATA_FILE,
+    # The online shop controller is made below; the rates are read when a price is calculated.
+    exchange_rates=lambda: onlineshop_controller.get_config().exchange_rates,
 )
 # The online shop export (articles, variants, print techniques with prices); outside the repository because it holds purchase prices.
 onlineshop_export_folder = os.getenv("ONLINESHOP_EXPORT_FOLDER")
@@ -221,6 +224,7 @@ quote_draft_controller = QuoteDraftController(
     supplier_article_controller=supplier_article_controller,
 )
 app.include_router(create_quote_draft_router(quote_draft_controller=quote_draft_controller, auth_provider=auth_provider))
+app.include_router(create_translation_router(translation_controller=translation_controller, auth_provider=auth_provider))
 # "Ins enventa übernehmen": a folder per handover for the RPA robot; it holds purchase prices, so it lies outside the repository.
 erp_handover_controller = ErpHandoverController(
     extraction_database=extraction_database,

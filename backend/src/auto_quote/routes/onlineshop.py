@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from auto_quote.auth.auth_provider import AuthProvider, User
 from auto_quote.controllers.onlineshop import OnlineshopController
 from auto_quote.errors import NotFoundError
-from auto_quote.onlineshop.models import ShopImportResult
+from auto_quote.onlineshop.models import ExchangeRates, ShopImportResult
 from auto_quote.onlineshop.search import ShopArticleOptions, ShopSearchResult
 from auto_quote.routes.paths import ApiPaths
 
@@ -14,6 +14,7 @@ ONLINESHOP_IMPORT = f"{ApiPaths.API}/onlineshop/import"
 ONLINESHOP_SEARCH = f"{ApiPaths.API}/onlineshop/search"
 ONLINESHOP_SIMILAR = f"{ApiPaths.API}/onlineshop/articles/{{product_reference}}/similar"
 ONLINESHOP_ARTICLE_OPTIONS = f"{ApiPaths.API}/onlineshop/articles/{{product_reference}}/options"
+EXCHANGE_RATES = f"{ApiPaths.API}/exchange-rates"
 MAX_RESULTS = 50
 
 
@@ -25,6 +26,15 @@ def create_onlineshop_router(onlineshop_controller: OnlineshopController, auth_p
     @router.post(ONLINESHOP_IMPORT)
     async def import_onlineshop(user: CurrentUser) -> ShopImportResult:
         return await onlineshop_controller.import_shop()
+
+    # The exchange rates of bb's CFO (CHF per unit), editable in the admin.
+    @router.get(EXCHANGE_RATES)
+    async def get_exchange_rates(user: CurrentUser) -> ExchangeRates:
+        return ExchangeRates(rates=onlineshop_controller.get_config().exchange_rates)
+
+    @router.put(EXCHANGE_RATES)
+    async def set_exchange_rates(rates: ExchangeRates, user: CurrentUser) -> ExchangeRates:
+        return onlineshop_controller.set_exchange_rates(rates)
 
     # Shop articles matching the words or the article number, with the shop price for the quantity.
     @router.get(ONLINESHOP_SEARCH)

@@ -10,8 +10,9 @@ import { InboxPanel } from "@/components/offer/inbox-panel";
 import { PipelinePanel } from "@/components/offer/pipeline-panel";
 import { PositionCard } from "@/components/offer/position-card";
 import { ReviewPanel, openReviewItems } from "@/components/offer/review-panel";
-import { SourceDialog } from "@/components/offer/source-dialog";
+import { SourceDialog, SourceTabKeys } from "@/components/offer/source-dialog";
 import { TotalBar } from "@/components/offer/total-bar";
+import { TranslationPanel } from "@/components/offer/translation-panel";
 import { ErpHandoverDialog } from "@/components/offer/erp-handover-dialog";
 import { useQuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 import { PositionSources } from "@/services/quote-draft";
@@ -178,6 +179,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                                     />
                                 ))}
                             {hasQuote && <ClosingSection workspace={workspace} />}
+                            {hasQuote && <TranslationPanel workspace={workspace} />}
                             {hasQuote && <TotalBar workspace={workspace} />}
                         </>
                     )}
@@ -189,7 +191,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                     title={t("offer.positions.add")}
                     extractionId={workspace.extraction.id}
                     mails={workspace.extraction.mails ?? []}
-                    initialSource={PositionSources.SHOP}
+                    initialTab={SourceTabKeys.SHOP}
                     initialQuantity={quantityHint}
                     onClose={() => setIsAdding(false)}
                     onPickArticle={(source, result, quantity) => {

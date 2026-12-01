@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { CatalogueSourcesPanel } from "@/components/admin/catalogue-sources-panel";
 import { DocumentIndexPanel } from "@/components/admin/document-index-panel";
+import { ExchangeRatesPanel } from "@/components/admin/exchange-rates-panel";
 import { ProductDialog } from "@/components/admin/product-dialog";
 import { ProductsTable } from "@/components/admin/products-table";
 import { Button } from "@/components/ui/button";
@@ -56,6 +57,7 @@ export const DocumentsEditor: FunctionComponent = () => {
                 <>
                     <AdminPageHeader sectionLabel={t("admin.articles.sectionLabel")} title={t("admin.articles.title")} description={t("admin.articles.description")} />
                     <CatalogueSourcesPanel onImported={reload} />
+                    <ExchangeRatesPanel />
                     <ProductsTable
                         products={products}
                         onSelectProduct={handleSelectProduct}

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 
 from auto_quote.auth.auth_provider import AuthProvider, User
 from auto_quote.controllers.mail_request import EML_MEDIA_TYPE, MailRequestController
-from auto_quote.models.extraction import Extraction, ReplyLanguage
+from auto_quote.models.extraction import Extraction, ReplyLanguage, SalesAnswersInput
 from auto_quote.models.received_mail import AttachmentUpdate
 from auto_quote.routes.paths import ApiPaths
 
@@ -30,6 +30,11 @@ def create_mail_request_router(mail_request_controller: MailRequestController, a
     @router.post(ApiPaths.EXTRACTION_REEXTRACT)
     async def reextract(extraction_id: str, user: CurrentUser) -> Extraction:
         return await mail_request_controller.reextract(extraction_id)
+
+    # Missing details answered by the salesperson, e.g. after a call to the customer.
+    @router.post(ApiPaths.EXTRACTION_SALES_ANSWERS)
+    async def answer(extraction_id: str, answers_input: SalesAnswersInput, user: CurrentUser) -> Extraction:
+        return await mail_request_controller.answer(extraction_id, answers_input.answers)
 
     @router.patch(ApiPaths.EXTRACTION_ATTACHMENT)
     async def update_attachment(

@@ -20,6 +20,10 @@ class SupplierCost(BaseModel):
     per_piece: bool
     # A per-piece cost with tiers is one entry per tier; the tier reached by the quantity counts.
     from_quantity: float = Field(default=0, ge=0)
+    # Per carton (e.g. «Etiketten/Handling 0.40 € je Karton»): the number of cartons follows from the article's pieces_per_carton.
+    per_carton: bool = False
+    # False when the offer excludes the cost from its reseller discount (e.g. freight «nicht rabattierbar»).
+    discountable: bool = True
 
 
 class SupplierArticleData(BaseModel):
@@ -37,6 +41,10 @@ class SupplierArticleData(BaseModel):
     price_tiers: list[SupplierPriceTier] = []
     costs: list[SupplierCost] = []
     min_quantity: float | None = None
+    # Reseller discount the offer grants on its prices (e.g. «Wiederverkäuferrabatt 29 %»); the prices above stay as shown.
+    discount_percent: float = Field(default=0, ge=0, lt=100)
+    # Packing unit, for costs per carton.
+    pieces_per_carton: float | None = None
     delivery_time: str = ""
     # What the model could not read or is unsure about, shown to the salesperson.
     notes: str = ""

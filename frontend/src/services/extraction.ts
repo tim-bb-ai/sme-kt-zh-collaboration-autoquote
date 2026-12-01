@@ -103,6 +103,12 @@ export interface QuoteAdjustment extends QuoteAdjustmentInput {
     create_timestamp: number;
 }
 
+export interface SalesAnswer {
+    key: string;
+    label: string;
+    value: string;
+}
+
 // The top-level quote and follow-up are those of the first run; each adjustment keeps the ones it produced.
 export interface Extraction extends ExtractionInput {
     id: string;
@@ -113,6 +119,8 @@ export interface Extraction extends ExtractionInput {
     adjustments: QuoteAdjustment[];
     // The customer mails of a run started from a mail (see services/quote-draft.ts); empty for pasted text.
     mails?: ReceivedMail[];
+    // Missing details the salesperson answered himself (e.g. after a call to the customer).
+    sales_answers?: SalesAnswer[];
     draft?: QuoteDraft | null;
     create_timestamp: number;
     update_timestamp: number;
