@@ -3,7 +3,7 @@ import type { FunctionComponent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, SlidersHorizontal, Trash2 } from "lucide-react";
 import { cn } from "cn";
-import { ActionButton, MarginField, NumberField, SelectField, TextField, formatChf, marginClassName, marginPercent, priceForMargin } from "@/components/offer/fields";
+import { ActionButton, formatChf, marginClassName, MarginField, marginPercent, NumberField, priceForMargin, SelectField, ShopWarning, TextField } from "@/components/offer/fields";
 import { FinishingFields, finishingCodesOf, finishingValues, useArticleOptions } from "@/components/offer/finishing-fields";
 import { PositionConfigurator } from "@/components/offer/position-configurator";
 import { SourceDialog, SourceTabs, tabOfSource } from "@/components/offer/source-dialog";
@@ -58,6 +58,7 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                     <span className="rounded bg-bb-gelb-50 px-1.5 py-0.5 text-xs">{t(`offer.positions.sources.${position.source}`)}</span>
                 )}
                 {position.note !== "" && <span className="order-last w-full text-xs text-muted-foreground">{position.note}</span>}
+                {position.warning !== "" && <ShopWarning text={position.warning} />}
                 <div className="ml-auto flex items-center gap-0.5">
                     <IconButton title={t("offer.positions.moveUp")} disabled={isFirst} onClick={() => void workspace.movePosition(position.id, -1)}>
                         <ArrowUp />
@@ -137,9 +138,9 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                         ) : (
                             <>
                                 <span className={cn("size-2 rounded-full", difference! < 0 ? "bg-bb-rot" : "bg-bb-gruen")} />
-                                {difference! < 0
-                                    ? t("offer.positions.belowFormula", { amount: formatChf(-difference!) })
-                                    : t("offer.positions.aboveFormula", { amount: formatChf(difference!) })}
+                                {t(`offer.positions.${difference! < 0 ? "below" : "above"}${position.source === PositionSources.SHOP ? "Shop" : "Formula"}`, {
+                                    amount: formatChf(Math.abs(difference!)),
+                                })}
                             </>
                         )}
                     </p>

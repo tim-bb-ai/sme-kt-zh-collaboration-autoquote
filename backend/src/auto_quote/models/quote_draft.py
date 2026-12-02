@@ -82,7 +82,13 @@ class ErpHeaderOptions(BaseModel):
     delivery_texts_1: list[str] = []
     delivery_texts_2: list[str] = []
     payment_terms: list[str] = []
+    # Fallback names for VK and ABW while the staff list has nobody in the areas below.
     staff: list[str] = []
+    # The choices for VK (sales rep) and ABW (handler): the people of these areas in bb's staff list (Tim, 02.12.2026).
+    sales_rep_areas: list[str] = ["Sales"]
+    handler_areas: list[str] = ["Order Processing"]
+    sales_reps: list[str] = []
+    handlers: list[str] = []
     # enventa's short signs of the people (Sachbearbeiter in the customer list, e.g. "QX") to their names, for ABW.
     staff_codes: dict[str, str] = {}
     default_delivery_text_1: str = ""
@@ -102,6 +108,9 @@ class PkonfigArticle(BaseModel):
     currency: str = "CHF"
     purchase_price: float = 0.0
     factors: dict[str, float] = {}
+    # Takes the LF of the position's article (for shop articles VP ÷ EK of the shop export) instead of factors["LF"], which then
+    # only counts for positions without an article row (Tim, 02.12.2026).
+    article_lf: bool = False
     note: str = ""
 
 
@@ -135,6 +144,8 @@ class DraftPosition(BaseModel):
     image: str = ""
     # Where the position or a value of it comes from, shown to the salesperson, e.g. "Onlineshop, Live-Preis".
     note: str = ""
+    # What the shop would not sell like this, e.g. a quantity below the minimum of a print technique (Tim, 02.12.2026: warn).
+    warning: str = ""
     # A closing line (ancillary costs, postage; see QuoteTemplate.closing_line_prefixes), shown as a short row after the positions.
     closing: bool = False
     # Rows of the P-Konfig the salesperson changed or added (Tim, 01.12.2026: every field editable); they go into the calculation and,
@@ -236,6 +247,8 @@ class QuoteDraft(BaseModel):
             salutation=customer.salutation,
             number=self.number,
             address=[line.strip() for line in address if line and line.strip()],
+            payment_terms=self.header.payment_terms.strip(),
+            delivery_texts=[text.strip() for text in (self.header.delivery_text_1, self.header.delivery_text_2) if text.strip()],
         )
 
 

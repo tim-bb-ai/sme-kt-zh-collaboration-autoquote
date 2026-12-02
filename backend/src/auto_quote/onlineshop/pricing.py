@@ -37,6 +37,8 @@ class ShopPricing:
     # False when a purchase price is in a currency without exchange rate: the margin cannot be shown then.
     cost_complete: bool
     notes: list[str] = field(default_factory=list)
+    # Quantities the shop does not sell (minimum quantity of the article or of a print technique); shown as a warning (Tim, 02.12.2026).
+    warnings: list[str] = field(default_factory=list)
 
 
 def price_configuration(
@@ -50,6 +52,7 @@ def price_configuration(
 ) -> ShopPricing:
     quantity_decimal = decimal(quantity) if quantity > 0 else Decimal(1)
     notes: list[str] = []
+    warnings: list[str] = []
     cost_complete = True
 
     converted: set[str] = set()
@@ -62,6 +65,7 @@ def price_configuration(
     minimum = sales_tiers[0].from_quantity if sales_tiers else 0
     if quantity < minimum:
         notes.append(f"Mindestmenge im Shop {minimum:g} Stk., Preis der ersten Staffel")
+        warnings.append(f"Artikel im Shop erst ab {minimum:g} Stk. bestellbar")
     purchase, complete = _purchase_in_chf(article_purchase, config)
     cost_complete &= complete
     components = [
@@ -90,6 +94,7 @@ def price_configuration(
         position_index = _find_position(positions, code, used)
         if technique is None or position_index is None:
             notes.append(f"Veredelung {code} gibt es für diesen Artikel im Shop nicht; nicht eingerechnet")
+            warnings.append(f"Veredelung {number} ({code}) gibt es für diesen Artikel im Shop nicht")
             continue
         used.add(position_index)
         position = positions[position_index]
@@ -97,20 +102,23 @@ def price_configuration(
         live_technique = live.techniques.get(code) if live is not None else None
         if live_technique is not None:
             print_tier = tier_for(live_technique.tiers, quantity)
-            if live_technique.tiers and quantity < live_technique.tiers[0].from_quantity:
-                notes.append(
-                    f"{technique.label}: im Shop erst ab {live_technique.tiers[0].from_quantity:g} Stk. bestellbar, Preis der ersten Staffel"
-                )
+            technique_minimum = live_technique.tiers[0].from_quantity if live_technique.tiers else 0
         else:
+            technique_minimum = technique.sales_tiers[0].from_quantity if technique.sales_tiers else 0
             if live is not None and live.techniques:
                 notes.append(f"{technique.label}: im Shop für diese Variante nicht angeboten, Exportpreis")
             print_tier = _current_sales_tier(
                 tier_for(technique.sales_tiers, quantity), technique_purchase, config, converted, config.finishing_markup
             )
+        if quantity < technique_minimum:
+            notes.append(f"{technique.label}: im Shop erst ab {technique_minimum:g} Stk. bestellbar, Preis der ersten Staffel")
+            warnings.append(f"Veredelung {number} ({technique.label}) im Shop erst ab {technique_minimum:g} Stk. bestellbar")
         print_purchase, complete = _purchase_in_chf(technique_purchase, config)
         technique_source = LIVE_SOURCE if live_technique is not None else EXPORT_SOURCE
         cost_complete &= complete
         base = 10 + 10 * number
+        # Each finishing position has its own Nebenkosten rows, named after it, so the costs of each stay apart (Tim, 02.12.2026).
+        finishing_name = f"Veredelung {number}: {technique.label} ({_position_label(position.position)})"
         components.append(
             CalculationComponent(
                 position=base,
@@ -133,26 +141,25 @@ def price_configuration(
             if live_technique is not None
             else _current_sales(technique.setup_sales, setup_purchase_tier, config, converted, config.finishing_markup)
         )
-        if setup_sales:
-            setup_purchase, complete = _purchase_in_chf(setup_purchase_tier, config)
-            cost_complete &= complete
-            components.append(
-                CalculationComponent(
-                    position=base + 1,
-                    reference=f"{code}_setup",
-                    label=SETUP_LABEL,
-                    group=ComponentGroup.ANCILLARY,
-                    supplier=code.split("_")[0],
-                    supplier_name=technique.supplier,
-                    purchase_price=setup_purchase,
-                    sales_price=setup_sales,
-                    flat=True,
-                    source=technique_source,
-                    note=f"einmalig CHF {setup_sales:.2f} pro Position",
-                    **_purchase_display(setup_purchase_tier, config),
-                )
+        setup_purchase, complete = _purchase_in_chf(setup_purchase_tier, config)
+        cost_complete &= complete
+        components.append(
+            CalculationComponent(
+                position=base + 1,
+                reference=f"{code}_setup",
+                label=f"{SETUP_LABEL} {finishing_name}",
+                group=ComponentGroup.ANCILLARY,
+                supplier=code.split("_")[0],
+                supplier_name=technique.supplier,
+                purchase_price=setup_purchase,
+                sales_price=setup_sales,
+                flat=True,
+                source=technique_source,
+                note=f"einmalig CHF {setup_sales:.2f} pro Position" if setup_sales else "im Shop inklusive",
+                **_purchase_display(setup_purchase_tier, config),
             )
-            total += decimal(setup_sales)
+        )
+        total += decimal(setup_sales)
         handling_sales = (
             round_cent(decimal(live_technique.handling))
             if live_technique is not None
@@ -166,7 +173,7 @@ def price_configuration(
                 CalculationComponent(
                     position=base + 2,
                     reference=f"{code}_handling",
-                    label=HANDLING_LABEL,
+                    label=f"{HANDLING_LABEL} {finishing_name}",
                     group=ComponentGroup.ANCILLARY,
                     supplier=code.split("_")[0],
                     supplier_name=technique.supplier,
@@ -210,6 +217,7 @@ def price_configuration(
         components=components,
         cost_complete=cost_complete,
         notes=notes,
+        warnings=warnings,
     )
 
 

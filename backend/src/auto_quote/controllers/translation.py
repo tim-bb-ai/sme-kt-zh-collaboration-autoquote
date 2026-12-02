@@ -61,6 +61,8 @@ class TranslationController:
                 "contact": translations.get(quote.contact, quote.contact),
                 # In the address only the contact person changes (Herr/Frau); company, street and place stay as they are.
                 "address": [translations.get(line, line) if line == quote.contact else line for line in quote.address],
+                "payment_terms": translations.get(quote.payment_terms, quote.payment_terms),
+                "delivery_texts": [translations.get(text, text) for text in quote.delivery_texts],
                 "lines": [
                     line.model_copy(
                         update={
@@ -152,7 +154,7 @@ def mail_language(extraction: Extraction) -> QuoteLanguage:
 
 
 def _quote_texts(quote: Quote) -> list[str]:
-    texts = [quote.title, quote.salutation, quote.contact]
+    texts = [quote.title, quote.salutation, quote.contact, quote.payment_terms, *quote.delivery_texts]
     for line in quote.lines:
         texts += [line.description, line.details]
     return [text for text in texts if text and text.strip()]

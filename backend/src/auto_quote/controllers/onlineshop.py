@@ -212,6 +212,11 @@ class OnlineshopController:
         pricing = self._price(product_reference, quantity, finishing, finishing_sides, details)
         return pricing.unit_price if pricing is not None else None
 
+    # What the shop would not sell like this (minimum quantities, unknown finishing), for a warning on the position.
+    def warnings(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str = "") -> list[str]:
+        pricing = self._price(product_reference, quantity, finishing, finishing_sides, details)
+        return pricing.warnings if pricing is not None else []
+
     def calculate(
         self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str = ""
     ) -> ShopLineCalculation | None:

@@ -14,7 +14,7 @@ from reportlab.pdfgen.canvas import Canvas
 
 from auto_quote.documents.renderer.quote_renderer import QuoteRenderer
 from auto_quote.models.quote import Quote, QuoteLanguage, QuoteLine
-from auto_quote.models.quote_template import QuoteTemplate, TemplateTextSizes
+from auto_quote.models.quote_template import QuoteTemplate, TemplateInfoBlock, TemplateInfoField, TemplateTextSizes
 
 
 REGULAR_FONT = "QuoteTemplateRegular"
@@ -184,7 +184,7 @@ class TemplateQuoteRenderer(QuoteRenderer):
         )
         page.texts.append(_Text(date_text, layout.left, layout.date_top))
         self._add_title(page, quote, layout.title_top)
-        page.texts += self._info_block()
+        page.texts += self._info_block(quote)
         if layout.info_rule_top is not None:
             page.rules.append(_Rule(layout.info_rule_top, layout.rule_left, layout.rule_right))
         if quote.salutation:
@@ -193,27 +193,39 @@ class TemplateQuoteRenderer(QuoteRenderer):
             page.texts.append(_Text(line, layout.left, layout.intro_top + index * layout.intro_line_height))
         self._add_table_header(page, layout.table_header_top)
 
+        # Rows never split. The last article row, the closing rows after it (Nebenkosten, Porto) and the texts below the table stay
+        # together, so a new page does not start with a lone closing row or with the conditions alone (Tim, 02.12.2026).
+        rows = [(self._row(quote_line), self._row_gap(quote_line)) for quote_line in quote.lines]
+        keep_from = self._last_article_index(quote.lines)
+        last_page_top = layout.next_page_table_header_top + layout.first_row_gap
         y = layout.table_header_top + layout.first_row_gap
         last_y = layout.table_header_top
-        for quote_line in quote.lines:
-            row = self._row(quote_line)
+        for index, (row, row_gap) in enumerate(rows):
             row_height = max(text.y for text in row)
+            if index == keep_from and index > 0:
+                needed = self._end_height(rows[index:])
+                if y + needed > layout.content_bottom and last_page_top + needed <= layout.content_bottom:
+                    page = self._next_page(quote, with_table_header=True)
+                    pages.append(page)
+                    y = last_page_top
             if y + row_height > layout.content_bottom:
                 page = self._next_page(quote, with_table_header=True)
                 pages.append(page)
-                y = layout.next_page_table_header_top + layout.first_row_gap
+                y = last_page_top
             for text in row:
                 page.texts.append(_Text(text.text, text.x, y + text.y, align=text.align))
             last_y = y + row_height
-            y = last_y + layout.row_gap + (layout.details_row_extra_gap if quote_line.details else 0)
+            y = last_y + row_gap
 
-        for block, gap, is_tail in ((self._notice(), layout.notice_gap, False), (self._tail(), layout.conditions_gap, True)):
-            if not block:
-                continue
+        # The notice and the conditions go to the next page together when they do not both fit below the last row.
+        end_blocks = self._end_blocks()
+        end_height = sum(gap + max(text.y for text in block) for block, gap, _ in end_blocks)
+        together = last_y + end_height > layout.content_bottom and layout.next_page_table_header_top + end_height <= layout.content_bottom
+        for position, (block, gap, is_tail) in enumerate(end_blocks):
             block_height = max(text.y for text in block)
             rule_space = layout.conditions_rule_offset if is_tail and layout.conditions_rule_offset is not None else 0
             top = last_y + gap
-            if top + block_height > layout.content_bottom:
+            if (together and position == 0) or top + block_height > layout.content_bottom:
                 page = self._next_page(quote, with_table_header=False)
                 pages.append(page)
                 top = layout.next_page_table_header_top + rule_space
@@ -222,6 +234,29 @@ class TemplateQuoteRenderer(QuoteRenderer):
             page.texts += [_Text(text.text, text.x, top + text.y, align=text.align, medium=text.medium) for text in block]
             last_y = top + block_height
         return pages
+
+    def _row_gap(self, quote_line: QuoteLine) -> float:
+        return self.layout.row_gap + (self.layout.details_row_extra_gap if quote_line.details else 0)
+
+    # The last row that is not a closing row (template.closing_line_prefixes); None without rows.
+    def _last_article_index(self, lines: list[QuoteLine]) -> int | None:
+        prefixes = [prefix for prefix in self.template.closing_line_prefixes if prefix]
+        indexes = [index for index, line in enumerate(lines) if not (line.product_reference or "").startswith(tuple(prefixes))]
+        return indexes[-1] if indexes else (0 if lines else None)
+
+    def _end_blocks(self) -> list[tuple[list[_Text], float, bool]]:
+        blocks = ((self._notice(), self.layout.notice_gap, False), (self._tail(), self.layout.conditions_gap, True))
+        return [block for block in blocks if block[0]]
+
+    # Height from the first baseline of the given rows to the end of the texts below the table.
+    def _end_height(self, rows: list[tuple[list[_Text], float]]) -> float:
+        y, last_y = 0.0, 0.0
+        for row, row_gap in rows:
+            last_y = y + max(text.y for text in row)
+            y = last_y + row_gap
+        for block, gap, _ in self._end_blocks():
+            last_y += gap + max(text.y for text in block)
+        return last_y
 
     def _title(self, quote: Quote) -> str:
         return self.template.title_format.format(number=quote.number, title=quote.title)
@@ -240,10 +275,11 @@ class TemplateQuoteRenderer(QuoteRenderer):
         return page
 
     # Left: label at the margin and its lines right-aligned; right: label, and its lines right-aligned at the page margin.
-    def _info_block(self) -> list[_Text]:
+    def _info_block(self, quote: Quote) -> list[_Text]:
         layout = self.layout
+        blocks = [(block.label, _info_lines(block, quote)) for block in self.template.info_left]
         line_count = max(
-            sum(len(block.lines) for block in self.template.info_left),
+            sum(len(lines) for _, lines in blocks),
             len(self.template.info_right.lines) if self.template.info_right else 0,
         )
         heights = layout.info_line_heights or [layout.line_height]
@@ -253,9 +289,9 @@ class TemplateQuoteRenderer(QuoteRenderer):
 
         texts = []
         line_index = 0
-        for block in self.template.info_left:
-            texts.append(_Text(block.label, layout.left, line_ys[line_index]))
-            for line in block.lines:
+        for label, lines in blocks:
+            texts.append(_Text(label, layout.left, line_ys[line_index]))
+            for line in lines:
                 texts.append(_Text(line, layout.info_value_right, line_ys[line_index], align="right"))
                 line_index += 1
         if self.template.info_right:
@@ -359,6 +395,14 @@ class TemplateQuoteRenderer(QuoteRenderer):
             width = setter.width(text.text, text.large)
             x -= width if text.align == "right" else width / 2
         setter.draw(canvas, text.text, x, PAGE_HEIGHT - text.y * mm, text.large)
+
+
+def _info_lines(block: TemplateInfoBlock, quote: Quote) -> list[str]:
+    if block.field == TemplateInfoField.PAYMENT_TERMS and quote.payment_terms:
+        return [quote.payment_terms]
+    if block.field == TemplateInfoField.DELIVERY_TEXTS and quote.delivery_texts:
+        return quote.delivery_texts
+    return block.lines
 
 
 def _read_metrics(template_folder: Path, metrics_file: str | None) -> dict | None:

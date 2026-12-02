@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, TriangleAlert } from "lucide-react";
 import type { FunctionComponent, KeyboardEvent, ReactNode, RefObject, TextareaHTMLAttributes } from "react";
 import { cn } from "cn";
 
@@ -309,27 +309,68 @@ export const ActionButton: FunctionComponent<{
     </button>
 );
 
-// A field picked from a list or typed in by hand, as the enventa header fields (Liefertext, Zahlung, VK): the arrow opens the whole
-// list, a typed text is kept as it is. Saves on picking, on leaving the field and on Enter; Escape restores the saved value.
+// A field picked from a list or typed in by hand, as the enventa header fields (Liefertext, Zahlung, VK, ABW): the arrow opens the
+// whole list; typing shows the entries that contain every typed word, the closest first (Tim, 02.12.2026: «wie überall direkt das
+// naheliegendste vorschlagen»). Arrow keys move through the list, Enter takes the marked entry. Saves on picking, on leaving the field
+// and on Enter; Escape restores the saved value. With onlyOptions a typed text that is no entry becomes the closest entry on leaving
+// the field, or the saved value when nothing matches.
 export const ComboField: FunctionComponent<{
     value: string;
     options: string[];
     onCommit: (value: string) => void;
     label?: string;
     chooseLabel: string;
+    // Further text an entry is found by, e.g. enventa's short sign of a person.
+    aliases?: Record<string, string>;
+    onlyOptions?: boolean;
     className?: string;
     inputClassName?: string;
-}> = ({ value, options, onCommit, label, chooseLabel, className, inputClassName }) => {
+}> = ({ value, options, onCommit, label, chooseLabel, aliases, onlyOptions = false, className, inputClassName }) => {
     const [text, setText] = useState(value);
     const [isOpen, setIsOpen] = useState(false);
+    // The typed text the list is filtered by; null shows the whole list (opened by the arrow).
+    const [filter, setFilter] = useState<string | null>(null);
+    const [marked, setMarked] = useState(0);
+    const listRef = useRef<HTMLUListElement>(null);
+    // The latest text and the last saved value, also for the blur that follows Enter in the same event.
+    const textRef = useRef(value);
+    const savedRef = useRef(value);
 
-    useEffect(() => setText(value), [value]);
+    useEffect(() => {
+        setText(value);
+        textRef.current = value;
+        savedRef.current = value;
+    }, [value]);
+
+    const shown = filter === null ? options : closestOptions(options, filter, aliases);
+
+    useEffect(() => {
+        listRef.current?.children[marked]?.scrollIntoView({ block: "nearest" });
+    }, [marked, isOpen]);
 
     const commit = (next: string) => {
         setText(next);
-        if (next !== value) {
+        textRef.current = next;
+        setIsOpen(false);
+        setFilter(null);
+        if (next !== savedRef.current) {
+            savedRef.current = next;
             onCommit(next);
         }
+    };
+    // The text as it is saved when the field is left without picking.
+    const settled = (typed: string): string => {
+        const trimmed = typed.trim();
+        if (!onlyOptions || trimmed === "") {
+            return typed;
+        }
+        const exact = options.find((option) => option.toLocaleLowerCase() === trimmed.toLocaleLowerCase());
+        return exact ?? closestOptions(options, trimmed, aliases).at(0) ?? value;
+    };
+    const open = (all: boolean) => {
+        setFilter(all ? null : text);
+        setMarked(all ? Math.max(0, options.indexOf(text)) : 0);
+        setIsOpen(true);
     };
 
     return (
@@ -340,18 +381,36 @@ export const ComboField: FunctionComponent<{
                     value={text}
                     rows={1}
                     aria-label={label}
-                    onChange={(event) => setText(event.target.value.replace(LINE_BREAKS, " "))}
-                    onBlur={() => {
-                        setIsOpen(false);
-                        commit(text);
+                    onChange={(event) => {
+                        const typed = event.target.value.replace(LINE_BREAKS, " ");
+                        setText(typed);
+                        textRef.current = typed;
+                        setFilter(typed);
+                        setMarked(0);
+                        setIsOpen(true);
                     }}
+                    onBlur={() => commit(settled(textRef.current))}
                     onKeyDown={(event) => {
-                        if (event.key === "Enter") {
+                        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                             event.preventDefault();
+                            if (!isOpen) {
+                                open(text.trim() === "" || options.includes(text));
+                                return;
+                            }
+                            const step = event.key === "ArrowDown" ? 1 : -1;
+                            setMarked((index) => Math.min(Math.max(index + step, 0), Math.max(shown.length - 1, 0)));
+                        } else if (event.key === "Enter") {
+                            event.preventDefault();
+                            const picked = shown.at(marked);
+                            if (isOpen && picked !== undefined) {
+                                commit(picked);
+                            }
                             event.currentTarget.blur();
                         } else if (event.key === "Escape") {
                             setText(value);
+                            textRef.current = value;
                             setIsOpen(false);
+                            setFilter(null);
                         }
                     }}
                     className={cn("rounded-r-none", inputClassName)}
@@ -363,26 +422,25 @@ export const ComboField: FunctionComponent<{
                     disabled={options.length === 0}
                     // Keeps the focus in the text, so opening the list does not save it half typed.
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => setIsOpen((open) => !open)}
+                    onClick={() => (isOpen && filter === null ? setIsOpen(false) : open(true))}
                     className="flex w-8 shrink-0 cursor-pointer items-center justify-center rounded-r-md border border-l-0 border-input bg-white text-ink hover:bg-surface disabled:cursor-default disabled:opacity-40 [&_svg]:size-4"
                 >
                     <ChevronDown />
                 </button>
             </div>
-            {isOpen && (
-                <ul className="absolute top-full right-0 left-0 z-20 mt-1 max-h-72 overflow-y-auto rounded-md border border-border bg-white py-1 text-sm shadow-lg">
-                    {options.map((option) => (
+            {isOpen && shown.length > 0 && (
+                <ul ref={listRef} className="absolute top-full right-0 left-0 z-20 mt-1 max-h-72 overflow-y-auto rounded-md border border-border bg-white py-1 text-sm shadow-lg">
+                    {shown.map((option, index) => (
                         <li key={option}>
                             <button
                                 type="button"
                                 onMouseDown={(event) => event.preventDefault()}
-                                onClick={() => {
-                                    setIsOpen(false);
-                                    commit(option);
-                                }}
-                                className={cn("w-full cursor-pointer px-2.5 py-1.5 text-left hover:bg-surface", option === text && "font-semibold")}
+                                onMouseEnter={() => setMarked(index)}
+                                onClick={() => commit(option)}
+                                className={cn("w-full cursor-pointer px-2.5 py-1.5 text-left", index === marked && "bg-surface", option === value && "font-semibold")}
                             >
                                 {option}
+                                {aliases?.[option] !== undefined && <span className="ml-1.5 text-xs text-muted-foreground">{aliases[option]}</span>}
                             </button>
                         </li>
                     ))}
@@ -391,3 +449,42 @@ export const ComboField: FunctionComponent<{
         </div>
     );
 };
+
+const WORDS = /[\p{L}\p{N}]+/gu;
+
+// The entries that contain every typed word (also in their alias), closest first: equal to the text, starting with it, a word
+// starting with it, then the rest in list order. An empty text keeps the whole list.
+const closestOptions = (options: string[], typed: string, aliases?: Record<string, string>): string[] => {
+    const query = typed.trim().toLocaleLowerCase();
+    const words: string[] = query.match(WORDS) ?? [];
+    if (words.length === 0) {
+        return options;
+    }
+    const rank = (option: string): number => {
+        const name = option.toLocaleLowerCase();
+        const alias = (aliases?.[option] ?? "").toLocaleLowerCase();
+        if (name === query || alias === query) {
+            return 0;
+        }
+        if (name.startsWith(query) || alias.startsWith(query)) {
+            return 1;
+        }
+        return (name.match(WORDS) ?? []).some((word) => word.startsWith(words[0])) ? 2 : 3;
+    };
+    return options
+        .filter((option) => {
+            const haystack = `${option} ${aliases?.[option] ?? ""}`.toLocaleLowerCase();
+            return words.every((word) => haystack.includes(word));
+        })
+        .map((option, index) => ({ option, index, rank: rank(option) }))
+        .sort((a, b) => a.rank - b.rank || a.index - b.index)
+        .map(({ option }) => option);
+};
+
+// Quantities the shop does not sell like this (minimum quantity of the article or a print technique), Tim 02.12.2026: warn.
+export const ShopWarning: FunctionComponent<{ text: string }> = ({ text }) => (
+    <span className="order-last flex w-full items-start gap-1.5 rounded bg-bb-gelb-50 px-2 py-1 text-xs [&_svg]:mt-px [&_svg]:size-3.5 [&_svg]:shrink-0">
+        <TriangleAlert />
+        <span>{text.split("; ").join(" · ")}</span>
+    </span>
+);

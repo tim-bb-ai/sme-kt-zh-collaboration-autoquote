@@ -1,4 +1,5 @@
 from datetime import date
+from enum import StrEnum
 
 from loguru import logger
 from pydantic import BaseModel
@@ -40,9 +41,17 @@ class TemplateEmphasis(BaseModel):
     greeting_lines: list[int] = [1]
 
 
+class TemplateInfoField(StrEnum):
+    PAYMENT_TERMS = "payment_terms"
+    DELIVERY_TEXTS = "delivery_texts"
+
+
 class TemplateInfoBlock(BaseModel):
     label: str
+    # Printed when the quote has no value for the block's field (and always for a block without a field).
     lines: list[str]
+    # The quote's own value for this block (Quote.payment_terms, Quote.delivery_texts), as chosen in the header fields.
+    field: TemplateInfoField | None = None
 
 
 class TemplateColumns(BaseModel):
@@ -63,6 +72,8 @@ class TemplateNumbering(BaseModel):
     # The date and count of the last quote number are kept in this file, relative to the template folder; each day's count starts at start.
     counter_file: str = "quote_numbers.json"
     start: int = 1
+    # Put in front of the tool's numbers, so they never look like the numbers the ERP gives its own quotes (Tim, 02.12.2026).
+    prefix: str = ""
 
 
 class TemplateLayout(BaseModel):
@@ -217,4 +228,10 @@ class QuoteTemplate(BaseModel):
             logger.warning(f"The quote template has no {language} texts; the quote is printed with the {self.language} texts")
             return self
         update = translation.model_dump(exclude_none=True)
+        # Translated info blocks keep the field of the block at the same place.
+        if translation.info_left is not None:
+            update["info_left"] = [
+                {**block, "field": block.get("field") or (self.info_left[index].field if index < len(self.info_left) else None)}
+                for index, block in enumerate(update["info_left"])
+            ]
         return QuoteTemplate.model_validate({**self.model_dump(), **update, "language": language, "translations": {}})

@@ -232,7 +232,6 @@ quote_draft_controller = QuoteDraftController(
     translation_controller=translation_controller,
     supplier_article_controller=supplier_article_controller,
     header_options_file=DATA_FOLDER / "kopfdaten.json",
-    customer_directory=customer_directory,
     pkonfig_articles_file=DATA_FOLDER / "pkonfig_artikel.json",
     staff_directory=StaffDirectory(Path(os.getenv("STAFF_LIST_FOLDER") or DATA_FOLDER / "mitarbeitende")),
 )

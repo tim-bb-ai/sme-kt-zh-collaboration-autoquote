@@ -8,17 +8,18 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
     ActionButton,
     AutoTextarea,
+    formatChf,
+    formatQuantity,
     JOINED_BOX_CLASS_NAME,
     JOINED_FIELD_CLASS_NAME,
+    marginClassName,
     MarginField,
     NumberField,
     Panel,
     PanelLabel,
-    SelectField,
-    formatChf,
-    formatQuantity,
-    marginClassName,
     priceForMargin,
+    SelectField,
+    ShopWarning,
 } from "@/components/offer/fields";
 import { FinishingFields, finishingCodesOf, finishingValues, useArticleOptions } from "@/components/offer/finishing-fields";
 import { ComponentGroups } from "@/services/extraction";
@@ -130,7 +131,12 @@ interface RowContext {
     rates: Record<string, number>;
     articles: PkonfigArticle[];
     articleReference: string;
+    // LF of the position's article row (shop: VP ÷ EK of the export), for cost articles that take it; null without such a row.
+    articleLf: number | null;
 }
+
+const lfFor = (article: PkonfigArticle, context: RowContext, current: number): number =>
+    article.article_lf && context.articleLf !== null ? context.articleLf : (article.factors[SUPPLIER_FACTOR] ?? current);
 
 const articleReferenceOf = (article: PkonfigArticle, articleReference: string): string => article.reference.replace(ARTICLE_PLACEHOLDER, articleReference);
 const rateFor = (currency: string, rates: Record<string, number>, current: number): number => (currency === CHF ? 1 : (rates[currency] ?? current));
@@ -203,7 +209,7 @@ const editedRow = (component: CalculationComponent, field: RowField, value: RowV
                 values.flat = article.flat;
                 values.currency = article.currency;
                 values.rate = rateFor(article.currency, context.rates, values.rate);
-                values.factor = article.factors[SUPPLIER_FACTOR] ?? values.factor;
+                values.factor = lfFor(article, context, values.factor);
                 values.articleFactor = article.factors[ARTICLE_FACTOR] ?? values.articleFactor;
                 values.importQuota = article.factors[IMPORT_QUOTA] ?? values.importQuota;
                 given = null;
@@ -259,7 +265,7 @@ const newRow = (article: PkonfigArticle | null, position: number, label: string,
         flat: article?.flat ?? true,
         factors: {
             [RATE_FACTOR]: rate,
-            [SUPPLIER_FACTOR]: article?.factors[SUPPLIER_FACTOR] ?? 1,
+            [SUPPLIER_FACTOR]: article !== null ? lfFor(article, context, 1) : 1,
             [ARTICLE_FACTOR]: article?.factors[ARTICLE_FACTOR] ?? 1,
             [IMPORT_QUOTA]: article?.factors[IMPORT_QUOTA] ?? 1,
         },
@@ -384,7 +390,14 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
         details !== position.details ||
         appliedManual !== position.manual_price;
 
-    const rowContext: RowContext = { orderQuantity: quantity, rates, articles: costArticles, articleReference: position.product_reference ?? "" };
+    const articleRow = calculation?.components.find((component) => component.group === ComponentGroups.ARTICLE && !component.manual);
+    const rowContext: RowContext = {
+        orderQuantity: quantity,
+        rates,
+        articles: costArticles,
+        articleReference: position.product_reference ?? "",
+        articleLf: articleRow !== undefined ? Math.round(supplierFactorOf(articleRow) * 10000) / 10000 : null,
+    };
     const saveRow = (row: CalculationComponent) =>
         setEdits((current) => (current.some((edit) => edit.key === row.key) ? current.map((edit) => (edit.key === row.key ? row : edit)) : [...current, row]));
     const changeRow = (component: CalculationComponent, field: RowField, value: RowValue) => saveRow(editedRow(component, field, value, rowContext));
@@ -607,7 +620,13 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                             inputClassName="text-base font-semibold"
                                         />
                                     </PriceOption>
-                                    <PriceDifference manualPrice={appliedManual} formulaPrice={formulaPrice} manualMargin={manualMargin} formulaMargin={formulaMargin} />
+                                    <PriceDifference
+                                        manualPrice={appliedManual}
+                                        formulaPrice={formulaPrice}
+                                        manualMargin={manualMargin}
+                                        formulaMargin={formulaMargin}
+                                        isShop={position.source === PositionSources.SHOP}
+                                    />
                                     <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border pt-3">
                                         <Metric label={t("offer.configurator.marginPercent")}>
                                             {/* A typed margin sets the manual price (Tim, 01.12.2026). */}
@@ -630,6 +649,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                         <Metric label={t("offer.configurator.earnings")}>{cost !== null && price !== null ? formatChf((price - cost) * quantity) : "–"}</Metric>
                                     </div>
                                 </Panel>
+                                {configuration.position.warning !== "" && <ShopWarning text={configuration.position.warning} />}
                                 <MasterData article={configuration.article} calculation={calculation} />
                                 {configuration.article !== null && configuration.article.supplier_note !== "" && (
                                     <section className="rounded-lg bg-bb-lachs-25 p-4 text-sm">
@@ -1166,12 +1186,14 @@ const PriceOption: FunctionComponent<{ isSelected: boolean; onSelect: () => void
     </div>
 );
 
-const PriceDifference: FunctionComponent<{ manualPrice: number | null; formulaPrice: number | null; manualMargin: number | null; formulaMargin: number | null }> = ({
-    manualPrice,
-    formulaPrice,
-    manualMargin,
-    formulaMargin,
-}) => {
+const PriceDifference: FunctionComponent<{
+    manualPrice: number | null;
+    formulaPrice: number | null;
+    manualMargin: number | null;
+    formulaMargin: number | null;
+    // Shop articles compare with the shop price.
+    isShop: boolean;
+}> = ({ manualPrice, formulaPrice, manualMargin, formulaMargin, isShop }) => {
     const { t } = useTranslation();
     if (manualPrice === null || formulaPrice === null || manualPrice === formulaPrice) {
         return null;
@@ -1182,8 +1204,8 @@ const PriceDifference: FunctionComponent<{ manualPrice: number | null; formulaPr
         <p className="flex items-center gap-1.5 text-xs">
             <span className={cn("size-2 shrink-0 rounded-full", difference < 0 ? "bg-bb-rot" : "bg-bb-gruen")} />
             {difference < 0
-                ? t("offer.configurator.belowFormula", { amount: formatChf(-difference), points: points.replace("-", "−") })
-                : t("offer.configurator.aboveFormula", { amount: formatChf(difference), points })}
+                ? t(isShop ? "offer.configurator.belowShop" : "offer.configurator.belowFormula", { amount: formatChf(-difference), points: points.replace("-", "−") })
+                : t(isShop ? "offer.configurator.aboveShop" : "offer.configurator.aboveFormula", { amount: formatChf(difference), points })}
         </p>
     );
 };

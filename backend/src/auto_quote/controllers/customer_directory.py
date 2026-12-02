@@ -83,10 +83,6 @@ class CustomerDirectory:
         )
         return found[:limit]
 
-    # The people named as VK in the list, for the choices of the header fields.
-    def sales_reps(self) -> list[str]:
-        return sorted({customer.sales_rep for customer in self._load().values() if customer.sales_rep})
-
     def _load(self) -> dict[str, Customer]:
         files = sorted(self.folder.glob("*.xlsx"), key=lambda path: path.stat().st_mtime) if self.folder.is_dir() else []
         files = [file for file in files if not file.name.startswith("~$")]

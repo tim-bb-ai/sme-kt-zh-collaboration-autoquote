@@ -190,6 +190,8 @@ export interface PkonfigArticle {
     currency: string;
     purchase_price: number;
     factors: Record<string, number>;
+    // Takes the LF of the position's article row instead of factors.LF.
+    article_lf: boolean;
     note: string;
 }
 
@@ -240,6 +242,8 @@ export interface DraftPosition {
     manual_price: number | null;
     image: string;
     note: string;
+    // What the shop would not sell like this, e.g. below the minimum quantity of a print technique; shown as a warning.
+    warning: string;
     closing: boolean;
     unit_price: number;
     total: number;
@@ -263,7 +267,11 @@ export interface ErpHeaderOptions {
     delivery_texts_1: string[];
     delivery_texts_2: string[];
     payment_terms: string[];
+    // Fallback names while the staff list has nobody in bb's areas Sales and Order Processing.
     staff: string[];
+    // The choices of VK (Sales) and ABW (Order Processing) from bb's staff list.
+    sales_reps: string[];
+    handlers: string[];
     // enventa's short signs of the people (Sachbearbeiter) to their names.
     staff_codes: Record<string, string>;
 }

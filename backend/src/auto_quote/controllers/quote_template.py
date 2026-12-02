@@ -54,7 +54,8 @@ class QuoteTemplateController:
         return sorted(lines, key=rank)
 
     # Provisional bb scheme (Tim, 30.11.2026): YYMMDD followed by the three-digit count of the day, e.g. 261130001 for the first quote
-    # on 30.11.2026 (a 1000th quote on one day would get four digits).
+    # on 30.11.2026 (a 1000th quote on one day would get four digits), behind the template's prefix: the tool's numbers stay apart
+    # from the ERP's (Tim, 02.12.2026).
     def next_number(self) -> str:
         if self.template.test.number:
             return self.template.test.number
@@ -64,7 +65,7 @@ class QuoteTemplateController:
             counter = json.loads(counter_path.read_text(encoding="utf-8")) if counter_path.is_file() else {}
             count = int(counter.get("count", 0)) + 1 if counter.get("date") == today.isoformat() else self.template.numbering.start
             counter_path.write_text(json.dumps({"date": today.isoformat(), "count": count}), encoding="utf-8")
-        return f"{today:%y%m%d}{count:03d}"
+        return f"{self.template.numbering.prefix}{today:%y%m%d}{count:03d}"
 
     def _find_customer_rows(self, company: str) -> list[dict[str, str]]:
         if not self.template.customers_file or not company.strip():

@@ -62,6 +62,10 @@ class Quote(BaseModel):
     salutation: str = ""
     number: str = ""
     address: list[str] = []
+    # Zahlung and Lieferung as chosen in the header fields of the draft (Liefertext 1 and 2); printed in the template's info block
+    # where a block names them (TemplateInfoBlock.field), otherwise the template's own lines (Tim, 02.12.2026).
+    payment_terms: str = ""
+    delivery_texts: list[str] = []
     # Not printed: what the model could not put in the quote, for the salesperson.
     missing_products: list[MissingProduct] = []
     questions_for_sales: list[str] = []

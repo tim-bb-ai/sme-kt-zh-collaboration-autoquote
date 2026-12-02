@@ -30,15 +30,33 @@ const FIELDS: { key: keyof DraftCustomer; wide?: boolean }[] = [
 ];
 
 // The header fields of the enventa offer and the list each is picked from (Tim, 01.12.2026; bb's Anleitung Angebote, Kopfdaten).
-const HEADER_FIELDS: { key: keyof DraftHeader; options: (options: ErpHeaderOptions) => string[]; wide?: boolean }[] = [
+// VK and ABW offer only the people of bb's areas Sales and Order Processing, found also by their short sign (Tim, 02.12.2026).
+const HEADER_FIELDS: { key: keyof DraftHeader; options: (options: ErpHeaderOptions) => string[]; wide?: boolean; staff?: boolean }[] = [
     { key: "delivery_text_1", options: (options) => options.delivery_texts_1, wide: true },
     { key: "delivery_text_2", options: (options) => options.delivery_texts_2, wide: true },
     { key: "payment_terms", options: (options) => options.payment_terms, wide: true },
-    { key: "sales_rep", options: (options) => options.staff },
-    { key: "handler", options: (options) => options.staff },
+    { key: "sales_rep", options: (options) => options.sales_reps, staff: true },
+    { key: "handler", options: (options) => options.handlers, staff: true },
 ];
 
-const NO_OPTIONS: ErpHeaderOptions = { delivery_texts_1: [], delivery_texts_2: [], payment_terms: [], staff: [], staff_codes: {} };
+const NO_OPTIONS: ErpHeaderOptions = {
+    delivery_texts_1: [],
+    delivery_texts_2: [],
+    payment_terms: [],
+    staff: [],
+    sales_reps: [],
+    handlers: [],
+    staff_codes: {},
+};
+
+// The short signs of each person, to find a name by its sign.
+const codesByName = (codes: Record<string, string>): Record<string, string> => {
+    const byName: Record<string, string> = {};
+    Object.entries(codes).forEach(([code, name]) => {
+        byName[name] = name in byName ? `${byName[name]}, ${code}` : code;
+    });
+    return byName;
+};
 
 // Only what the list knows overwrites a field; an empty value in the list keeps what came from the mail.
 const filled = <T extends object>(values: T): Partial<T> =>
@@ -65,6 +83,7 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
         return null;
     }
     const customer = draft.customer;
+    const staffAliases = codesByName(headerOptions.staff_codes);
     const save = (key: keyof DraftCustomer) => (value: string) => void workspace.updateDraft({ customer: { [key]: value } });
     const saveHeader = (key: keyof DraftHeader) => (value: string) => void workspace.updateDraft({ header: { [key]: value } });
 
@@ -102,7 +121,8 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
             header: filled({
                 payment_terms: found.payment_terms,
                 sales_rep: found.sales_rep,
-                handler: headerOptions.staff_codes[found.handler] ?? found.handler,
+                // Signs without a person (enventa's own, e.g. for web orders) are left out (Tim, 02.12.2026).
+                handler: headerOptions.staff_codes[found.handler] ?? "",
             }),
         });
     };
@@ -193,6 +213,8 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                             options={field.options(headerOptions)}
                             onCommit={saveHeader(field.key)}
                             chooseLabel={t("offer.customer.chooseOption")}
+                            aliases={field.staff === true ? staffAliases : undefined}
+                            onlyOptions={field.staff === true}
                             className={field.wide === true ? "sm:col-span-2" : undefined}
                         />
                     ))}

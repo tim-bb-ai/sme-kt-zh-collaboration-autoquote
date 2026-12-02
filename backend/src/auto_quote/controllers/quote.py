@@ -87,6 +87,11 @@ class QuoteController:
         quote_configuration = await self.quote_configuration_database.get_quote_configuration()
         return round(price * (1 + quote_configuration.extra_margin_percentage / 100), 2)
 
+    def shop_warnings(self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str) -> list[str]:
+        if self.onlineshop_controller is None or not self.onlineshop_controller.is_shop_article(product):
+            return []
+        return self.onlineshop_controller.warnings(product.product_reference, quantity, finishing, finishing_sides, details)
+
     def render_quote_pdf(self, quote: Quote, issue_date: date) -> bytes:
         return self.quote_renderer.render(quote=quote, issue_date=issue_date)
 

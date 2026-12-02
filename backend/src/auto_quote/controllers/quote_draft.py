@@ -1,7 +1,6 @@
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from auto_quote.controllers.customer_directory import CustomerDirectory
 from auto_quote.controllers.onlineshop import FINISHING_TEXT_PREFIX, OnlineshopController
 from auto_quote.controllers.quote import QuoteController
 from auto_quote.controllers.quote_calculation import QuoteCalculationController, line_calculation
@@ -104,8 +103,6 @@ class QuoteDraftController:
         supplier_article_controller: SupplierArticleController | None = None,
         # The local lists of the enventa header fields (see ErpHeaderOptions); None or a missing file: no lists, default terms only.
         header_options_file: Path | None = None,
-        # The customer list; its VK names join the choices of VK and ABW.
-        customer_directory: CustomerDirectory | None = None,
         # bb's staff list: the names for VK and ABW and the short signs the customer list uses for ABW.
         staff_directory: StaffDirectory | None = None,
         # The cost articles of the P-Konfig (see PkonfigArticle); None or a missing file: an empty list.
@@ -122,7 +119,6 @@ class QuoteDraftController:
         self.translation_controller = translation_controller
         self.supplier_article_controller = supplier_article_controller
         self.header_options_file = header_options_file
-        self.customer_directory = customer_directory
         self.staff_directory = staff_directory
         self.pkonfig_articles_file = pkonfig_articles_file
 
@@ -139,10 +135,20 @@ class QuoteDraftController:
             else ErpHeaderOptions()
         )
         members = self.staff_directory.members() if self.staff_directory is not None else []
-        sales_reps = self.customer_directory.sales_reps() if self.customer_directory is not None else []
-        names = [*options.staff, *options.staff_codes.values(), *(member.name for member in members), *sales_reps]
+
+        def names_in(areas: list[str]) -> list[str]:
+            wanted = {area.casefold() for area in areas}
+            names = sorted({member.name for member in members if member.area.casefold() in wanted}, key=str.casefold)
+            return names or options.staff
+
         codes = {member.code: member.name for member in members if member.code} | options.staff_codes
-        return options.model_copy(update={"staff": list(dict.fromkeys(name for name in names if name)), "staff_codes": codes})
+        return options.model_copy(
+            update={
+                "sales_reps": names_in(options.sales_rep_areas),
+                "handlers": names_in(options.handler_areas),
+                "staff_codes": codes,
+            }
+        )
 
     # Header fields left empty get the defaults (payment terms 30 days net, the usual delivery texts); shown, saved with the next change.
     def _with_header_defaults(self, draft: QuoteDraft) -> QuoteDraft:
@@ -427,6 +433,8 @@ class QuoteDraftController:
 
     # Prices the position by code as a new quote would; a changed article also brings its description, unit and source along.
     async def _price_by_code(self, position: DraftPosition, reference_changed: bool, description_given: bool) -> DraftPosition:
+        # A warning holds only for the shop price worked out below.
+        position = position.model_copy(update={"warning": ""})
         if position.supplier_article is not None and position.source in SUPPLIER_SOURCES:
             return self._price_supplier_article(position)
         reference = (position.product_reference or "").strip()
@@ -449,6 +457,11 @@ class QuoteDraftController:
             "type": QuoteLineType.PRODUCT if price is not None else QuoteLineType.EXTRA,
             "formula_price": price,
             "note": self._source_note(product, source) if price is not None else NOTE_NO_PRICE,
+            "warning": "; ".join(
+                self.quote_controller.shop_warnings(
+                    product, position.quantity, position.finishing, position.finishing_sides, position.variant_text
+                )
+            ),
         }
         if reference_changed:
             changes["unit"] = position.unit or product.unit
