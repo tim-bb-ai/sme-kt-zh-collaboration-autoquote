@@ -61,7 +61,7 @@ export const app: typeof englishApp = {
         },
         rates: {
             title: "Wechselkurse",
-            text: "Die Kurse vom CFO, in CHF pro Einheit der Währung (der Kurs bei EUR sagt, wie viele Franken 1 Euro kostet). Der Einkaufskurs gilt für den Einkaufspreis im Onlineshop, in den Preislisten und bei neu erfassten Lieferantenartikeln (Spalte «Kurs» im P-Konfig). Der Offertkurs rechnet eine Offerte an Kund:innen in dieser Währung um (PDF); leer gilt der Einkaufskurs. Eine Änderung gilt für jede Berechnung nach dem Speichern; schon berechnete Positionen ändern sich erst, wenn sie neu gerechnet werden.",
+            text: "Die Kurse vom CFO, in CHF pro Einheit der Währung (der Kurs bei EUR sagt, wie viele Franken 1 Euro kostet). Der Einkaufskurs gilt für den Einkaufspreis im Onlineshop, in den Preislisten und bei neu erfassten Lieferantenartikeln (Spalte «Kurs» im P-Konfig). Der Offertkurs ist der Kurs gegenüber Kund:innen: Mit ihm rechnet das PDF eine Offerte in dieser Währung um, und mit ihm rechnet der Onlineshop die Verkaufspreise von Artikeln, die in dieser Währung eingekauft werden. Leer gilt der Einkaufskurs. Eine Änderung gilt für jede Berechnung nach dem Speichern; schon berechnete Positionen ändern sich erst, wenn sie neu gerechnet werden.",
             loading: "Kurse werden geladen…",
             currency: "Währung",
             rate: "Einkaufskurs",

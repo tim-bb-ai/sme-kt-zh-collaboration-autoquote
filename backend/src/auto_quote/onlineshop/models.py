@@ -124,16 +124,18 @@ class ShopConfig(BaseModel):
     # The shop converts the supplier's handling fee per print position (in EUR) with this factor. bb's value is internal and lives only
     # in the local data/onlineshop/konfiguration.json (git-ignored).
     handling_factor: float = 1.0
-    # Today's rates (CHF per unit of the currency): for the purchase prices in the calculation tab (contribution margin) and, together
-    # with export_exchange_rates, for the sales prices of articles bought in that currency.
+    # Today's purchase rates (CHF per unit of the currency, the rate of the supplier invoices): for the purchase prices in the P-Konfig
+    # (contribution margin), the price lists and the supplier articles.
     exchange_rates: dict[str, float] = {}
     # The rates the shop used when the export was made. The shop derives the sales price of an article bought in EUR or USD from the
     # purchase price and the rate, so it re-prices these articles when the rate changes; the export keeps the old prices. With both
-    # rates set, such sales prices are converted by exchange_rates / export_exchange_rates. The live shop then matches to the cent or
+    # rates set, such sales prices are converted by the sales rate / export_exchange_rates (sales rate: quote_exchange_rates, else
+    # exchange_rates; see pricing.sales_exchange_rate). The live shop then matches to the cent or
     # within 1 to 2 Rappen per tier, as the export only has rounded prices.
     export_exchange_rates: dict[str, float] = {}
-    # Rates for a quote to the customer in another currency (CHF per unit): the PDF divides the CHF prices by it. A currency without
-    # one uses exchange_rates. bb's values are internal and live only in the local konfiguration.json.
+    # Rates towards customers (CHF per unit): the PDF of a quote in that currency divides the CHF prices by it, and the shop prices its
+    # articles bought in that currency with it. A currency without one uses exchange_rates. bb's values are internal and live only in
+    # the local konfiguration.json.
     quote_exchange_rates: dict[str, float] = {}
     # The shop's markup on finishings bought in EUR or USD (print tiers, setup): sales = purchase × rate × markup. Finishings whose
     # export price does not follow it are fixed CHF prices and are not converted. bb's value is internal and lives only in the local

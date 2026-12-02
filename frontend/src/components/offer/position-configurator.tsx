@@ -1011,7 +1011,10 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, a
                                     )}
                                 </td>
                                 <td className="px-1 py-1.5 text-right whitespace-nowrap">
-                                    <NumberCell value={component.discount_percent} minDecimals={0} maxDecimals={2} onCommit={change("discount")} />
+                                    {/* The bb Rabatt applies to the article row only (Tim, 02.12.2026); a row that still has one can clear it. */}
+                                    {(component.group === ComponentGroups.ARTICLE || component.discount_percent !== 0) && (
+                                        <NumberCell value={component.discount_percent} minDecimals={0} maxDecimals={2} onCommit={change("discount")} />
+                                    )}
                                 </td>
                                 <td className="px-1 py-1.5 text-right">
                                     <NumberCell value={component.sales_price_per_unit} maxDecimals={2} onCommit={change("sales")} className="font-semibold" />

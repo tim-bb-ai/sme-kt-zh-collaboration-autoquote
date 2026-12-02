@@ -13,7 +13,7 @@ from auto_quote.models.quote_calculation import CalculatedComponent
 from auto_quote.onlineshop.catalogue import build_shop_product, format_finishings, is_shop_product
 from auto_quote.onlineshop.live import LiveShopPrices
 from auto_quote.onlineshop.models import ExchangeRates, ImportedShopFile, ShopArticle, ShopConfig, ShopImportResult, ShopIndex, ShopVariant
-from auto_quote.onlineshop.pricing import ShopPricing, price_configuration
+from auto_quote.onlineshop.pricing import ShopPricing, price_configuration, sales_exchange_rate
 from auto_quote.onlineshop.reader import read_shop_export
 from auto_quote.onlineshop.search import (
     ShopArticleInfo,
@@ -163,8 +163,7 @@ class OnlineshopController:
 
     # CHF per unit for a quote to the customer in that currency: the quote rate, else the purchase rate; None without either.
     def quote_exchange_rate(self, currency: str) -> float | None:
-        config = self.get_config()
-        return config.quote_exchange_rates.get(currency) or config.exchange_rates.get(currency)
+        return sales_exchange_rate(currency, self.get_config())
 
     def find_article(self, product_reference: str) -> ShopArticle | None:
         return self.get_index().articles.get(product_reference.strip())

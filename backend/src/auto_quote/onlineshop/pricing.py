@@ -201,7 +201,9 @@ def price_configuration(
     if converted:
         notes.append(
             "Shoppreise mit aktuellem Kurs umgerechnet: "
-            + ", ".join(f"{c} {config.export_exchange_rates[c]:g} (Export) -> {config.exchange_rates[c]:g}" for c in sorted(converted))
+            + ", ".join(
+                f"{c} {config.export_exchange_rates[c]:g} (Export) -> {sales_exchange_rate(c, config):g}" for c in sorted(converted)
+            )
         )
     exact_unit_price = total / quantity_decimal
     shop_unit_price = round_cent(exact_unit_price)
@@ -259,10 +261,16 @@ def _purchase_currency(tiers: list[PriceTier]) -> str:
     return tiers[0].currency if tiers else CHF
 
 
+# The rate the shop prices its sales prices with: bb's rate towards customers (quote rate), else the purchase rate (Tim, 02.12.2026:
+# the shop's prices follow the customer rate, the purchase prices the supplier rate).
+def sales_exchange_rate(currency: str, config: ShopConfig) -> float | None:
+    return config.quote_exchange_rates.get(currency) or config.exchange_rates.get(currency)
+
+
 # The factor from the export's rate to today's rate for sales prices of articles bought in this currency; None if there is nothing to
 # convert (CHF, a rate missing, or the same rate).
 def _rate_change(currency: str, config: ShopConfig) -> Decimal | None:
-    current, exported = config.exchange_rates.get(currency), config.export_exchange_rates.get(currency)
+    current, exported = sales_exchange_rate(currency, config), config.export_exchange_rates.get(currency)
     if currency == CHF or not current or not exported or current == exported:
         return None
     return decimal(current) / decimal(exported)
