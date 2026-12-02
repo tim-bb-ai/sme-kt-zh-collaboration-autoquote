@@ -247,6 +247,8 @@ class QuoteDraft(BaseModel):
             salutation=customer.salutation,
             number=self.number,
             address=[line.strip() for line in address if line and line.strip()],
+            # Phone and email are added from the staff list when the PDF is made (ExtractionController.render_quote_pdf).
+            sales_contact=[self.header.sales_rep.strip()] if self.header.sales_rep.strip() else [],
             payment_terms=self.header.payment_terms.strip(),
             delivery_texts=[text.strip() for text in (self.header.delivery_text_1, self.header.delivery_text_2) if text.strip()],
         )

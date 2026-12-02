@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 # Columns of bb's staff list, found by their heading.
 CODE_HEADING, FIRST_NAME_HEADING, LAST_NAME_HEADING, AREA_HEADING = "Kürzel", "Vorname", "Nachname", "Bereich"
+PHONE_HEADING, EMAIL_HEADING = "Telefon", "E-Mail"
 
 
 # A person of bb with enventa's short sign (e.g. "QX"), for the header fields VK and ABW. Internal data: the list lives only in the
@@ -15,6 +16,8 @@ class StaffMember(BaseModel):
     code: str
     name: str
     area: str = ""
+    phone: str = ""
+    email: str = ""
 
 
 class StaffDirectory:
@@ -36,6 +39,13 @@ class StaffDirectory:
             self._read_key = key
             logger.info(f"Staff list read: {len(self._staff)} people from {files[-1].name}")
         return self._staff
+
+    # Name, phone and email of a person, for «Kundenbetreuung» on the quote; only the name when the list does not know them.
+    def contact_lines(self, name: str) -> list[str]:
+        member = next((member for member in self.members() if member.name.casefold() == name.strip().casefold()), None)
+        if member is None:
+            return [name.strip()] if name.strip() else []
+        return [line for line in (member.name, member.phone, member.email) if line]
 
 
 def _read(file: Path) -> list[StaffMember]:
@@ -59,5 +69,13 @@ def _read(file: Path) -> list[StaffMember]:
     for row in rows[1:]:
         name = " ".join(part for part in (value(row, FIRST_NAME_HEADING), value(row, LAST_NAME_HEADING)) if part)
         if name:
-            staff.append(StaffMember(code=value(row, CODE_HEADING), name=name, area=value(row, AREA_HEADING)))
+            staff.append(
+                StaffMember(
+                    code=value(row, CODE_HEADING),
+                    name=name,
+                    area=value(row, AREA_HEADING),
+                    phone=value(row, PHONE_HEADING),
+                    email=value(row, EMAIL_HEADING),
+                )
+            )
     return staff

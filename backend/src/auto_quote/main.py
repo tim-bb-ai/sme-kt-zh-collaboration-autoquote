@@ -164,6 +164,7 @@ quote_controller = QuoteController(
     onlineshop_controller=onlineshop_controller,
 )
 extraction_database = JSONFileExtractionDatabase(json_file_path=DATA_FOLDER / "extractions.json")
+staff_directory = StaffDirectory(Path(os.getenv("STAFF_LIST_FOLDER") or DATA_FOLDER / "mitarbeitende"))
 # The customer documents in another language than German (PDF and reply mail); the texts the salespeople work with stay German.
 translation_controller = TranslationController(llm=llm, extraction_database=extraction_database)
 extraction_controller = ExtractionController(
@@ -175,6 +176,7 @@ extraction_controller = ExtractionController(
     llm=llm,
     translation_controller=translation_controller,
     exchange_rate=lambda currency: onlineshop_controller.get_config().exchange_rates.get(currency),
+    staff_directory=staff_directory,
 )
 
 app = create_app(
@@ -233,7 +235,7 @@ quote_draft_controller = QuoteDraftController(
     supplier_article_controller=supplier_article_controller,
     header_options_file=DATA_FOLDER / "kopfdaten.json",
     pkonfig_articles_file=DATA_FOLDER / "pkonfig_artikel.json",
-    staff_directory=StaffDirectory(Path(os.getenv("STAFF_LIST_FOLDER") or DATA_FOLDER / "mitarbeitende")),
+    staff_directory=staff_directory,
 )
 app.include_router(create_quote_draft_router(quote_draft_controller=quote_draft_controller, auth_provider=auth_provider))
 app.include_router(create_customers_router(customer_directory=customer_directory, auth_provider=auth_provider))

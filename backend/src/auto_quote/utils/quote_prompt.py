@@ -38,7 +38,6 @@ class _LLMExtraLine(BaseModel):
     description: str
     quantity: float
     unit: str
-    unit_price: float
 
 
 class _LLMQuote(BaseModel):
@@ -84,10 +83,6 @@ def build_quote_tool() -> dict[str, Any]:
             "description": {"type": "string", "description": "What the line is, written for the customer."},
             "quantity": {"type": "number"},
             "unit": {"type": "string", "description": "e.g. h, flat, day, pc"},
-            "unit_price": {
-                "type": "number",
-                "description": "Rate from the business rules, or your best estimate from similar offers, without the margin.",
-            },
         }
     )
     return {
@@ -162,9 +157,9 @@ def build_quote_prompt(
         f"handling included. Without a finishing in the request, leave finishing empty. "
         f"The colours of a product are one product: name the chosen colours in details.\n"
         f"- Extra lines: everything else the request needs (work rated by the business rules, catalogue products without a price), "
-        f"with a description, quantity, unit and unit price taken from the business rules or estimated from the similar offers.\n"
+        f"with a description, quantity and unit. Give no price: the salesperson sets it.\n"
         f"- Missing products: a product the customer asks for that is not in the catalogue goes to missing_products, not into an "
-        f"extra line with an estimated price.\n"
+        f"extra line.\n"
         f"- Stay with the customer's original request. Where it is unclear which product or variant is meant (e.g. the attachments show "
         f"several products and the mail names one, or several articles fit equally), do not guess: leave that product out and ask "
         f"the salesperson in questions_for_sales.\n"
@@ -223,7 +218,7 @@ def format_product_catalogue(products: list[Product]) -> str:
     return "\n".join(_describe_product(product) for product in products) or "- No products yet"
 
 
-# Prices come from the catalogue, never from the model; anything the catalogue cannot price becomes an extra line.
+# Prices come from the catalogue, never from the model; anything the catalogue cannot price becomes an extra line at 0 for the salesperson.
 def parse_quote_result(
     result: dict[str, Any], products: list[Product], extra_margin_percentage: float, line_pricer: LinePricer | None = None
 ) -> Quote:
@@ -247,7 +242,7 @@ def parse_quote_result(
             description=extra_line.description,
             quantity=extra_line.quantity,
             unit=extra_line.unit,
-            base_unit_price=extra_line.unit_price,
+            base_unit_price=0,
             margin_factor=margin_factor,
         )
         for extra_line in llm_quote.extra_lines

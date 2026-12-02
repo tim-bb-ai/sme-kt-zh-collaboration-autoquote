@@ -40,6 +40,7 @@ NOTE_CATALOGUE = "Katalog"
 NOTE_UNKNOWN_ARTICLE = "Artikel nicht im Katalog, Preis bitte von Hand setzen"
 NOTE_NO_PRICE = "Preis nicht berechenbar, bitte von Hand setzen"
 NOTE_FROM_QUOTE = "Aus der Offerte des Modells"
+NOTE_FREE_LINE = "Freie Zeile, Preis bitte von Hand setzen"
 NOTE_PKONFIG = "P-Konfig angepasst"
 # Values of the request that prefill the customer block (keys of the extraction configuration).
 COMPANY_FIELD_KEYS = ("firma", "company")
@@ -388,6 +389,8 @@ class QuoteDraftController:
             if product is not None and sizes and self.onlineshop_controller is not None
             else None
         )
+        # A free line (no catalogue price) gets no price from the model: it stays empty until sales sets it.
+        free = line.type == QuoteLineType.EXTRA and not line.unit_price
         return DraftPosition(
             size=sizes if options is not None and options.sizes else "",
             id=generate_id(),
@@ -400,8 +403,8 @@ class QuoteDraftController:
             unit=line.unit,
             finishing=line.finishing,
             finishing_sides=line.finishing_sides,
-            formula_price=line.unit_price,
-            note=NOTE_FROM_QUOTE,
+            formula_price=None if free else line.unit_price,
+            note=NOTE_FREE_LINE if free else NOTE_FROM_QUOTE,
             closing=self._is_closing_reference(line.product_reference),
         )
 

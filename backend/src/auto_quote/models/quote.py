@@ -66,6 +66,9 @@ class Quote(BaseModel):
     # where a block names them (TemplateInfoBlock.field), otherwise the template's own lines (Tim, 02.12.2026).
     payment_terms: str = ""
     delivery_texts: list[str] = []
+    # The salesperson of the header (VK): name, phone and email, printed as «Kundenbetreuung» and signature instead of the
+    # template's lines. Not translated.
+    sales_contact: list[str] = []
     # Not printed: what the model could not put in the quote, for the salesperson.
     missing_products: list[MissingProduct] = []
     questions_for_sales: list[str] = []

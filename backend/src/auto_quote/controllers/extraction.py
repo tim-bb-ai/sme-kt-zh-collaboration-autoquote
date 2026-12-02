@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from auto_quote.controllers.quote import QuoteController
 from auto_quote.controllers.retrieval import RetrievalController
+from auto_quote.controllers.staff_directory import StaffDirectory
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.errors import ConflictError, LLMResponseError, MissingQuoteError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
@@ -61,6 +62,8 @@ class ExtractionController:
         translation_controller: TranslationController | None = None,
         # bb's rate of a currency (CHF per unit, see «Wechselkurse» in the admin), for a PDF in EUR; None: CHF only.
         exchange_rate: Callable[[str], float | None] | None = None,
+        # Phone and email of the salesperson (VK) for «Kundenbetreuung» on the quote; None prints the name alone.
+        staff_directory: StaffDirectory | None = None,
     ):
         self.extraction_database = extraction_database
         self.extraction_configuration_database = extraction_configuration_database
@@ -70,6 +73,7 @@ class ExtractionController:
         self.llm = llm
         self.translation_controller = translation_controller
         self.exchange_rate = exchange_rate
+        self.staff_directory = staff_directory
 
     async def create_extraction(self, extraction_input: ExtractionInput) -> Extraction:
         extraction_configuration = await self.extraction_configuration_database.get_extraction_configuration()
@@ -172,6 +176,8 @@ class ExtractionController:
         quote = _get_latest_quote(extraction)
         if self.translation_controller is not None:
             quote = await self.translation_controller.quote_for_output(extraction) or quote
+        if quote.sales_contact and self.staff_directory is not None:
+            quote = quote.model_copy(update={"sales_contact": self.staff_directory.contact_lines(quote.sales_contact[0])})
         if quote.currency != QuoteCurrency.CHF:
             rate = self.exchange_rate(quote.currency) if self.exchange_rate is not None else None
             if not rate:

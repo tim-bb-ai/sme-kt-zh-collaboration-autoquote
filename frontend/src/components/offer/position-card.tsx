@@ -48,7 +48,8 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
 
     return (
         // Positions 1, 3, 5 … light blue, the others white, so the positions stand apart (Tim, 01.12.2026).
-        <article className={cn("rounded-lg border", number % 2 === 1 ? "bg-bb-blau-25" : "bg-white", hasNoPrice ? "border-bb-rot" : "border-border")}>
+        // A position without a price is red until sales sets one (Tim, 02.12.2026).
+        <article className={cn("rounded-lg border", hasNoPrice ? "border-bb-rot bg-bb-rot-25" : cn("border-border", number % 2 === 1 ? "bg-bb-blau-25" : "bg-white"))}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-5 py-2.5">
                 <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-ink px-1.5 text-xs font-bold text-white tabular-nums">{number}</span>
                 {position.product_reference !== null && <span className="text-sm font-semibold tabular-nums">{position.product_reference}</span>}
@@ -88,7 +89,7 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                     value={position.manual_price}
                     allowEmpty
                     decimals={2}
-                    placeholder={position.formula_price !== null ? formatChf(position.formula_price) : "–"}
+                    placeholder={position.formula_price !== null ? formatChf(position.formula_price) : ""}
                     onCommit={(price) => void update(price === null ? { clear_manual_price: true } : { manual_price: price })}
                     className="w-32"
                     inputClassName={cn("text-base font-semibold", isManual && "border-ink")}
