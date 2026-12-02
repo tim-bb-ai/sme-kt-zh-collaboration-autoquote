@@ -30,12 +30,17 @@ class HandoverCheck(BaseModel):
     low_margin: list[HandoverPositionCheck]
     # Priced positions without a known cost price; shown, they do not stop the handover.
     unknown_margin: list[HandoverPositionCheck]
+    # Positions without a price (e.g. a free line nobody priced yet); the salesperson confirms them before the handover, they go over
+    # with price 0 (Tim, 02.12.2026: a hint is enough, no block).
+    without_price: list[HandoverPositionCheck] = []
     min_margin_percent: float = MIN_MARGIN_PERCENT
 
 
 class HandoverRequest(BaseModel):
     # The salesperson saw the positions below the minimum margin and hands the quote over anyway.
     confirm_low_margin: bool = False
+    # The salesperson saw the positions without a price and hands the quote over anyway.
+    confirm_without_price: bool = False
 
 
 class HandoverCustomer(BaseModel):

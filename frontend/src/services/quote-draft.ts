@@ -331,7 +331,15 @@ export interface HandoverCheck {
     blocking: string[];
     low_margin: HandoverPositionCheck[];
     unknown_margin: HandoverPositionCheck[];
+    // Positions without a price; the salesperson confirms them, they go over with price 0.
+    without_price: HandoverPositionCheck[];
     min_margin_percent: number;
+}
+
+// What the salesperson saw in the handover check and confirms.
+export interface HandoverConfirmation {
+    confirm_low_margin: boolean;
+    confirm_without_price: boolean;
 }
 
 export interface QuoteDraftUpdate {
@@ -344,7 +352,7 @@ export interface QuoteDraftUpdate {
     currency?: QuoteCurrency;
 }
 
-export const QuoteCurrencies = ["CHF", "EUR", "GBP"] as const;
+export const QuoteCurrencies = ["CHF", "EUR", "GBP", "USD"] as const;
 export type QuoteCurrency = (typeof QuoteCurrencies)[number];
 
 export interface DraftPositionInput {
@@ -524,8 +532,8 @@ class QuoteDraftService extends ApiClient {
         return this.get<HandoverCheck>(`${draftPath(extractionId)}/erp-handover/check`);
     }
 
-    handOver(extractionId: string, confirmLowMargin: boolean): Promise<QuoteDraft> {
-        return this.post<QuoteDraft>(`${draftPath(extractionId)}/erp-handover`, { confirm_low_margin: confirmLowMargin });
+    handOver(extractionId: string, confirm: HandoverConfirmation): Promise<QuoteDraft> {
+        return this.post<QuoteDraft>(`${draftPath(extractionId)}/erp-handover`, confirm);
     }
 
     getHeaderOptions(): Promise<ErpHeaderOptions> {

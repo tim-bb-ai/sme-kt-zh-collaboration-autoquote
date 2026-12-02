@@ -15,8 +15,9 @@ interface Props {
     onClose: () => void;
 }
 
-// "Ins enventa übernehmen": checks the quote first (customer number, prices, margin per position), shows what is missing or below
-// the minimum margin, and writes the handover package for the RPA robot only after the salesperson confirms (Bauplan Etappe 7).
+// "Ins enventa übernehmen": checks the quote first (customer number, prices, margin per position), shows what is missing, below
+// the minimum margin or without a price, and writes the handover package for the RPA robot only after the salesperson confirms
+// (Bauplan Etappe 7; lines without a price need a confirmation, no block: Tim, 02.12.2026).
 export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose }) => {
     const { t } = useTranslation();
     const { extraction, draft } = workspace;
@@ -36,10 +37,11 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
 
     const isBlocked = check !== null && check.blocking.length > 0;
     const hasLowMargin = check !== null && check.low_margin.length > 0;
+    const hasWithoutPrice = check !== null && check.without_price.length > 0;
 
     const confirm = async () => {
         setIsSending(true);
-        const isDone = await workspace.handOver(hasLowMargin);
+        const isDone = await workspace.handOver({ confirm_low_margin: hasLowMargin, confirm_without_price: hasWithoutPrice });
         setIsSending(false);
         if (isDone) {
             onClose();
@@ -85,13 +87,22 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
                                 <PositionList items={check.low_margin} />
                             </div>
                         )}
+                        {hasWithoutPrice && (
+                            <div className="rounded-md bg-bb-lachs-25 px-3 py-2">
+                                <div className="flex items-center gap-2 font-semibold">
+                                    <TriangleAlert className="size-4" />
+                                    {t("offer.erp.withoutPrice", { count: check.without_price.length })}
+                                </div>
+                                <PositionList items={check.without_price} showPrice={false} />
+                            </div>
+                        )}
                         {check.unknown_margin.length > 0 && (
                             <div className="rounded-md border border-border px-3 py-2 text-muted-foreground">
                                 <div>{t("offer.erp.unknownMargin")}</div>
                                 <PositionList items={check.unknown_margin} />
                             </div>
                         )}
-                        {!isBlocked && !hasLowMargin && <p>{t("offer.erp.ready")}</p>}
+                        {!isBlocked && !hasLowMargin && !hasWithoutPrice && <p>{t("offer.erp.ready")}</p>}
                         {!isBlocked && <p className="text-xs text-muted-foreground">{t("offer.erp.packageHint")}</p>}
                     </div>
                 )}
@@ -102,7 +113,7 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
                     </DialogClose>
                     <Button disabled={check === null || isBlocked || isSending} onClick={() => void confirm()}>
                         {isSending && <LoaderCircle className="animate-spin" />}
-                        {hasLowMargin && !isBlocked ? t("offer.erp.confirmAnyway") : t("offer.erp.confirm")}
+                        {(hasLowMargin || hasWithoutPrice) && !isBlocked ? t("offer.erp.confirmAnyway") : t("offer.erp.confirm")}
                     </Button>
                 </div>
             </DialogContent>
@@ -110,17 +121,22 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
     );
 };
 
-const PositionList: FunctionComponent<{ items: HandoverPositionCheck[] }> = ({ items }) => (
+// Titles wrap instead of being cut off. Positions without a price show neither price nor margin.
+const PositionList: FunctionComponent<{ items: HandoverPositionCheck[]; showPrice?: boolean }> = ({ items, showPrice = true }) => (
     <ul className="mt-1.5 flex flex-col gap-1">
         {items.map((item) => (
             <li key={item.position_id} className="flex items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate">
+                <span className="min-w-0 flex-1 break-words">
                     {item.line_number}. {item.title}
                 </span>
-                <span className="tabular-nums">{formatChf(item.unit_price)}</span>
-                <span className={cn("w-16 rounded px-1.5 text-right font-semibold text-ink tabular-nums", marginClassName(item.margin_percent))}>
-                    {item.margin_percent === null ? "–" : `${item.margin_percent.toFixed(1)} %`}
-                </span>
+                {showPrice && (
+                    <>
+                        <span className="tabular-nums">{formatChf(item.unit_price)}</span>
+                        <span className={cn("w-16 rounded px-1.5 text-right font-semibold text-ink tabular-nums", marginClassName(item.margin_percent))}>
+                            {item.margin_percent === null ? "–" : `${item.margin_percent.toFixed(1)} %`}
+                        </span>
+                    </>
+                )}
             </li>
         ))}
     </ul>

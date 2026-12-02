@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { QuoteLanguages, ReplyLanguages } from "@/services/extraction";
 import type { Extraction, QuoteCalculation, QuoteLanguage, SalesAnswer } from "@/services/extraction";
 import { quoteDraftService } from "@/services/quote-draft";
-import type { AttachmentCategory, DraftPositionInput, DraftPositionUpdate, QuoteDraft, QuoteDraftUpdate } from "@/services/quote-draft";
+import type { AttachmentCategory, DraftPositionInput, DraftPositionUpdate, HandoverConfirmation, QuoteDraft, QuoteDraftUpdate } from "@/services/quote-draft";
 import { downloadFile } from "@/lib/download";
 
 // What runs in the background right now; the left column shows it in the AI steps.
@@ -45,7 +45,7 @@ export interface QuoteWorkspace {
     openPdf: () => Promise<void>;
     downloadReplyMail: () => Promise<void>;
     // Hands the quote over to enventa; true when the package was written.
-    handOver: (confirmLowMargin: boolean) => Promise<boolean>;
+    handOver: (confirm: HandoverConfirmation) => Promise<boolean>;
 }
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -254,14 +254,14 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
     }, [extraction, runTask]);
 
     const handOver = useCallback(
-        async (confirmLowMargin: boolean): Promise<boolean> => {
+        async (confirm: HandoverConfirmation): Promise<boolean> => {
             if (extraction === null) {
                 return false;
             }
             setSavingCount((count) => count + 1);
             setError(null);
             try {
-                showDraft(extraction.id, await quoteDraftService.handOver(extraction.id, confirmLowMargin));
+                showDraft(extraction.id, await quoteDraftService.handOver(extraction.id, confirm));
                 return true;
             } catch (handOverError) {
                 setError(errorText(handOverError));

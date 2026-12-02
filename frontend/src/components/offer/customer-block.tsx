@@ -5,13 +5,16 @@ import { cn } from "cn";
 import { ComboField, PanelLabel, TextField } from "@/components/offer/fields";
 import { customersService } from "@/services/customers";
 import type { Customer } from "@/services/customers";
-import { quoteDraftService } from "@/services/quote-draft";
+import { QuoteLanguages } from "@/services/extraction";
+import type { QuoteLanguage } from "@/services/extraction";
+import { QuoteCurrencies, quoteDraftService } from "@/services/quote-draft";
 import type { DraftCustomer, DraftHeader, ErpHeaderOptions } from "@/services/quote-draft";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 
 // The customer of the quote as its own block (Tim, 30.11.2026: not small as in the mockup). The fields come from the mail and can be
 // changed. Typing into a field suggests customers of bb's customer list; picking one, or typing a known customer number, fills in
-// what the list knows (address, phone, e-mail, payment terms, VK, ABW; Tim, 01.12.2026).
+// what the list knows (address, phone, e-mail, payment terms, VK, ABW; Tim, 01.12.2026). A customer with English, French or Italian in the
+// list gets the quote in that language right away, and the PDF currency follows the customer's currency (Tim, 02.12.2026).
 
 // Fields whose text is looked up in the customer list (contact and salutation are not in it).
 const SEARCHED: (keyof DraftCustomer)[] = ["number", "company", "email", "phone", "street", "postal_city"];
@@ -57,6 +60,8 @@ const codesByName = (codes: Record<string, string>): Record<string, string> => {
     });
     return byName;
 };
+
+const LANGUAGES: QuoteLanguage[] = Object.values(QuoteLanguages);
 
 // Only what the list knows overwrites a field; an empty value in the list keeps what came from the mail.
 const filled = <T extends object>(values: T): Partial<T> =>
@@ -107,9 +112,11 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
         setSuggestFor(null);
         setSuggestions([]);
     };
-    const fill = (found: Customer) => {
+    const fill = async (found: Customer) => {
         closeSuggestions();
-        void workspace.updateDraft({
+        const currency = QuoteCurrencies.find((known) => known === found.currency);
+        await workspace.updateDraft({
+            ...(currency !== undefined && currency !== draft.currency ? { currency } : {}),
             customer: filled({
                 number: found.number,
                 company: found.company,
@@ -125,6 +132,10 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                 handler: headerOptions.staff_codes[found.handler] ?? "",
             }),
         });
+        const language = LANGUAGES.find((known) => known === found.language);
+        if (language !== undefined && language !== draft.language) {
+            await workspace.setLanguage(language);
+        }
     };
     // A typed customer number fills in the customer when the list knows it; otherwise only the number is saved.
     const saveNumber = (number: string) => {
@@ -144,7 +155,7 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                             <button
                                 type="button"
                                 onMouseDown={(event) => event.preventDefault()}
-                                onClick={() => fill(found)}
+                                onClick={() => void fill(found)}
                                 className="flex w-full cursor-pointer flex-col px-2.5 py-1.5 text-left hover:bg-surface"
                             >
                                 <span className="font-semibold">

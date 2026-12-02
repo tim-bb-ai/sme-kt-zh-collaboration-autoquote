@@ -13,11 +13,13 @@ class QuoteLanguage(StrEnum):
     ITALIAN = "it"
 
 
-# The currency the customer documents show. The app calculates in CHF; for EUR the PDF converts with bb's rates (Tim, 01.12.2026).
+# The currency the customer documents show. The app calculates in CHF; for EUR, GBP and USD the PDF converts with bb's quote rates
+# (Tim, 01.12. and 02.12.2026).
 class QuoteCurrency(StrEnum):
     CHF = "CHF"
     EUR = "EUR"
     GBP = "GBP"
+    USD = "USD"
 
 
 class QuoteLineType(StrEnum):

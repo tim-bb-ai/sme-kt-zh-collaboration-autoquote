@@ -166,7 +166,7 @@ quote_controller = QuoteController(
 extraction_database = JSONFileExtractionDatabase(json_file_path=DATA_FOLDER / "extractions.json")
 staff_directory = StaffDirectory(Path(os.getenv("STAFF_LIST_FOLDER") or DATA_FOLDER / "mitarbeitende"))
 # The customer documents in another language than German (PDF and reply mail); the texts the salespeople work with stay German.
-translation_controller = TranslationController(llm=llm, extraction_database=extraction_database)
+translation_controller = TranslationController(llm=llm, extraction_database=extraction_database, staff_directory=staff_directory)
 extraction_controller = ExtractionController(
     extraction_database=extraction_database,
     extraction_configuration_database=extraction_configuration_database,

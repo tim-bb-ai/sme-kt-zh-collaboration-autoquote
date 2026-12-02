@@ -60,7 +60,7 @@ class ExtractionController:
         llm: LLM,
         # Prints the quote in its language (see TranslationController); None prints the texts as they are.
         translation_controller: TranslationController | None = None,
-        # bb's quote rate of a currency (CHF per unit, see «Wechselkurse» in the admin), for a PDF in EUR or GBP; None: CHF only.
+        # bb's quote rate of a currency (CHF per unit, see «Wechselkurse» in the admin), for a PDF in EUR, GBP or USD; None: CHF only.
         exchange_rate: Callable[[str], float | None] | None = None,
         # Phone and email of the salesperson (VK) for «Kundenbetreuung» on the quote; None prints the name alone.
         staff_directory: StaffDirectory | None = None,
@@ -185,7 +185,8 @@ class ExtractionController:
                 quote = quote.model_copy(
                     update={
                         "sales_contact": self.staff_directory.contact_lines(quote.sales_contact[0]),
-                        "sales_function": member.function if member is not None else "",
+                        # Already in the quote's language when the translation put it there.
+                        "sales_function": quote.sales_function or (member.function if member is not None else ""),
                     }
                 )
         if quote.currency != QuoteCurrency.CHF:

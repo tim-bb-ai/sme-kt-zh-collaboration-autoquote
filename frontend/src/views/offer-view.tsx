@@ -100,7 +100,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                             );
                         })}
                     </div>
-                    {/* CHF, EUR or GBP for the PDF (Tim, 01.12. and 02.12.2026): everything is calculated in CHF, the PDF converts with bb's quote rates. */}
+                    {/* CHF, EUR, GBP or USD for the PDF (Tim, 01.12. and 02.12.2026): everything is calculated in CHF, the PDF converts with bb's quote rates. */}
                     <div
                         className="flex rounded-md border border-input p-0.5 text-xs"
                         role="group"

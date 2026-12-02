@@ -17,6 +17,10 @@ export interface Customer {
     handler: string;
     search_name: string;
     country: string;
+    // Language of the customer's documents (de, en, fr, it); empty when the list does not say.
+    language: string;
+    // Currency of the customer (CHF, EUR, USD, GBP); empty when the list does not say.
+    currency: string;
 }
 
 class CustomersService extends ApiClient {

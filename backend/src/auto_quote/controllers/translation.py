@@ -1,5 +1,6 @@
 from loguru import logger
 
+from auto_quote.controllers.staff_directory import StaffDirectory
 from auto_quote.errors import ConflictError, LLMResponseError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
 from auto_quote.models.extraction import Extraction, ExtractionDatabase, ReplyLanguage, get_current_draft, get_latest_quote
@@ -44,18 +45,22 @@ class TranslationController:
     language the salespeople work in; the model translates them when the quote goes out in another language. The translations are kept
     in the draft, so a text is translated once and again only when the salesperson changes it."""
 
-    def __init__(self, llm: LLM, extraction_database: ExtractionDatabase):
+    def __init__(self, llm: LLM, extraction_database: ExtractionDatabase, staff_directory: StaffDirectory | None = None):
         self.llm = llm
         self.extraction_database = extraction_database
+        # The function of the salesperson (VK) below the signature is translated too (Tim, 02.12.2026: the whole quote).
+        self.staff_directory = staff_directory
 
     # The quote as it is printed: the latest quote with its title, salutation and positions in the language of the quote.
     async def quote_for_output(self, extraction: Extraction) -> Quote | None:
         quote = get_latest_quote(extraction)
         if quote is None or quote.language == QuoteLanguage.GERMAN:
             return quote
-        translations = await self._translate(extraction, _quote_texts(quote), quote.language)
+        function = self._sales_function(quote)
+        translations = await self._translate(extraction, [*_quote_texts(quote), function], quote.language)
         return quote.model_copy(
             update={
+                "sales_function": translations.get(function, function),
                 "title": translations.get(quote.title, quote.title),
                 "salutation": translations.get(quote.salutation, quote.salutation),
                 "contact": translations.get(quote.contact, quote.contact),
@@ -89,7 +94,7 @@ class TranslationController:
         quote = get_latest_quote(extraction)
         if quote is None or quote.language == QuoteLanguage.GERMAN:
             return QuoteTranslation(language=QuoteLanguage.GERMAN, texts=[])
-        texts = list(dict.fromkeys(_quote_texts(quote)))
+        texts = list(dict.fromkeys(text for text in [*_quote_texts(quote), self._sales_function(quote)] if text.strip()))
         translations = await self._translate(extraction, texts, quote.language)
         return QuoteTranslation(
             language=quote.language, texts=[TranslatedText(source=text, text=translations.get(text, text)) for text in texts]
@@ -110,6 +115,13 @@ class TranslationController:
     async def translate_draft(self, extraction_id: str) -> None:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         await self.quote_for_output(extraction)
+
+    # The function of the quote's salesperson from the staff list (German), e.g. "Kundenberater"; empty without one.
+    def _sales_function(self, quote: Quote) -> str:
+        if self.staff_directory is None or not quote.sales_contact:
+            return ""
+        member = self.staff_directory.member(quote.sales_contact[0])
+        return member.function if member is not None else ""
 
     async def _translate(self, extraction: Extraction, texts: list[str], language: QuoteLanguage) -> dict[str, str]:
         draft = get_current_draft(extraction)
