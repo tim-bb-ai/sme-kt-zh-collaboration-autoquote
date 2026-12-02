@@ -175,7 +175,7 @@ extraction_controller = ExtractionController(
     quote_controller=quote_controller,
     llm=llm,
     translation_controller=translation_controller,
-    exchange_rate=lambda currency: onlineshop_controller.get_config().exchange_rates.get(currency),
+    exchange_rate=onlineshop_controller.quote_exchange_rate,
     staff_directory=staff_directory,
 )
 

@@ -389,8 +389,9 @@ class QuoteDraftController:
             if product is not None and sizes and self.onlineshop_controller is not None
             else None
         )
-        # A free line (no catalogue price) gets no price from the model: it stays empty until sales sets it.
-        free = line.type == QuoteLineType.EXTRA and not line.unit_price
+        # A free line (no catalogue price) gets no price from the model, also from older quotes with an estimate: it stays empty until
+        # sales sets it (Tim, 02.12.2026).
+        free = line.type == QuoteLineType.EXTRA
         return DraftPosition(
             size=sizes if options is not None and options.sizes else "",
             id=generate_id(),

@@ -97,9 +97,12 @@ class RoundingMode(StrEnum):
 # The exchange rates bb's CFO sets (CHF per unit of the currency), editable in the admin under «Artikel und Preise». They price the
 # purchase prices of the shop, the price lists and the supplier articles (URL, offer), see Kurs in the P-Konfig.
 class ExchangeRates(BaseModel):
+    # Purchase rates: for the purchase prices (shop, price lists, supplier articles).
     rates: dict[str, float]
+    # Quote rates: for a quote to the customer in that currency (PDF); a currency without one uses its purchase rate.
+    quote_rates: dict[str, float] = {}
 
-    @field_validator("rates")
+    @field_validator("rates", "quote_rates")
     @classmethod
     def _check_rates(cls, rates: dict[str, float]) -> dict[str, float]:
         checked = {}
@@ -129,6 +132,9 @@ class ShopConfig(BaseModel):
     # rates set, such sales prices are converted by exchange_rates / export_exchange_rates. The live shop then matches to the cent or
     # within 1 to 2 Rappen per tier, as the export only has rounded prices.
     export_exchange_rates: dict[str, float] = {}
+    # Rates for a quote to the customer in another currency (CHF per unit): the PDF divides the CHF prices by it. A currency without
+    # one uses exchange_rates. bb's values are internal and live only in the local konfiguration.json.
+    quote_exchange_rates: dict[str, float] = {}
     # The shop's markup on finishings bought in EUR or USD (print tiers, setup): sales = purchase × rate × markup. Finishings whose
     # export price does not follow it are fixed CHF prices and are not converted. bb's value is internal and lives only in the local
     # data/onlineshop/konfiguration.json (git-ignored).

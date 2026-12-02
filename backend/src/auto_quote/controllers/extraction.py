@@ -60,7 +60,7 @@ class ExtractionController:
         llm: LLM,
         # Prints the quote in its language (see TranslationController); None prints the texts as they are.
         translation_controller: TranslationController | None = None,
-        # bb's rate of a currency (CHF per unit, see «Wechselkurse» in the admin), for a PDF in EUR; None: CHF only.
+        # bb's quote rate of a currency (CHF per unit, see «Wechselkurse» in the admin), for a PDF in EUR or GBP; None: CHF only.
         exchange_rate: Callable[[str], float | None] | None = None,
         # Phone and email of the salesperson (VK) for «Kundenbetreuung» on the quote; None prints the name alone.
         staff_directory: StaffDirectory | None = None,
@@ -176,8 +176,18 @@ class ExtractionController:
         quote = _get_latest_quote(extraction)
         if self.translation_controller is not None:
             quote = await self.translation_controller.quote_for_output(extraction) or quote
-        if quote.sales_contact and self.staff_directory is not None:
-            quote = quote.model_copy(update={"sales_contact": self.staff_directory.contact_lines(quote.sales_contact[0])})
+        if self.staff_directory is not None:
+            # The quote goes out only with a salesperson (VK), who is its contact and signs it (Tim, 02.12.2026).
+            if not quote.sales_contact and self.staff_directory.members():
+                raise ConflictError("Kein VK gewählt: bitte in den Kopfdaten einen VK wählen, er steht als Kundenbetreuung in der Offerte")
+            if quote.sales_contact:
+                member = self.staff_directory.member(quote.sales_contact[0])
+                quote = quote.model_copy(
+                    update={
+                        "sales_contact": self.staff_directory.contact_lines(quote.sales_contact[0]),
+                        "sales_function": member.function if member is not None else "",
+                    }
+                )
         if quote.currency != QuoteCurrency.CHF:
             rate = self.exchange_rate(quote.currency) if self.exchange_rate is not None else None
             if not rate:

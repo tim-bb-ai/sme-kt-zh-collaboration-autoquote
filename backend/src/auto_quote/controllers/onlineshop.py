@@ -150,11 +150,21 @@ class OnlineshopController:
         self.get_config()
         raw = json.loads(self.config_file.read_text(encoding="utf-8"))
         raw["exchange_rates"] = rates.rates
+        raw["quote_exchange_rates"] = rates.quote_rates
         ShopConfig.model_validate(raw)
         temporary = self.config_file.with_suffix(".tmp")
         temporary.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(self.config_file)
-        return ExchangeRates(rates=self.get_config().exchange_rates)
+        return self.get_exchange_rates()
+
+    def get_exchange_rates(self) -> ExchangeRates:
+        config = self.get_config()
+        return ExchangeRates(rates=config.exchange_rates, quote_rates=config.quote_exchange_rates)
+
+    # CHF per unit for a quote to the customer in that currency: the quote rate, else the purchase rate; None without either.
+    def quote_exchange_rate(self, currency: str) -> float | None:
+        config = self.get_config()
+        return config.quote_exchange_rates.get(currency) or config.exchange_rates.get(currency)
 
     def find_article(self, product_reference: str) -> ShopArticle | None:
         return self.get_index().articles.get(product_reference.strip())

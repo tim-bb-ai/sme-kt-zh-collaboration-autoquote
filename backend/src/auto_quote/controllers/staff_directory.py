@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 # Columns of bb's staff list, found by their heading.
 CODE_HEADING, FIRST_NAME_HEADING, LAST_NAME_HEADING, AREA_HEADING = "Kürzel", "Vorname", "Nachname", "Bereich"
-PHONE_HEADING, EMAIL_HEADING = "Telefon", "E-Mail"
+PHONE_HEADING, EMAIL_HEADING, FUNCTION_HEADING = "Telefon", "E-Mail", "Funktion"
 
 
 # A person of bb with enventa's short sign (e.g. "QX"), for the header fields VK and ABW. Internal data: the list lives only in the
@@ -18,6 +18,7 @@ class StaffMember(BaseModel):
     area: str = ""
     phone: str = ""
     email: str = ""
+    function: str = ""
 
 
 class StaffDirectory:
@@ -42,10 +43,13 @@ class StaffDirectory:
 
     # Name, phone and email of a person, for «Kundenbetreuung» on the quote; only the name when the list does not know them.
     def contact_lines(self, name: str) -> list[str]:
-        member = next((member for member in self.members() if member.name.casefold() == name.strip().casefold()), None)
+        member = self.member(name)
         if member is None:
             return [name.strip()] if name.strip() else []
         return [line for line in (member.name, member.phone, member.email) if line]
+
+    def member(self, name: str) -> StaffMember | None:
+        return next((member for member in self.members() if member.name.casefold() == name.strip().casefold()), None)
 
 
 def _read(file: Path) -> list[StaffMember]:
@@ -76,6 +80,7 @@ def _read(file: Path) -> list[StaffMember]:
                     area=value(row, AREA_HEADING),
                     phone=value(row, PHONE_HEADING),
                     email=value(row, EMAIL_HEADING),
+                    function=value(row, FUNCTION_HEADING),
                 )
             )
     return staff

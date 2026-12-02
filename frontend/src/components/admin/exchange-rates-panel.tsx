@@ -5,11 +5,14 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { exchangeRatesService } from "@/services/exchange-rates";
+import type { ExchangeRates } from "@/services/exchange-rates";
 
 interface RateRow {
     id: number;
     currency: string;
     rate: string;
+    // Empty: the purchase rate also applies to quotes in this currency.
+    quoteRate: string;
     isNew: boolean;
 }
 
@@ -19,12 +22,19 @@ const BASE_CURRENCY = "CHF";
 const getErrorDetail = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 // Accepts «1.10» and «1,10».
 const parseRate = (text: string): number => Number(text.trim().replace(",", "."));
-const toRows = (rates: Record<string, number>): RateRow[] =>
+const toRows = ({ rates, quote_rates }: ExchangeRates): RateRow[] =>
     Object.entries(rates)
         .sort(([first], [second]) => first.localeCompare(second))
-        .map(([currency, rate], index) => ({ id: index, currency, rate: String(rate), isNew: false }));
+        .map(([currency, rate], index) => ({
+            id: index,
+            currency,
+            rate: String(rate),
+            quoteRate: currency in quote_rates ? String(quote_rates[currency]) : "",
+            isNew: false,
+        }));
 
-// The CFO's exchange rates (CHF per unit of the currency). A change applies to every price calculated after saving: the shop
+// The CFO's exchange rates (CHF per unit of the currency): the purchase rate, and the quote rate for a quote to the customer in that
+// currency (bb, 02.12.2026: GBP is quoted at another rate than it is bought). A change applies to every price calculated after saving: the shop
 // prices with a purchase price in that currency, the price lists and the supplier articles. Quotes already calculated keep
 // their prices until they are calculated again.
 export const ExchangeRatesPanel: FunctionComponent = () => {
@@ -38,7 +48,7 @@ export const ExchangeRatesPanel: FunctionComponent = () => {
     useEffect(() => {
         exchangeRatesService
             .getRates()
-            .then((result) => setRows(toRows(result.rates)))
+            .then((result) => setRows(toRows(result)))
             .catch((error: unknown) => setMessage({ isError: true, text: t("admin.rates.error", { detail: getErrorDetail(error) }) }))
             .finally(() => setIsLoading(false));
     }, [t]);
@@ -49,7 +59,7 @@ export const ExchangeRatesPanel: FunctionComponent = () => {
     };
 
     const addRow = () => {
-        setRows((current) => [...current, { id: nextId, currency: "", rate: "", isNew: true }]);
+        setRows((current) => [...current, { id: nextId, currency: "", rate: "", quoteRate: "", isNew: true }]);
         setNextId(nextId + 1);
         setMessage(null);
     };
@@ -75,6 +85,10 @@ export const ExchangeRatesPanel: FunctionComponent = () => {
             if (!Number.isFinite(rate) || rate <= 0) {
                 return t("admin.rates.invalidRate", { currency });
             }
+            const quoteRate = parseRate(row.quoteRate);
+            if (row.quoteRate.trim() !== "" && (!Number.isFinite(quoteRate) || quoteRate <= 0)) {
+                return t("admin.rates.invalidQuoteRate", { currency });
+            }
         }
         return null;
     };
@@ -88,8 +102,9 @@ export const ExchangeRatesPanel: FunctionComponent = () => {
         setIsSaving(true);
         try {
             const rates = Object.fromEntries(rows.map((row) => [row.currency.trim().toUpperCase(), parseRate(row.rate)]));
-            const result = await exchangeRatesService.setRates({ rates });
-            setRows(toRows(result.rates));
+            const quoteRates = Object.fromEntries(rows.filter((row) => row.quoteRate.trim() !== "").map((row) => [row.currency.trim().toUpperCase(), parseRate(row.quoteRate)]));
+            const result = await exchangeRatesService.setRates({ rates, quote_rates: quoteRates });
+            setRows(toRows(result));
             setMessage({ isError: false, text: t("admin.rates.saved") });
         } catch (error) {
             setMessage({ isError: true, text: t("admin.rates.error", { detail: getErrorDetail(error) }) });
@@ -113,11 +128,12 @@ export const ExchangeRatesPanel: FunctionComponent = () => {
                         {t("admin.rates.loading")}
                     </span>
                 ) : (
-                    <table className="w-full max-w-xl text-sm">
+                    <table className="w-full max-w-3xl text-sm">
                         <thead>
                             <tr className="text-left text-xs text-muted-foreground">
                                 <th className="py-1 pr-3 font-normal">{t("admin.rates.currency")}</th>
                                 <th className="py-1 pr-3 font-normal">{t("admin.rates.rate")}</th>
+                                <th className="py-1 pr-3 font-normal">{t("admin.rates.quoteRate")}</th>
                                 <th className="py-1 font-normal">
                                     <span className="sr-only">{t("admin.rates.remove")}</span>
                                 </th>
@@ -151,6 +167,16 @@ export const ExchangeRatesPanel: FunctionComponent = () => {
                                             />
                                             <span className="text-xs whitespace-nowrap text-muted-foreground">{t("admin.rates.unit", { currency: row.currency || "…" })}</span>
                                         </div>
+                                    </td>
+                                    <td className="py-1 pr-3 align-middle">
+                                        <Input
+                                            aria-label={t("admin.rates.quoteRateFor", { currency: row.currency })}
+                                            className="h-9 w-32 text-right"
+                                            inputMode="decimal"
+                                            placeholder={t("admin.rates.quoteRateEmpty")}
+                                            value={row.quoteRate}
+                                            onChange={(event) => update(row.id, { quoteRate: event.target.value })}
+                                        />
                                     </td>
                                     <td className="py-1 align-middle">
                                         <Button

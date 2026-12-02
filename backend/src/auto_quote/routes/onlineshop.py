@@ -30,7 +30,7 @@ def create_onlineshop_router(onlineshop_controller: OnlineshopController, auth_p
     # The exchange rates of bb's CFO (CHF per unit), editable in the admin.
     @router.get(EXCHANGE_RATES)
     async def get_exchange_rates(user: CurrentUser) -> ExchangeRates:
-        return ExchangeRates(rates=onlineshop_controller.get_config().exchange_rates)
+        return onlineshop_controller.get_exchange_rates()
 
     @router.put(EXCHANGE_RATES)
     async def set_exchange_rates(rates: ExchangeRates, user: CurrentUser) -> ExchangeRates:

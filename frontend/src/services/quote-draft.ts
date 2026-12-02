@@ -285,7 +285,7 @@ export interface QuoteDraft {
     scope_of_work: string;
     terms: string;
     language: QuoteLanguage;
-    // Currency of the PDF; the draft calculates in CHF, EUR is converted with bb's rates for the PDF.
+    // Currency of the PDF; the draft calculates in CHF, EUR and GBP are converted with bb's quote rates for the PDF.
     currency: QuoteCurrency;
     positions: DraftPosition[];
     // Texts of the customer documents translated by the model, per language: German text to translated text.
@@ -344,7 +344,7 @@ export interface QuoteDraftUpdate {
     currency?: QuoteCurrency;
 }
 
-export const QuoteCurrencies = ["CHF", "EUR"] as const;
+export const QuoteCurrencies = ["CHF", "EUR", "GBP"] as const;
 export type QuoteCurrency = (typeof QuoteCurrencies)[number];
 
 export interface DraftPositionInput {

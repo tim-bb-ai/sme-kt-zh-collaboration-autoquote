@@ -116,7 +116,7 @@ class TemplateQuoteRenderer(QuoteRenderer):
     def __init__(self, template: QuoteTemplate, template_folder: Path):
         self.template = template
         self._currency = BASE_CURRENCY
-        self._signature = template.signature
+        self._signature = [template.signature]
         self.template_folder = template_folder
         # One renderer per further language, with the fixed texts of the template in that language (see QuoteTemplate.for_language).
         self._language_renderers: dict[QuoteLanguage, TemplateQuoteRenderer] = {}
@@ -139,8 +139,8 @@ class TemplateQuoteRenderer(QuoteRenderer):
             return renderer.render(quote=quote, issue_date=issue_date)
         # The template names CHF in the price columns; a quote in EUR shows its currency there.
         self._currency = str(quote.currency)
-        # The salesperson of the quote (VK) signs instead of the template's name.
-        self._signature = quote.sales_contact[0] if quote.sales_contact else self.template.signature
+        # The salesperson of the quote (VK) signs instead of the template's name, with the function below (Tim, 02.12.2026).
+        self._signature = [quote.sales_contact[0], quote.sales_function] if quote.sales_contact else [self.template.signature]
         pages = self._lay_out(quote=quote, issue_date=self.template.test.issue_date or issue_date)
         buffer = BytesIO()
         canvas = Canvas(buffer, pagesize=A4)
@@ -363,9 +363,9 @@ class TemplateQuoteRenderer(QuoteRenderer):
         for index, line in enumerate(self.template.greeting):
             y += layout.greeting_gap if index == 0 and texts else (layout.greeting_line_height if index else 0)
             texts.append(_Text(line, layout.left, y, medium=index in self.emphasis.greeting_lines))
-        if self._signature:
-            y = y + layout.signature_gap if texts else y
-            texts.append(_Text(self._signature, layout.left, y))
+        for index, line in enumerate(line for line in self._signature if line):
+            y = y + (layout.greeting_line_height if index else layout.signature_gap) if texts else y
+            texts.append(_Text(line, layout.left, y))
         return texts
 
     def _draw_images(self, canvas: Canvas) -> None:
