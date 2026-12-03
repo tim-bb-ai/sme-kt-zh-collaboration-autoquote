@@ -190,7 +190,7 @@ class HandoverRecord(BaseModel):
     folder: str
     quote_number: str
     total: float
-    # Positions handed over although their margin is below the minimum (line numbers and titles).
+    # What was handed over although the margin is below the minimum, e.g. "Total 24.5 % DB" (before 02.12.2026: positions).
     low_margin_confirmed: list[str] = []
 
 

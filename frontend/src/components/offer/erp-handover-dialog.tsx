@@ -15,9 +15,10 @@ interface Props {
     onClose: () => void;
 }
 
-// "Ins enventa übernehmen": checks the quote first (customer number, prices, margin per position), shows what is missing, below
-// the minimum margin or without a price, and writes the handover package for the RPA robot only after the salesperson confirms
-// (Bauplan Etappe 7; lines without a price need a confirmation, no block: Tim, 02.12.2026).
+// "Ins enventa übernehmen": checks the quote first (customer number, VK, prices, margin of the total), shows what is missing, a total
+// below the minimum margin or lines without a price, and writes the handover package for the RPA robot only after the salesperson
+// confirms (Bauplan Etappe 7; lines without a price need a confirmation, no block; the minimum margin is for the total only: Tim,
+// 02.12.2026).
 export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose }) => {
     const { t } = useTranslation();
     const { extraction, draft } = workspace;
@@ -36,7 +37,8 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
     }, [extraction]);
 
     const isBlocked = check !== null && check.blocking.length > 0;
-    const hasLowMargin = check !== null && check.low_margin.length > 0;
+    const hasLowMargin = check !== null && check.low_margin;
+    const totalMargin = check?.total_margin_percent ?? null;
     const hasWithoutPrice = check !== null && check.without_price.length > 0;
 
     const confirm = async () => {
@@ -82,9 +84,8 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
                             <div className="rounded-md bg-bb-lachs-25 px-3 py-2">
                                 <div className="flex items-center gap-2 font-semibold">
                                     <TriangleAlert className="size-4" />
-                                    {t("offer.erp.lowMargin", { percent: check.min_margin_percent })}
+                                    {t("offer.erp.lowMargin", { margin: totalMargin?.toFixed(1), percent: check.min_margin_percent })}
                                 </div>
-                                <PositionList items={check.low_margin} />
                             </div>
                         )}
                         {hasWithoutPrice && (
@@ -102,7 +103,11 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
                                 <PositionList items={check.unknown_margin} />
                             </div>
                         )}
-                        {!isBlocked && !hasLowMargin && !hasWithoutPrice && <p>{t("offer.erp.ready")}</p>}
+                        {!isBlocked && !hasLowMargin && !hasWithoutPrice && (
+                            <p>
+                                {totalMargin === null ? t("offer.erp.readyNoMargin") : t("offer.erp.ready", { margin: totalMargin.toFixed(1), percent: check.min_margin_percent })}
+                            </p>
+                        )}
                         {!isBlocked && <p className="text-xs text-muted-foreground">{t("offer.erp.packageHint")}</p>}
                     </div>
                 )}

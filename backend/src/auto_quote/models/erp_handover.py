@@ -8,8 +8,9 @@ from auto_quote.models.quote_draft import DraftHeader, PositionSource
 # The handover of a quote to the ERP (enventa): a folder per handover with a JSON file and the quote PDF, which the RPA robot reads
 # (a later enventa import can read the same files). First version, to be agreed with the person who looks after the robot.
 
-PACKAGE_FORMAT_VERSION = "1"
-# Below this margin (DB in percent of the unit price) the salesperson confirms the position before the handover (Bauplan Etappe 7).
+PACKAGE_FORMAT_VERSION = "2"
+# Below this margin (DB in percent of the quote total, counting the positions with a known cost price) the salesperson confirms the
+# quote before the handover. The rule is for the total only, single positions may be lower (Tim, 02.12.2026).
 MIN_MARGIN_PERCENT = 30.0
 
 
@@ -26,8 +27,10 @@ class HandoverPositionCheck(BaseModel):
 class HandoverCheck(BaseModel):
     # Reasons the quote cannot go to the ERP yet, in German for the salesperson (e.g. no customer number); empty when it can.
     blocking: list[str]
-    # Positions below MIN_MARGIN_PERCENT; the salesperson confirms them before the handover.
-    low_margin: list[HandoverPositionCheck]
+    # DB margin of the whole quote in percent, as the total bar shows it; None when no position has a known cost price.
+    total_margin_percent: float | None = None
+    # The total margin is below MIN_MARGIN_PERCENT; the salesperson confirms the quote before the handover.
+    low_margin: bool = False
     # Priced positions without a known cost price; shown, they do not stop the handover.
     unknown_margin: list[HandoverPositionCheck]
     # Positions without a price (e.g. a free line nobody priced yet); the salesperson confirms them before the handover, they go over
@@ -37,7 +40,7 @@ class HandoverCheck(BaseModel):
 
 
 class HandoverRequest(BaseModel):
-    # The salesperson saw the positions below the minimum margin and hands the quote over anyway.
+    # The salesperson saw that the total margin is below the minimum and hands the quote over anyway.
     confirm_low_margin: bool = False
     # The salesperson saw the positions without a price and hands the quote over anyway.
     confirm_without_price: bool = False
@@ -105,8 +108,6 @@ class HandoverPosition(BaseModel):
     formula_price: float | None
     cost_price: float | None
     margin_percent: float | None
-    # The salesperson confirmed the position although its margin is below the minimum.
-    low_margin_confirmed: bool
     components: list[HandoverComponent]
 
 
@@ -119,8 +120,12 @@ class HandoverPackage(BaseModel):
     header: DraftHeader = DraftHeader()
     # Language of the customer documents; the texts in this file are German.
     language: QuoteLanguage
+    # The prices in this file are in CHF, also when the PDF shows another currency (Tim, 02.12.2026: in CHF for now, to be clarified).
     currency: str = "CHF"
     total: float
+    # DB margin of the whole quote in percent; the salesperson confirmed handing it over below MIN_MARGIN_PERCENT.
+    margin_percent: float | None = None
+    low_margin_confirmed: bool = False
     customer: HandoverCustomer
     positions: list[HandoverPosition]
     pdf_file: str

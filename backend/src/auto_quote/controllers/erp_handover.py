@@ -31,7 +31,8 @@ PACKAGE_FILE_NAME = "offerte.json"
 class ErpHandoverController:
     """Hands a quote over to the ERP (enventa) as a folder the RPA robot reads: offerte.json with customer, quote number and positions
     (German texts, quantities, prices, components) and the quote PDF. Positions below the minimum margin need the salesperson's
-    confirmation, and so do positions without a price; without a customer number the quote cannot go over. The folder holds purchase prices, so it
+    confirmation of the total below the minimum margin, and so do positions without a price; without a customer number or VK the quote
+    cannot go over. The folder holds purchase prices, so it
     lies outside the repository (ENVENTA_HANDOVER_FOLDER, by default in the git-ignored data folder)."""
 
     def __init__(
@@ -62,10 +63,9 @@ class ErpHandoverController:
         if check.blocking:
             raise ConflictError("Die Offerte kann noch nicht ins enventa: " + "; ".join(check.blocking))
         if check.low_margin and not request.confirm_low_margin:
-            raise ConflictError(f"{len(check.low_margin)} Position(en) unter {MIN_MARGIN_PERCENT:g} % DB, bitte bestätigen")
+            raise ConflictError(f"Total unter {MIN_MARGIN_PERCENT:g} % DB, bitte bestätigen")
         if check.without_price and not request.confirm_without_price:
             raise ConflictError(f"{len(check.without_price)} Position(en) ohne Preis, bitte bestätigen")
-        confirmed_ids = {item.position_id for item in check.low_margin}
 
         created = datetime.now()
         folder = self._new_folder(draft.number, created)
@@ -79,11 +79,10 @@ class ErpHandoverController:
             header=draft.header,
             language=draft.language,
             total=draft.total,
+            margin_percent=check.total_margin_percent,
+            low_margin_confirmed=check.low_margin,
             customer=HandoverCustomer(**customer.model_dump()),
-            positions=[
-                self._position(index + 1, position, _line(calculation, index), position.id in confirmed_ids)
-                for index, position in enumerate(draft.positions)
-            ],
+            positions=[self._position(index + 1, position, _line(calculation, index)) for index, position in enumerate(draft.positions)],
             pdf_file=pdf_name,
         )
         folder.mkdir(parents=True)
@@ -99,7 +98,7 @@ class ErpHandoverController:
             folder=str(folder),
             quote_number=draft.number,
             total=draft.total,
-            low_margin_confirmed=[f"{item.line_number}. {item.title}" for item in check.low_margin],
+            low_margin_confirmed=[f"Total {check.total_margin_percent:.1f} % DB"] if check.low_margin else [],
         )
         # Read again, so only the record is added to the draft as it is now.
         latest = await self.quote_draft_controller.get_draft(extraction_id)
@@ -128,7 +127,7 @@ class ErpHandoverController:
             suffix += 1
         return folder
 
-    def _position(self, line_number: int, position: DraftPosition, line: LineCalculation | None, confirmed: bool) -> HandoverPosition:
+    def _position(self, line_number: int, position: DraftPosition, line: LineCalculation | None) -> HandoverPosition:
         return HandoverPosition(
             line_number=line_number,
             product_reference=position.product_reference,
@@ -148,7 +147,6 @@ class ErpHandoverController:
             formula_price=position.formula_price,
             cost_price=line.cost_price if line is not None else None,
             margin_percent=line.quoted_margin_percent if line is not None else None,
-            low_margin_confirmed=confirmed,
             components=[
                 HandoverComponent(
                     position=component.position,
@@ -199,15 +197,20 @@ def _check(draft: QuoteDraft, calculation: QuoteCalculation | None, needs_sales_
         blocking.append("VK fehlt (Kopfdaten)")
     if not draft.positions:
         blocking.append("keine Positionen")
-    low_margin: list[HandoverPositionCheck] = []
     unknown_margin: list[HandoverPositionCheck] = []
     without_price: list[HandoverPositionCheck] = []
+    # DB of the quote as the total bar computes it: earnings and sales of the positions with a known cost price.
+    earnings = 0.0
+    costed_sales = 0.0
     for index, position in enumerate(draft.positions):
+        line = _line(calculation, index)
+        if line is not None and line.cost_price is not None:
+            earnings += (position.unit_price - line.cost_price) * position.quantity
+            costed_sales += position.total
         unpriced = position.id in draft.positions_without_price
         # Lines with price 0 (e.g. "Drucknebenkosten inklusive", postage at cost) have no margin to check.
         if position.unit_price == 0 and not unpriced:
             continue
-        line = _line(calculation, index)
         margin = line.quoted_margin_percent if line is not None and not unpriced else None
         item = HandoverPositionCheck(
             position_id=position.id,
@@ -221,9 +224,14 @@ def _check(draft: QuoteDraft, calculation: QuoteCalculation | None, needs_sales_
             without_price.append(item)
         elif margin is None:
             unknown_margin.append(item)
-        elif margin < MIN_MARGIN_PERCENT:
-            low_margin.append(item)
-    return HandoverCheck(blocking=blocking, low_margin=low_margin, unknown_margin=unknown_margin, without_price=without_price)
+    total_margin = round(earnings / costed_sales * 100, 1) if costed_sales > 0 else None
+    return HandoverCheck(
+        blocking=blocking,
+        total_margin_percent=total_margin,
+        low_margin=total_margin is not None and total_margin < MIN_MARGIN_PERCENT,
+        unknown_margin=unknown_margin,
+        without_price=without_price,
+    )
 
 
 PKONFIG_SUFFIX = "_P"

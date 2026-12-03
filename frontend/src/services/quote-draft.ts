@@ -329,7 +329,9 @@ export interface HandoverPositionCheck {
 // What "Ins enventa übernehmen" checks first: blocking reasons (in German), positions below the minimum margin, unknown margins.
 export interface HandoverCheck {
     blocking: string[];
-    low_margin: HandoverPositionCheck[];
+    // DB margin of the whole quote, as the total bar shows it; the minimum applies to it, not to single positions.
+    total_margin_percent: number | null;
+    low_margin: boolean;
     unknown_margin: HandoverPositionCheck[];
     // Positions without a price; the salesperson confirms them, they go over with price 0.
     without_price: HandoverPositionCheck[];
