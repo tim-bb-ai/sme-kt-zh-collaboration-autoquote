@@ -15,7 +15,7 @@ from auto_quote.models.quote_calculation import (
     QuoteCalculation,
     QuoteCalculationData,
 )
-from auto_quote.models.quote_draft import DraftPosition, PkonfigArticles, PkonfigAutomatic, PositionSource
+from auto_quote.models.quote_draft import DraftPosition, PkonfigArticles, PkonfigAutomatic, PositionSource, SetupArticleRule
 from auto_quote.price_lists.calculation import CENT, HUNDRED, apply_component_edits, calculate_components, decimal, round_cent
 
 
@@ -29,6 +29,9 @@ OWN_ROW_KEY = f"{ComponentGroup.ARTICLE}|own"
 AUTOMATIC_SOURCE = "P-Konfig"
 AUTOMATIC_POSITION = 900
 ARTICLE_PLACEHOLDER = "{article}"
+# Endings of the rows the online shop and the price lists give a finishing's one-off costs and handling (e.g. "<technique>_setup").
+SETUP_SUFFIX = "_setup"
+HANDLING_SUFFIX = "_handling"
 
 
 class QuoteCalculationController:
@@ -98,16 +101,16 @@ class QuoteCalculationController:
         note: str = "",
         cost_complete: bool = True,
     ) -> LineCalculation:
-        rows = list(components) or _own_row(line)
-        rows += self._automatic_rows(line, rows)
+        settings = self._pkonfig_articles()
+        rows = self._erp_references(list(components), line.quantity, settings) or _own_row(line)
+        rows += self._automatic_rows(line, rows, settings)
         rows = apply_component_edits(rows, edits, line.quantity)
         # The row of its own has no EK until the salesperson enters one: until then the cost and the margin are not known.
         if any(row.key == OWN_ROW_KEY and not row.edited for row in rows):
             cost_complete = False
         return line_calculation(line, rows, note, cost_complete)
 
-    def _automatic_rows(self, line: QuoteLine, rows: list[CalculatedComponent]) -> list[CalculatedComponent]:
-        settings = self._pkonfig_articles()
+    def _automatic_rows(self, line: QuoteLine, rows: list[CalculatedComponent], settings: PkonfigArticles) -> list[CalculatedComponent]:
         wanted = [article for article in settings.articles if article.automatic != PkonfigAutomatic.NEVER]
         if not wanted:
             return []
@@ -136,6 +139,36 @@ class QuoteCalculationController:
                 )
             )
         return calculate_components(added, line.quantity) if added else []
+
+    # The ERP article numbers of the one-off finishing costs and the handling instead of the online shop's codes, so the P-Konfig names
+    # the articles the ERP has; the row keeps its key, so changes the salesperson made to it still apply.
+    def _erp_references(self, rows: list[CalculatedComponent], quantity: float, settings: PkonfigArticles) -> list[CalculatedComponent]:
+        known = {article.reference for article in settings.articles}
+        mapped = []
+        for row in rows:
+            reference = ""
+            if row.reference.endswith(SETUP_SUFFIX) and settings.setup_rules:
+                reference = self._setup_article(row, quantity, settings, known)
+            elif row.reference.endswith(HANDLING_SUFFIX) and settings.handling_article:
+                reference = settings.handling_article
+            mapped.append(row.model_copy(update={"reference": reference}) if reference else row)
+        return mapped
+
+    def _setup_article(self, row: CalculatedComponent, quantity: float, settings: PkonfigArticles, known: set[str]) -> str:
+        code = row.reference.removesuffix(SETUP_SUFFIX)
+        technique = self.onlineshop_controller.get_index().techniques.get(code) if self.onlineshop_controller is not None else None
+        text = " ".join([code, technique.technique if technique is not None else "", row.label]).casefold()
+        default = next((rule for rule in settings.setup_rules if not rule.words), settings.setup_rules[-1])
+        rule = next((rule for rule in settings.setup_rules if any(word.casefold() in text for word in rule.words)), default)
+        # A one-off cost is spread over the quantity: its amount is the price per piece times the pieces.
+        amount = round_cent(decimal(row.gross_price_per_unit) * decimal(quantity if quantity > 0 else 1))
+        if amount == 0:
+            step = rule.prefix + settings.setup_included_suffix
+        else:
+            step = rule.prefix + f"{int(amount):03d}" if amount == amount.to_integral_value() and amount < 1000 else ""
+        if step in known:
+            return step
+        return _other_setup_article(rule, settings, known) or _other_setup_article(default, settings, known)
 
     def _is_food(self, reference: str, settings: PkonfigArticles) -> bool:
         if not reference or not settings.food_categories or self.onlineshop_controller is None:
@@ -192,6 +225,11 @@ class QuoteCalculationController:
             components = self.price_list_controller.calculate(reference, line.quantity, line.finishing, line.finishing_sides)
             note = self.price_list_controller.provisional_note(reference)
         return self.complete_line(line, components or [], edits, note, cost_complete)
+
+
+def _other_setup_article(rule: SetupArticleRule, settings: PkonfigArticles, known: set[str]) -> str:
+    article = rule.other or rule.prefix + settings.setup_other_suffix
+    return article if article in known else ""
 
 
 # The row of its own of a line without a calculation: the line's article with the price the line has, EK still to be entered.

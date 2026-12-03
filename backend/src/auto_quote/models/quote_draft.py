@@ -124,11 +124,28 @@ class PkonfigArticle(BaseModel):
     automatic: PkonfigAutomatic = PkonfigAutomatic.NEVER
 
 
+class SetupArticleRule(BaseModel):
+    # Words of the finishing (technique code, kind or name, compared without case) that pick this rule; empty: the rule for all others.
+    words: list[str] = []
+    # ERP articles for one-off finishing costs in steps: prefix + the amount in CHF with three digits (e.g. "<prefix>060").
+    prefix: str
+    # The article for an amount without its own step; empty: prefix + PkonfigArticles.setup_other_suffix.
+    other: str = ""
+
+
 class PkonfigArticles(BaseModel):
     articles: list[PkonfigArticle] = []
     # Categories of the online shop that hold food, as the export names them; a category counts when it starts with one of these
     # (e.g. a main category and the code of its subcategories). Only in the local file.
     food_categories: list[str] = []
+    # The ERP article of a finishing's one-off costs (Tim, 03.12.2026): by the kind of finishing and the amount, e.g. CHF 60 the step
+    # article for 60, nothing to pay the «included» article, any other amount the «individual» one. Without rules the rows keep the
+    # online shop's code. Only in the local file.
+    setup_rules: list[SetupArticleRule] = []
+    setup_included_suffix: str = ""
+    setup_other_suffix: str = ""
+    # The ERP article of the online shop's handling costs per finishing position; empty: the shop's code stays.
+    handling_article: str = ""
 
 
 class DraftPosition(BaseModel):
