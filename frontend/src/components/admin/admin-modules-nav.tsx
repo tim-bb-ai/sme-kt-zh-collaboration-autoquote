@@ -1,7 +1,10 @@
+import { useState } from "react";
 import type { FunctionComponent } from "react";
 import { Link } from "@tanstack/react-router";
-import { CalculatorIcon, ListChecksIcon, MailIcon, PackageIcon } from "lucide-react";
+import { CalculatorIcon, ListChecksIcon, MailIcon, PackageIcon, PresentationIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Switch } from "@/components/ui/switch";
+import { setDemoMode, useDemoMode } from "@/hooks/useDemoMode";
 import { cn } from "@/lib/utils";
 
 const MODULE_LINK_CLASS_NAME =
@@ -34,6 +37,41 @@ export const AdminModulesNav: FunctionComponent = () => {
                     </Link>
                 ))}
             </nav>
+            <DemoModeSwitch />
         </aside>
+    );
+};
+
+// Vorzeigemodus (Tim, 03.12.2026): one switch for the whole tool; on, every margin shows a made-up 20 to 25 % (workshops).
+const DemoModeSwitch: FunctionComponent = () => {
+    const { t } = useTranslation();
+    const isOn = useDemoMode();
+    const [isSaving, setIsSaving] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const toggle = async (checked: boolean) => {
+        setIsSaving(true);
+        setError(null);
+        try {
+            await setDemoMode(checked);
+        } catch (caught: unknown) {
+            setError(t("admin.modules.demoModeError", { detail: caught instanceof Error ? caught.message : String(caught) }));
+        } finally {
+            setIsSaving(false);
+        }
+    };
+
+    return (
+        <label className={cn("flex items-start gap-3 rounded-md border border-border p-2.5", isOn && "border-ink bg-bb-gelb-50")}>
+            <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-md bg-bb-grau-hell text-ink">
+                <PresentationIcon className="size-[1.15rem]" />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="text-sm font-semibold">{t("admin.modules.demoMode")}</span>
+                <span className="text-xs break-words text-muted-foreground">{isOn ? t("admin.modules.demoModeOn") : t("admin.modules.demoModeHint")}</span>
+                {error !== null && <span className="text-xs break-words text-destructive">{error}</span>}
+            </span>
+            <Switch checked={isOn} disabled={isSaving} onCheckedChange={(checked) => void toggle(checked)} className="mt-1" />
+        </label>
     );
 };

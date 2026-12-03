@@ -2,11 +2,13 @@ import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
 import { MarginField, formatChf, priceForMargin } from "@/components/offer/fields";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
+import { useShownMargins } from "@/hooks/useDemoMode";
 
 // Total, earnings and margin of the quote. Earnings and margin count only the positions whose cost price is known.
 export const TotalBar: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ workspace }) => {
     const { t } = useTranslation();
     const { draft, calculation } = workspace;
+    const shown = useShownMargins();
     if (draft === null) {
         return null;
     }
@@ -24,7 +26,9 @@ export const TotalBar: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ wor
         earnings += (position.unit_price - cost) * position.quantity;
         costedSales += position.total;
     });
-    const margin = costedSales > 0 ? Math.round((earnings / costedSales) * 1000) / 10 : null;
+    const seed = `${draft.number}|total`;
+    const margin = shown.percent(costedSales > 0 ? Math.round((earnings / costedSales) * 1000) / 10 : null, seed);
+    const shownEarnings = shown.amount(earnings, costedSales, seed) ?? earnings;
 
     // A typed total margin prices every position with a known cost price at that margin (manual price); the others stay.
     const setMargin = async (percent: number) => {
@@ -45,13 +49,13 @@ export const TotalBar: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ wor
             </div>
             <div>
                 <div className="text-xs text-white/70">{t("offer.total.earnings")}</div>
-                <div className="text-xl font-semibold text-bb-gruen tabular-nums">{margin === null ? "–" : formatChf(earnings)}</div>
+                <div className="text-xl font-semibold text-bb-gruen tabular-nums">{margin === null ? "–" : formatChf(shownEarnings)}</div>
             </div>
             <div>
                 <div className="text-xs text-white/70">{t("offer.total.margin")}</div>
                 <MarginField
                     percent={margin}
-                    isDisabled={margin === null}
+                    isDisabled={margin === null || shown.isDemo}
                     onCommit={(percent) => void setMargin(percent)}
                     className="mt-0.5 w-28"
                     inputClassName="py-0.5 text-xl"

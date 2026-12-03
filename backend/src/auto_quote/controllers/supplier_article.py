@@ -27,7 +27,7 @@ from auto_quote.models.supplier_article import (
     SupplierFactors,
     SupplierPriceTier,
 )
-from auto_quote.price_lists.calculation import EXCHANGE_RATE_LABEL, SUPPLIER_FACTOR_LABEL, calculate_components
+from auto_quote.price_lists.calculation import EXCHANGE_RATE_LABEL, SUPPLIER_FACTOR_LABEL, calculate_components, sales_price
 from auto_quote.utils.json_schema import build_strict_object
 
 
@@ -164,7 +164,7 @@ class SupplierArticleController:
         if factor is None:
             return SupplierPrice(None, [], "Kein Lieferantenfaktor (LF) hinterlegt, Preis bitte von Hand setzen")
         components = calculate_components(self._components(article, quantity, rate, factor, source_label), quantity)
-        price = round(sum(component.sales_price_per_unit for component in components), 2)
+        price = sales_price(components)
         provisional = " (vorläufig)" if factors.provisional and not _has_own_factor(factors, article) else ""
         currency = article.currency.upper()
         rate_text = "" if currency == CHF else f" × Kurs {rate:g}"

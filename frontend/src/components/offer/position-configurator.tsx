@@ -28,6 +28,7 @@ import { exchangeRatesService } from "@/services/exchange-rates";
 import { PositionSources, quoteDraftService } from "@/services/quote-draft";
 import type { DraftPosition, DraftPositionUpdate, PkonfigArticle, PositionConfiguration, PositionConfigurationRequest, ShopArticleInfo } from "@/services/quote-draft";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
+import { useDemoMode, useShownMargins } from "@/hooks/useDemoMode";
 
 // The P-Konfig of one position: the price built bottom-up from purchase prices (components per group, cost price, formula and manual
 // price, margin), the quote text and the variant. Purchase prices are shown here only, never in the PDF or the reply mail.
@@ -324,6 +325,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
     const [costArticles, setCostArticles] = useState<PkonfigArticle[]>([]);
     const [rates, setRates] = useState<Record<string, number>>({});
     const latestRequest = useRef(0);
+    const shown = useShownMargins();
     const articleOptions = useArticleOptions(position.source === PositionSources.SHOP ? position.product_reference : null);
 
     useEffect(() => {
@@ -376,9 +378,15 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
     const formulaPrice = configuration?.position.formula_price ?? position.formula_price;
     const appliedManual = mode === "manual" ? manualPrice : null;
     const price = appliedManual ?? formulaPrice;
-    const formulaMargin = marginPercent(formulaPrice, cost);
-    const manualMargin = marginPercent(appliedManual, cost);
-    const margin = marginPercent(price, cost);
+    // Vorzeigemodus: made-up margins (and margins in CHF from them) instead of the real ones; the same values as on the position card.
+    const formulaMargin = shown.percent(marginPercent(formulaPrice, cost), `${position.id}|formula`);
+    const manualMargin = shown.percent(marginPercent(appliedManual, cost), `${position.id}|manual`);
+    const marginSeed = `${position.id}|${appliedManual !== null ? "manual" : "formula"}`;
+    const margin = shown.percent(marginPercent(price, cost), marginSeed);
+    const formulaMarginAmount = shown.amount(cost !== null && formulaPrice !== null ? formulaPrice - cost : null, formulaPrice, `${position.id}|formula`);
+    const marginPerUnit = shown.amount(cost !== null && price !== null ? price - cost : null, price, marginSeed);
+    // The cost price as shown: in the Vorzeigemodus price minus the made-up margin, so price and cost do not give the real margin away.
+    const shownCost = shown.isDemo && cost !== null && price !== null && marginPerUnit !== null ? price - marginPerUnit : cost;
     const editsChanged = JSON.stringify(edits) !== JSON.stringify(position.component_edits);
     const finishingChanged = finishing.finishing !== position.finishing || finishing.finishing_sides !== position.finishing_sides;
     const isDirty =
@@ -513,8 +521,15 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                     <>
                                         <Panel className={cn("transition-opacity", isLoading && "opacity-60")}>
                                             <PanelLabel>{t("offer.configurator.bars")}</PanelLabel>
-                                            {hasCalculation && cost !== null ? (
-                                                <CostBars calculation={calculation} cost={cost} formulaPrice={formulaPrice} manualPrice={appliedManual} margin={margin} />
+                                            {hasCalculation && cost !== null && shownCost !== null ? (
+                                                <CostBars
+                                                    calculation={calculation}
+                                                    cost={shownCost}
+                                                    scale={cost > 0 ? shownCost / cost : 1}
+                                                    formulaPrice={formulaPrice}
+                                                    manualPrice={appliedManual}
+                                                    margin={margin}
+                                                />
                                             ) : (
                                                 <p className="mt-3 text-sm text-muted-foreground">{t("offer.configurator.noCost")}</p>
                                             )}
@@ -537,7 +552,14 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                                     className="w-80"
                                                 />
                                             </div>
-                                            <ComponentTable calculation={calculation} article={configuration.article} context={rowContext} onChange={changeRow} onDrop={dropRow} />
+                                            <ComponentTable
+                                                calculation={calculation}
+                                                article={configuration.article}
+                                                context={rowContext}
+                                                costScale={cost !== null && shownCost !== null && cost > 0 ? shownCost / cost : 1}
+                                                onChange={changeRow}
+                                                onDrop={dropRow}
+                                            />
                                             {edits.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{t("offer.configurator.editedRows")}</p>}
                                         </Panel>
                                     </>
@@ -594,14 +616,14 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                     </div>
                                     <div className="flex items-baseline justify-between text-sm">
                                         <span className="text-muted-foreground">{t("offer.configurator.costPrice")}</span>
-                                        <span className="font-semibold tabular-nums">{cost !== null ? formatChf(cost) : "–"}</span>
+                                        <span className="font-semibold tabular-nums">{shownCost !== null ? formatChf(shownCost) : "–"}</span>
                                     </div>
                                     <PriceOption isSelected={mode === "formula"} onSelect={() => setMode("formula")} label={t("offer.configurator.formula")}>
                                         <div className="text-right">
                                             <div className="font-semibold tabular-nums">{formulaPrice !== null ? formatChf(formulaPrice) : "–"}</div>
                                             {cost !== null && formulaPrice !== null && (
                                                 <div className="text-xs text-muted-foreground tabular-nums">
-                                                    {t("offer.configurator.margin", { amount: formatChf(formulaPrice - cost) })} · <MarginTag percent={formulaMargin} />
+                                                    {t("offer.configurator.margin", { amount: formatChf(formulaMarginAmount ?? 0) })} · <MarginTag percent={formulaMargin} />
                                                 </div>
                                             )}
                                         </div>
@@ -632,7 +654,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                             {/* A typed margin sets the manual price (Tim, 01.12.2026). */}
                                             <MarginField
                                                 percent={margin}
-                                                isDisabled={cost === null}
+                                                isDisabled={cost === null || shown.isDemo}
                                                 onCommit={(percent) => {
                                                     const typedPrice = cost !== null ? priceForMargin(cost, percent) : null;
                                                     if (typedPrice !== null) {
@@ -644,9 +666,9 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                                 inputClassName="py-0.5"
                                             />
                                         </Metric>
-                                        <Metric label={t("offer.configurator.marginPerUnit")}>{cost !== null && price !== null ? formatChf(price - cost) : "–"}</Metric>
+                                        <Metric label={t("offer.configurator.marginPerUnit")}>{marginPerUnit !== null ? formatChf(marginPerUnit) : "–"}</Metric>
                                         <Metric label={t("offer.configurator.positionValue")}>{price !== null ? formatChf(price * quantity) : "–"}</Metric>
-                                        <Metric label={t("offer.configurator.earnings")}>{cost !== null && price !== null ? formatChf((price - cost) * quantity) : "–"}</Metric>
+                                        <Metric label={t("offer.configurator.earnings")}>{marginPerUnit !== null ? formatChf(marginPerUnit * quantity) : "–"}</Metric>
                                     </div>
                                 </Panel>
                                 {configuration.position.warning !== "" && <ShopWarning text={configuration.position.warning} />}
@@ -693,6 +715,8 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
 interface CostBarsProps {
     calculation: LineCalculation;
     cost: number;
+    // Factor on the group sums, so they add up to the cost price shown (below 1 or above 1 only in the Vorzeigemodus).
+    scale: number;
     formulaPrice: number | null;
     manualPrice: number | null;
     margin: number | null;
@@ -710,13 +734,13 @@ interface Bar {
 
 // Waterfall per piece: the groups stacked up to the cost price, then the manual and the formula price. The price that counts is filled
 // in the colour of its margin; the formula price is only outlined while a manual price is set.
-const CostBars: FunctionComponent<CostBarsProps> = ({ calculation, cost, formulaPrice, manualPrice, margin }) => {
+const CostBars: FunctionComponent<CostBarsProps> = ({ calculation, cost, scale, formulaPrice, manualPrice, margin }) => {
     const { t } = useTranslation();
     const sums = costByGroup(calculation);
     const bars: Bar[] = [];
     let start = 0;
     GROUP_ORDER.forEach((group, index) => {
-        const value = sums[group];
+        const value = sums[group] * scale;
         bars.push({
             key: group,
             label: t(`offer.configurator.groups.${group}`),
@@ -792,20 +816,22 @@ const parseCell = (text: string): number | null => {
 };
 
 // A number in the table: typed freely, taken with Enter, Tab or leaving the cell; an invalid text goes back to the value.
-const NumberCell: FunctionComponent<{ value: number; onCommit: (value: number) => void; minDecimals?: number; maxDecimals?: number; className?: string; title?: string }> = ({
-    value,
-    onCommit,
-    minDecimals = 2,
-    maxDecimals = 4,
-    className,
-    title,
-}) => {
+const NumberCell: FunctionComponent<{
+    value: number;
+    onCommit: (value: number) => void;
+    minDecimals?: number;
+    maxDecimals?: number;
+    className?: string;
+    title?: string;
+    // Shown only, e.g. an EK made up in the Vorzeigemodus that must not be taken as a real value.
+    isReadOnly?: boolean;
+}> = ({ value, onCommit, isReadOnly = false, minDecimals = 2, maxDecimals = 4, className, title }) => {
     const shown = inputText(value, minDecimals, maxDecimals);
     const [text, setText] = useState(shown);
     useEffect(() => setText(shown), [shown]);
     const commit = () => {
         const number = parseCell(text);
-        if (number === null || number < 0) {
+        if (isReadOnly || number === null || number < 0) {
             setText(shown);
         } else if (inputText(number, minDecimals, maxDecimals) !== shown) {
             onCommit(number);
@@ -816,6 +842,7 @@ const NumberCell: FunctionComponent<{ value: number; onCommit: (value: number) =
             inputMode="decimal"
             value={text}
             title={title}
+            readOnly={isReadOnly}
             size={Math.max(text.length, 4)}
             onChange={(event) => setText(event.target.value)}
             onBlur={commit}
@@ -876,12 +903,16 @@ interface ComponentTableProps {
     calculation: LineCalculation;
     article: ShopArticleInfo | null;
     context: RowContext;
+    // Factor on the EK shown (1 outside the Vorzeigemodus): EK and Einstand go up by it and the LF down, so EK × Kurs × LF still
+    // gives the VP brutto while the margin shown is the made-up one.
+    costScale: number;
     onChange: (component: CalculationComponent, field: RowField, value: RowValue) => void;
     onDrop: (key: string) => void;
 }
 
-const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, article, context, onChange, onDrop }) => {
+const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, article, context, costScale, onChange, onDrop }) => {
     const { t } = useTranslation();
+    const isDemo = useDemoMode();
     const listId = useId();
     const components = [...calculation.components].sort(
         (first, second) => GROUP_ORDER.indexOf(first.group) - GROUP_ORDER.indexOf(second.group) || first.position - second.position,
@@ -940,12 +971,12 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, a
                 </thead>
                 <tbody className="tabular-nums">
                     {components.map((component) => {
-                        const purchase = purchaseOf(component);
+                        const purchase = purchaseOf(component) * costScale;
                         const rate = rateOf(component);
                         const change = (field: RowField) => (value: RowValue) => onChange(component, field, value);
                         const isChanged = component.edited || component.manual;
                         return (
-                            <tr key={component.key} className={cn("border-b border-border align-top", isChanged && "bg-bb-gelb-25")} title={component.note}>
+                            <tr key={component.key} className={cn("border-b border-border align-top", isChanged && "bg-bb-gelb-25")} title={isDemo ? undefined : component.note}>
                                 <td className="px-1 py-1.5 whitespace-nowrap">
                                     <NumberCell value={component.position} minDecimals={0} maxDecimals={0} onCommit={change("position")} className="w-12 text-left font-semibold" />
                                     <select
@@ -977,12 +1008,12 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, a
                                 <td
                                     className="px-1 py-1.5 text-right whitespace-nowrap"
                                     title={
-                                        component.list_price !== null && component.supplier_discount_percent > 0
+                                        !isDemo && component.list_price !== null && component.supplier_discount_percent > 0
                                             ? t("offer.configurator.listPrice", { price: RATE_FORMAT.format(component.list_price), percent: component.supplier_discount_percent })
                                             : undefined
                                     }
                                 >
-                                    <NumberCell value={purchase} onCommit={change("purchase")} />
+                                    <NumberCell value={purchase} isReadOnly={isDemo} onCommit={change("purchase")} />
                                     {component.list_price !== null && component.supplier_discount_percent > 0 && (
                                         <div className="text-[0.7rem] text-muted-foreground">−{component.supplier_discount_percent} %</div>
                                     )}
@@ -1024,8 +1055,9 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, a
                                 </td>
                                 <td className="px-1 py-1.5 text-right whitespace-nowrap">
                                     <NumberCell
-                                        value={supplierFactorOf(component)}
+                                        value={supplierFactorOf(component) / costScale}
                                         maxDecimals={2}
+                                        isReadOnly={isDemo}
                                         onCommit={change("factor")}
                                         title={component.sales_price !== null && !component.fixed_price ? t("offer.configurator.fromShop") : undefined}
                                     />
@@ -1099,7 +1131,7 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, a
                     <tr className="bg-[#fafafa] font-semibold">
                         <td className="px-2 py-2" colSpan={11}>
                             {t("offer.configurator.total")}
-                            {calculation.cost_price !== null && (
+                            {calculation.cost_price !== null && !isDemo && (
                                 <span className="ml-3 font-normal text-muted-foreground">{t("offer.configurator.costTotal", { price: formatChf(calculation.cost_price) })}</span>
                             )}
                         </td>

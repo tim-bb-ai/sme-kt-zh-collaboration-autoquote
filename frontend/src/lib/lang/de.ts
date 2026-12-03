@@ -34,6 +34,10 @@ export const app: typeof englishApp = {
             replyMailHint: "So schreibt das Tool dem Kunden",
             mailDetails: "Angaben aus der Mail",
             mailDetailsHint: "Was das Tool aus der Anfrage liest",
+            demoMode: "Vorzeigemodus",
+            demoModeHint: "Für Workshops: Alle Margen zeigen erfundene 20 bis 25 %. Preise und Prüfungen rechnen weiter mit den echten Werten.",
+            demoModeOn: "Ein: Margen sind erfunden",
+            demoModeError: "Vorzeigemodus nicht gespeichert: {{detail}}",
         },
         articles: {
             sectionLabel: "Admin",

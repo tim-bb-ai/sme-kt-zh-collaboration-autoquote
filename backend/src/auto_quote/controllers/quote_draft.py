@@ -415,10 +415,13 @@ class QuoteDraftController:
             if self.supplier_article_controller is None:
                 return None
             priced = self.supplier_article_controller.price(position.supplier_article, position.quantity, SUPPLIER_SOURCES[position.source])
+            if self.calculation_controller is not None:
+                return self.calculation_controller.complete_line(
+                    position.to_quote_line(), priced.components, position.component_edits, priced.note
+                )
             components = apply_component_edits(priced.components, position.component_edits, position.quantity)
             return line_calculation(position.to_quote_line(), components, priced.note)
-        if not (position.product_reference or "").strip() and not position.component_edits:
-            return None
+        # Every position has a P-Konfig (Tim, 03.12.2026), also one without an article number.
         if self.calculation_controller is None:
             return None
         return self.calculation_controller.calculate_line(position.to_quote_line(), position.variant_text, position.component_edits)

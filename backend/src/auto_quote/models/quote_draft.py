@@ -100,6 +100,13 @@ class ErpHeaderOptions(BaseModel):
 # A cost article of the P-Konfig (transport, finishing, other costs, customs, handling ...), offered in the P-Konfig's list to add a row
 # (Tim, 01.12.2026). bb's list is internal and lives only in the local data/pkonfig_artikel.json; "{article}" in a reference stands for
 # the article number of the position (e.g. "{article}_Handling").
+class PkonfigAutomatic(StrEnum):
+    # When the row comes into a P-Konfig by itself: never (only from the list), in every P-Konfig, or only for food articles.
+    NEVER = ""
+    ALWAYS = "always"
+    FOOD = "food"
+
+
 class PkonfigArticle(BaseModel):
     reference: str
     label: str
@@ -112,10 +119,16 @@ class PkonfigArticle(BaseModel):
     # only counts for positions without an article row (Tim, 02.12.2026).
     article_lf: bool = False
     note: str = ""
+    # Added to the P-Konfig without the salesperson (Tim, 03.12.2026: e.g. myclimate and «nicht vorkalkulierte Kosten» in every
+    # P-Konfig, customs only for food); the salesperson can still change the row.
+    automatic: PkonfigAutomatic = PkonfigAutomatic.NEVER
 
 
 class PkonfigArticles(BaseModel):
     articles: list[PkonfigArticle] = []
+    # Categories of the online shop that hold food, as the export names them; a category counts when it starts with one of these
+    # (e.g. a main category and the code of its subcategories). Only in the local file.
+    food_categories: list[str] = []
 
 
 class DraftPosition(BaseModel):

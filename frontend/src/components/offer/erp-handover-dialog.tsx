@@ -9,6 +9,7 @@ import { formatChf, marginClassName } from "@/components/offer/fields";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 import { quoteDraftService } from "@/services/quote-draft";
 import type { HandoverCheck, HandoverPositionCheck } from "@/services/quote-draft";
+import { useShownMargins } from "@/hooks/useDemoMode";
 
 interface Props {
     workspace: QuoteWorkspace;
@@ -36,9 +37,11 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
             .catch((error: unknown) => setLoadError(error instanceof Error ? error.message : String(error)));
     }, [extraction]);
 
+    const shown = useShownMargins();
     const isBlocked = check !== null && check.blocking.length > 0;
     const hasLowMargin = check !== null && check.low_margin;
-    const totalMargin = check?.total_margin_percent ?? null;
+    // Vorzeigemodus: the made-up total margin of the total bar, also here.
+    const totalMargin = shown.percent(check?.total_margin_percent ?? null, `${workspace.draft?.number ?? ""}|total`);
     const hasWithoutPrice = check !== null && check.without_price.length > 0;
 
     const confirm = async () => {
@@ -105,7 +108,11 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
                         )}
                         {!isBlocked && !hasLowMargin && !hasWithoutPrice && (
                             <p>
-                                {totalMargin === null ? t("offer.erp.readyNoMargin") : t("offer.erp.ready", { margin: totalMargin.toFixed(1), percent: check.min_margin_percent })}
+                                {totalMargin === null
+                                    ? t("offer.erp.readyNoMargin")
+                                    : shown.isDemo
+                                      ? t("offer.erp.readyDemo", { margin: totalMargin.toFixed(1) })
+                                      : t("offer.erp.ready", { margin: totalMargin.toFixed(1), percent: check.min_margin_percent })}
                             </p>
                         )}
                         {!isBlocked && <p className="text-xs text-muted-foreground">{t("offer.erp.packageHint")}</p>}
@@ -127,22 +134,30 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
 };
 
 // Titles wrap instead of being cut off. Positions without a price show neither price nor margin.
-const PositionList: FunctionComponent<{ items: HandoverPositionCheck[]; showPrice?: boolean }> = ({ items, showPrice = true }) => (
-    <ul className="mt-1.5 flex flex-col gap-1">
-        {items.map((item) => (
-            <li key={item.position_id} className="flex items-baseline gap-2">
-                <span className="min-w-0 flex-1 break-words">
-                    {item.line_number}. {item.title}
-                </span>
-                {showPrice && (
-                    <>
-                        <span className="tabular-nums">{formatChf(item.unit_price)}</span>
-                        <span className={cn("w-16 rounded px-1.5 text-right font-semibold text-ink tabular-nums", marginClassName(item.margin_percent))}>
-                            {item.margin_percent === null ? "–" : `${item.margin_percent.toFixed(1)} %`}
-                        </span>
-                    </>
-                )}
-            </li>
-        ))}
-    </ul>
-);
+const PositionList: FunctionComponent<{ items: HandoverPositionCheck[]; showPrice?: boolean }> = ({ items, showPrice = true }) => {
+    const shown = useShownMargins();
+    return (
+        <ul className="mt-1.5 flex flex-col gap-1">
+            {items.map((item) => (
+                <li key={item.position_id} className="flex items-baseline gap-2">
+                    <span className="min-w-0 flex-1 break-words">
+                        {item.line_number}. {item.title}
+                    </span>
+                    {showPrice && (
+                        <>
+                            <span className="tabular-nums">{formatChf(item.unit_price)}</span>
+                            <span
+                                className={cn(
+                                    "w-16 rounded px-1.5 text-right font-semibold text-ink tabular-nums",
+                                    marginClassName(shown.percent(item.margin_percent, `${item.position_id}|manual`)),
+                                )}
+                            >
+                                {item.margin_percent === null ? "–" : `${(shown.percent(item.margin_percent, `${item.position_id}|manual`) ?? 0).toFixed(1)} %`}
+                            </span>
+                        </>
+                    )}
+                </li>
+            ))}
+        </ul>
+    );
+};

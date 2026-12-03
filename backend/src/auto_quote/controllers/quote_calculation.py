@@ -15,12 +15,20 @@ from auto_quote.models.quote_calculation import (
     QuoteCalculation,
     QuoteCalculationData,
 )
-from auto_quote.models.quote_draft import DraftPosition, PositionSource
+from auto_quote.models.quote_draft import DraftPosition, PkonfigArticles, PkonfigAutomatic, PositionSource
 from auto_quote.price_lists.calculation import CENT, HUNDRED, apply_component_edits, calculate_components, decimal, round_cent
 
 
 # Source shown in the P-Konfig for components copied from the ERP's product configurator into the calculation file.
 ERP_SOURCE = "ERP-Kalkulation"
+# Every position has a P-Konfig (Tim, 03.12.2026), also one without a calculation (e.g. ancillary costs, postage, a free line): it gets
+# a row of its own with the price it has; its cost is unknown until the salesperson enters the EK in that row.
+OWN_ROW_SOURCE = "Offertzeile"
+OWN_ROW_NOTE = "Keine Kalkulation hinterlegt: EK in dieser Zeile erfassen"
+OWN_ROW_KEY = f"{ComponentGroup.ARTICLE}|own"
+AUTOMATIC_SOURCE = "P-Konfig"
+AUTOMATIC_POSITION = 900
+ARTICLE_PLACEHOLDER = "{article}"
 
 
 class QuoteCalculationController:
@@ -37,12 +45,14 @@ class QuoteCalculationController:
         price_list_controller: PriceListController | None = None,
         onlineshop_controller: OnlineshopController | None = None,
         supplier_article_controller: SupplierArticleController | None = None,
+        pkonfig_articles_file: Path | None = None,
     ):
         self.extraction_database = extraction_database
         self.data_file = data_file
         self.price_list_controller = price_list_controller
         self.onlineshop_controller = onlineshop_controller
         self.supplier_article_controller = supplier_article_controller
+        self.pkonfig_articles_file = pkonfig_articles_file
 
     async def get_quote_calculation(self, extraction_id: str) -> QuoteCalculation:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -76,7 +86,70 @@ class QuoteCalculationController:
         if position.supplier_article is None or position.source not in labels or self.supplier_article_controller is None:
             return None
         priced = self.supplier_article_controller.price(position.supplier_article, line.quantity, labels[position.source])
-        return line_calculation(line, apply_component_edits(priced.components, position.component_edits, line.quantity), priced.note)
+        return self.complete_line(line, priced.components, position.component_edits, priced.note)
+
+    # The P-Konfig of a line from its calculated rows: the row of its own when it has none, the rows every P-Konfig has (or every
+    # food article), then the rows the salesperson changed or added.
+    def complete_line(
+        self,
+        line: QuoteLine,
+        components: list[CalculatedComponent],
+        edits: list[CalculationComponent],
+        note: str = "",
+        cost_complete: bool = True,
+    ) -> LineCalculation:
+        rows = list(components) or _own_row(line)
+        rows += self._automatic_rows(line, rows)
+        rows = apply_component_edits(rows, edits, line.quantity)
+        # The row of its own has no EK until the salesperson enters one: until then the cost and the margin are not known.
+        if any(row.key == OWN_ROW_KEY and not row.edited for row in rows):
+            cost_complete = False
+        return line_calculation(line, rows, note, cost_complete)
+
+    def _automatic_rows(self, line: QuoteLine, rows: list[CalculatedComponent]) -> list[CalculatedComponent]:
+        settings = self._pkonfig_articles()
+        wanted = [article for article in settings.articles if article.automatic != PkonfigAutomatic.NEVER]
+        if not wanted:
+            return []
+        reference = (line.product_reference or "").strip()
+        is_food = any(article.automatic == PkonfigAutomatic.FOOD for article in wanted) and self._is_food(reference, settings)
+        present = {row.reference.removesuffix("_P") for row in rows}
+        added = []
+        for index, article in enumerate(wanted):
+            if article.automatic == PkonfigAutomatic.FOOD and not is_food:
+                continue
+            article_reference = article.reference.replace(ARTICLE_PLACEHOLDER, reference)
+            if article_reference in present:
+                continue
+            added.append(
+                CalculationComponent(
+                    position=AUTOMATIC_POSITION + index,
+                    reference=article_reference,
+                    label=article.label,
+                    group=article.group,
+                    flat=article.flat,
+                    purchase_price=article.purchase_price,
+                    factors=dict(article.factors),
+                    purchase_currency=article.currency,
+                    source=AUTOMATIC_SOURCE,
+                    note=article.note,
+                )
+            )
+        return calculate_components(added, line.quantity) if added else []
+
+    def _is_food(self, reference: str, settings: PkonfigArticles) -> bool:
+        if not reference or not settings.food_categories or self.onlineshop_controller is None:
+            return False
+        article = self.onlineshop_controller.find_article(reference)
+        if article is None:
+            return False
+        return any(category.startswith(prefix) for category in article.categories for prefix in settings.food_categories)
+
+    # Read on every request like the calculation file, so a changed list shows without restarting the app.
+    def _pkonfig_articles(self) -> PkonfigArticles:
+        if self.pkonfig_articles_file is None or not self.pkonfig_articles_file.is_file():
+            return PkonfigArticles()
+        return PkonfigArticles.model_validate_json(self.pkonfig_articles_file.read_text(encoding="utf-8"))
 
     # One line, e.g. a draft position with the values the P-Konfig tries out; variant_text names the colour (details and colour).
     def calculate_line(self, line: QuoteLine, variant_text: str, edits: list[CalculationComponent] | None = None) -> LineCalculation:
@@ -118,7 +191,25 @@ class QuoteCalculationController:
         elif reference and self.price_list_controller is not None:
             components = self.price_list_controller.calculate(reference, line.quantity, line.finishing, line.finishing_sides)
             note = self.price_list_controller.provisional_note(reference)
-        return line_calculation(line, apply_component_edits(components or [], edits, line.quantity), note, cost_complete)
+        return self.complete_line(line, components or [], edits, note, cost_complete)
+
+
+# The row of its own of a line without a calculation: the line's article with the price the line has, EK still to be entered.
+def _own_row(line: QuoteLine) -> list[CalculatedComponent]:
+    title = next((text.strip() for text in line.description.splitlines() if text.strip()), "")
+    row = CalculationComponent(
+        position=10,
+        reference=(line.product_reference or "").strip(),
+        label=title,
+        group=ComponentGroup.ARTICLE,
+        sales_price=line.unit_price,
+        # The price stays when the salesperson enters the EK; only cost and margin follow.
+        fixed_price=True,
+        source=OWN_ROW_SOURCE,
+        note=OWN_ROW_NOTE,
+        key=OWN_ROW_KEY,
+    )
+    return calculate_components([row], line.quantity)
 
 
 # The calculation of a line from its components: cost price (Einstand), calculated price and contribution margin per unit.
@@ -134,8 +225,9 @@ def line_calculation(line: QuoteLine, components: list[CalculatedComponent], not
             has_data=False,
         )
 
-    cost_price = sum((decimal(component.cost_price_per_unit) for component in components), Decimal(0))
-    calculated_price = sum((decimal(component.sales_price_per_unit) for component in components), Decimal(0))
+    # The rows carry all decimals; only the sums are rounded to the cent (Tim, 03.12.2026).
+    cost_price = round_cent(sum((decimal(component.cost_price_per_unit) for component in components), Decimal(0)))
+    calculated_price = round_cent(sum((decimal(component.sales_price_per_unit) for component in components), Decimal(0)))
     quoted_price = round_cent(decimal(line.unit_price))
     if not cost_complete:
         # A purchase price in a currency without exchange rate: the sales side is right, the cost price and the margin are not known.

@@ -6,7 +6,8 @@ from auto_quote.price_lists.models import CatalogueEntry, CustomerDiscountTier, 
 
 # The calculation of the ERP product configurator (P-Kon): every component, whether article, finishing or print setup costs, is priced
 # EK × exchange rate × LF = gross price (Brutto-VP); less the customer discount (bb-Rabatt) = sales price per unit (Betrag). The article
-# price is the sum of its components. Amounts per unit are rounded to the cent at every step, as the ERP shows them.
+# price is the sum of its components. Every row is calculated with all decimals and only shown rounded to the cent; the sum of the rows,
+# the price, is rounded to the cent at the end (Tim, 03.12.2026: as enventa calculates).
 
 CENT = Decimal("0.01")
 HUNDRED = Decimal(100)
@@ -30,7 +31,7 @@ def calculate_component(component: CalculationComponent, quantity: Decimal) -> C
         purchase_price = decimal(component.list_price) * (1 - decimal(component.supplier_discount_percent) / HUNDRED) * pieces
     else:
         purchase_price = decimal(component.purchase_price) * pieces
-    purchase_price_per_unit = round_cent(purchase_price / quantity if component.flat else purchase_price)
+    purchase_price_per_unit = purchase_price / quantity if component.flat else purchase_price
     if component.sales_price is not None:
         given_price = decimal(component.sales_price) * pieces
         gross_price = given_price / quantity if component.flat else given_price
@@ -38,10 +39,10 @@ def calculate_component(component: CalculationComponent, quantity: Decimal) -> C
         gross_price = purchase_price_per_unit
         for factor in component.factors.values():
             gross_price *= decimal(factor)
-    gross_price_per_unit = round_cent(gross_price)
-    sales_price_per_unit = round_cent(gross_price_per_unit * (1 - decimal(component.discount_percent) / HUNDRED))
+    gross_price_per_unit = gross_price
+    sales_price_per_unit = gross_price_per_unit * (1 - decimal(component.discount_percent) / HUNDRED)
     exchange_rate = component.factors.get(EXCHANGE_RATE_LABEL)
-    cost_price_per_unit = round_cent(purchase_price_per_unit * decimal(exchange_rate)) if exchange_rate else purchase_price_per_unit
+    cost_price_per_unit = purchase_price_per_unit * decimal(exchange_rate) if exchange_rate else purchase_price_per_unit
     group = component.group or _infer_group(component)
     return CalculatedComponent(
         **component.model_dump(exclude={"group", "key"}),
@@ -83,8 +84,9 @@ def apply_component_edits(
     return sorted(merged, key=lambda component: component.position)
 
 
+# The price of the components: their rows with all decimals, the sum rounded to the cent.
 def sales_price(components: list[CalculatedComponent]) -> float:
-    return float(sum((decimal(component.sales_price_per_unit) for component in components), Decimal(0)))
+    return float(round_cent(sum((decimal(component.sales_price_per_unit) for component in components), Decimal(0))))
 
 
 # The components of one catalogue product for a quote line: the article, and with a finishing the printing per side and the

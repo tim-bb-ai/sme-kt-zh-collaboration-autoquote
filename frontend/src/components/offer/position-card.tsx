@@ -12,6 +12,7 @@ import { PositionSources } from "@/services/quote-draft";
 import type { DraftPosition } from "@/services/quote-draft";
 import type { LineCalculation } from "@/services/extraction";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
+import { useShownMargins } from "@/hooks/useDemoMode";
 
 const MAX_COMPONENTS_SHOWN = 5;
 
@@ -32,12 +33,13 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
     const [isConfiguring, setIsConfiguring] = useState(false);
     const update = workspace.updatePosition.bind(null, position.id);
 
+    const shown = useShownMargins();
     const cost = calculation?.cost_price ?? null;
-    const formulaMargin = marginPercent(position.formula_price, cost);
-    const manualMargin = marginPercent(position.manual_price, cost);
+    const formulaMargin = shown.percent(marginPercent(position.formula_price, cost), `${position.id}|formula`);
+    const manualMargin = shown.percent(marginPercent(position.manual_price, cost), `${position.id}|manual`);
     const isManual = position.manual_price !== null;
     const difference = isManual && position.formula_price !== null ? position.manual_price! - position.formula_price : null;
-    const earnings = cost !== null ? (position.unit_price - cost) * position.quantity : null;
+    const earnings = shown.amount(cost !== null ? (position.unit_price - cost) * position.quantity : null, position.total, `${position.id}|${isManual ? "manual" : "formula"}`);
     const hasNoPrice = position.formula_price === null && position.manual_price === null;
     const title = position.description.split("\n").find((line) => line.trim() !== "") ?? "";
 
@@ -118,7 +120,7 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                                     }
                                 }}
                                 placeholder={cost !== null ? "" : "–"}
-                                isDisabled={cost === null}
+                                isDisabled={cost === null || shown.isDemo}
                                 className="w-[5.5rem]"
                                 inputClassName="py-0.5"
                             />

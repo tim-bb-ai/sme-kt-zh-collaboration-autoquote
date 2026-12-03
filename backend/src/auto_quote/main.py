@@ -4,6 +4,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from auto_quote.auth.session_cookie import SessionCookieProvider
+from auto_quote.controllers.app_settings import AppSettingsController
 from auto_quote.controllers.customer_directory import CustomerDirectory
 from auto_quote.controllers.document_index import DocumentIndexController
 from auto_quote.controllers.erp_handover import ErpHandoverController
@@ -43,6 +44,7 @@ from auto_quote.models.json_file.indexed_document import JSONFileIndexedDocument
 from auto_quote.models.json_file.product import JSONFileProductDatabase
 from auto_quote.models.json_file.quote_configuration import JSONFileQuoteConfigurationDatabase
 from auto_quote.models.quote_template import QuoteTemplate
+from auto_quote.routes.app_settings import create_app_settings_router
 from auto_quote.routes.customers import create_customers_router
 from auto_quote.routes.erp_handover import create_erp_handover_router
 from auto_quote.routes.mail_request import create_mail_request_router
@@ -209,6 +211,7 @@ quote_calculation_controller = QuoteCalculationController(
     price_list_controller=price_list_controller,
     onlineshop_controller=onlineshop_controller,
     supplier_article_controller=supplier_article_controller,
+    pkonfig_articles_file=DATA_FOLDER / "pkonfig_artikel.json",
 )
 app.include_router(create_quote_calculation_router(quote_calculation_controller=quote_calculation_controller, auth_provider=auth_provider))
 app.include_router(
@@ -219,6 +222,11 @@ app.include_router(
     )
 )
 app.include_router(create_onlineshop_router(onlineshop_controller=onlineshop_controller, auth_provider=auth_provider))
+app.include_router(
+    create_app_settings_router(
+        app_settings_controller=AppSettingsController(DATA_FOLDER / "einstellungen.json"), auth_provider=auth_provider
+    )
+)
 # The quote draft the salesperson edits in the one-screen view (see QuoteDraftController).
 # bb's customer list (enventa export), local only: suggestions in the customer fields and the data of a customer number.
 customer_directory = CustomerDirectory(Path(os.getenv("CUSTOMER_LIST_FOLDER") or DATA_FOLDER / "kunden"))

@@ -34,6 +34,10 @@ export const app: typeof englishApp = {
             replyMailHint: "How the tool writes to the customer",
             mailDetails: "Details from the mail",
             mailDetailsHint: "What the tool reads from a request",
+            demoMode: "Demo mode",
+            demoModeHint: "For workshops: every margin shows a made-up 20 to 25 %. Prices and checks keep using the real values.",
+            demoModeOn: "On: margins are made up",
+            demoModeError: "Demo mode not saved: {{detail}}",
         },
         articles: {
             sectionLabel: "Admin",
