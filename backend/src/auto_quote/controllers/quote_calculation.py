@@ -1,6 +1,8 @@
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+from pydantic import BaseModel
+
 from auto_quote.controllers.onlineshop import OnlineshopController
 from auto_quote.controllers.price_list import PriceListController
 from auto_quote.controllers.supplier_article import SOURCE_OFFER, SOURCE_URL, SupplierArticleController
@@ -32,6 +34,19 @@ ARTICLE_PLACEHOLDER = "{article}"
 # Endings of the rows the online shop and the price lists give a finishing's one-off costs and handling (e.g. "<technique>_setup").
 SETUP_SUFFIX = "_setup"
 HANDLING_SUFFIX = "_handling"
+ABOVE_STEPS_NOTE = "Über der höchsten Stufe: Artikel «inklusive» mit dem Betrag, bitte prüfen"
+ABOVE_STEPS_WARNING = "Nebenkosten über der höchsten Stufe: EK als VP übernommen, bitte prüfen"
+ANCILLARY_LABEL = "Nebenkosten"
+
+
+# The one-off costs of a position as a charge of their own (see QuoteCalculationController.ancillary_charge).
+class AncillaryCharge(BaseModel):
+    reference: str
+    label: str
+    purchase_price: float
+    sales_price: float
+    # Above the highest step: the article «included» carries the EK as its price; the salesperson checks it.
+    above_steps: bool = False
 
 
 class QuoteCalculationController:
@@ -79,6 +94,7 @@ class QuoteCalculationController:
                         data,
                         position.variant_text if position is not None else line.details,
                         position.component_edits if position is not None else [],
+                        position is not None and position.ancillary_shown,
                     )
                 )
         return QuoteCalculation(lines=lines)
@@ -89,10 +105,13 @@ class QuoteCalculationController:
         if position.supplier_article is None or position.source not in labels or self.supplier_article_controller is None:
             return None
         priced = self.supplier_article_controller.price(position.supplier_article, line.quantity, labels[position.source])
-        return self.complete_line(line, priced.components, position.component_edits, priced.note)
+        return self.complete_line(
+            line, priced.components, position.component_edits, priced.note, without_ancillary=position.ancillary_shown
+        )
 
     # The P-Konfig of a line from its calculated rows: the row of its own when it has none, the rows every P-Konfig has (or every
-    # food article), then the rows the salesperson changed or added.
+    # food article), then the rows the salesperson changed or added. without_ancillary leaves the one-off costs out: they are shown as
+    # a position of their own («Nebenkosten ausweisen»).
     def complete_line(
         self,
         line: QuoteLine,
@@ -100,11 +119,14 @@ class QuoteCalculationController:
         edits: list[CalculationComponent],
         note: str = "",
         cost_complete: bool = True,
+        without_ancillary: bool = False,
     ) -> LineCalculation:
         settings = self._pkonfig_articles()
         rows = self._erp_references(list(components), line.quantity, settings) or _own_row(line)
         rows += self._automatic_rows(line, rows, settings)
         rows = apply_component_edits(rows, edits, line.quantity)
+        if without_ancillary:
+            rows = [row for row in rows if not is_ancillary(row)]
         # The row of its own has no EK until the salesperson enters one: until then the cost and the margin are not known.
         if any(row.key == OWN_ROW_KEY and not row.edited for row in rows):
             cost_complete = False
@@ -146,29 +168,99 @@ class QuoteCalculationController:
         known = {article.reference for article in settings.articles}
         mapped = []
         for row in rows:
-            reference = ""
+            changes: dict = {}
             if row.reference.endswith(SETUP_SUFFIX) and settings.setup_rules:
-                reference = self._setup_article(row, quantity, settings, known)
+                # The article follows the EK, not the sales price the row keeps (Tim, 03.12.2026): a one-off cost is spread over the
+                # quantity, so its EK is the cost per piece times the pieces. Without a known EK the sales price decides.
+                per_unit = row.cost_price_per_unit or row.gross_price_per_unit
+                amount = round_cent(decimal(per_unit) * decimal(quantity if quantity > 0 else 1))
+                reference, above = self._step_article(self._setup_rule(row, settings), amount, settings, known)
+                changes = {"reference": reference} if reference else {}
+                if above:
+                    changes["note"] = f"{ABOVE_STEPS_NOTE}; {row.note}".strip("; ")
             elif row.reference.endswith(HANDLING_SUFFIX) and settings.handling_article:
-                reference = settings.handling_article
-            mapped.append(row.model_copy(update={"reference": reference}) if reference else row)
+                changes = {"reference": settings.handling_article}
+            mapped.append(row.model_copy(update=changes) if changes else row)
         return mapped
 
-    def _setup_article(self, row: CalculatedComponent, quantity: float, settings: PkonfigArticles, known: set[str]) -> str:
-        code = row.reference.removesuffix(SETUP_SUFFIX)
+    # The rule (row of ERP articles) of a one-off cost: by the technique's kind and colours, as costs per colour and per motif (full
+    # colour) are different ERP articles (Tim, 03.12.2026), and by the row's text.
+    def _setup_rule(self, row: CalculationComponent, settings: PkonfigArticles) -> SetupArticleRule:
+        code = (row.key.split("|")[-1] if row.key else row.reference).removesuffix(SETUP_SUFFIX).removesuffix(HANDLING_SUFFIX)
         technique = self.onlineshop_controller.get_index().techniques.get(code) if self.onlineshop_controller is not None else None
-        text = " ".join([code, technique.technique if technique is not None else "", row.label]).casefold()
-        default = next((rule for rule in settings.setup_rules if not rule.words), settings.setup_rules[-1])
-        rule = next((rule for rule in settings.setup_rules if any(word.casefold() in text for word in rule.words)), default)
-        # A one-off cost is spread over the quantity: its amount is the price per piece times the pieces.
-        amount = round_cent(decimal(row.gross_price_per_unit) * decimal(quantity if quantity > 0 else 1))
-        if amount == 0:
-            step = rule.prefix + settings.setup_included_suffix
-        else:
-            step = rule.prefix + f"{int(amount):03d}" if amount == amount.to_integral_value() and amount < 1000 else ""
-        if step in known:
-            return step
-        return _other_setup_article(rule, settings, known) or _other_setup_article(default, settings, known)
+        kind = f"{technique.technique} {technique.colours}" if technique is not None else ""
+        text = " ".join([code, kind, row.label]).casefold()
+        default = _default_rule(settings)
+        return next((rule for rule in settings.setup_rules if any(word.casefold() in text for word in rule.words)), default)
+
+    # The steps are the sales prices the quote shows (Tim, 03.12.2026): the amount goes to the next higher step, 0 to «included»; above
+    # the highest step the article «included» carries the amount itself, with a note to check it. A row without steps takes its article
+    # for other amounts.
+    def _step_article(self, rule: SetupArticleRule, amount: Decimal, settings: PkonfigArticles, known: set[str]) -> tuple[str, bool]:
+        included = rule.prefix + settings.setup_included_suffix
+        steps = sorted(
+            (int(suffix), article)
+            for article in known
+            if article.startswith(rule.prefix)
+            and (suffix := article.removeprefix(rule.prefix)).isdigit()
+            and suffix != settings.setup_included_suffix
+        )
+        if amount <= 0 and included in known:
+            return included, False
+        if steps:
+            higher = next((article for value, article in steps if value >= amount), "")
+            if higher:
+                return higher, False
+            if included in known:
+                return included, True
+        return _other_setup_article(rule, settings, known) or _other_setup_article(_default_rule(settings), settings, known), False
+
+    # «Nebenkosten ausweisen» (Tim, 03.12.2026): the one-off costs of a position as one charge of their own. Its EK is what the suppliers
+    # charge, its VP the next higher step of the ERP article row of the costs (above the highest step the EK itself, to be checked).
+    def ancillary_charge(self, rows: list[CalculatedComponent], quantity: float) -> AncillaryCharge:
+        pieces = decimal(quantity if quantity > 0 else 1)
+        purchase = round_cent(sum((decimal(row.cost_price_per_unit) * pieces for row in rows), Decimal(0)))
+        settings = self._pkonfig_articles()
+        if not settings.setup_rules or not rows:
+            return AncillaryCharge(reference="", label=ANCILLARY_LABEL, purchase_price=float(purchase), sales_price=float(purchase))
+        main = max(rows, key=lambda row: row.cost_price_per_unit)
+        return self.ancillary_step(self._setup_rule(main, settings).prefix, float(purchase))
+
+    # The charge for an EK the salesperson enters, in the article row that starts with prefix.
+    def ancillary_step(self, prefix: str, purchase: float) -> AncillaryCharge:
+        settings = self._pkonfig_articles()
+        labels = {article.reference: article.label for article in settings.articles}
+        rule = next((rule for rule in settings.setup_rules if rule.prefix == prefix), None)
+        amount = round_cent(decimal(purchase))
+        reference, above = self._step_article(rule, amount, settings, set(labels)) if rule is not None else ("", False)
+        suffix = reference.removeprefix(prefix)
+        sales = Decimal(int(suffix)) if suffix.isdigit() and not above else amount
+        return AncillaryCharge(
+            reference=reference,
+            label=labels.get(reference, ANCILLARY_LABEL),
+            purchase_price=float(amount),
+            sales_price=float(sales),
+            above_steps=above,
+        )
+
+    # The note for the salesperson when the charge of the one-off costs is above the highest step: the article «included» with a price.
+    def ancillary_warning(self, calculation: LineCalculation) -> str:
+        settings = self._pkonfig_articles()
+        for row in calculation.components:
+            prefix = self.ancillary_prefix(row.reference)
+            if (
+                row.key == OWN_ROW_KEY
+                and prefix
+                and row.reference == prefix + settings.setup_included_suffix
+                and row.sales_price_per_unit > 0
+            ):
+                return ABOVE_STEPS_WARNING
+        return ""
+
+    # The prefix of the article row a reference belongs to, e.g. of a charge the salesperson changes; "" when it is in none.
+    def ancillary_prefix(self, reference: str) -> str:
+        prefixes = [rule.prefix for rule in self._pkonfig_articles().setup_rules if reference.startswith(rule.prefix)]
+        return max(prefixes, key=len, default="")
 
     def _is_food(self, reference: str, settings: PkonfigArticles) -> bool:
         if not reference or not settings.food_categories or self.onlineshop_controller is None:
@@ -185,8 +277,10 @@ class QuoteCalculationController:
         return PkonfigArticles.model_validate_json(self.pkonfig_articles_file.read_text(encoding="utf-8"))
 
     # One line, e.g. a draft position with the values the P-Konfig tries out; variant_text names the colour (details and colour).
-    def calculate_line(self, line: QuoteLine, variant_text: str, edits: list[CalculationComponent] | None = None) -> LineCalculation:
-        return self._calculate_line(line, self._read_data(), variant_text, edits or [])
+    def calculate_line(
+        self, line: QuoteLine, variant_text: str, edits: list[CalculationComponent] | None = None, without_ancillary: bool = False
+    ) -> LineCalculation:
+        return self._calculate_line(line, self._read_data(), variant_text, edits or [], without_ancillary)
 
     # Read on every request, so a changed calculation file shows without restarting the app.
     def _read_data(self) -> QuoteCalculationData:
@@ -195,7 +289,12 @@ class QuoteCalculationController:
         return QuoteCalculationData.model_validate_json(self.data_file.read_text(encoding="utf-8"))
 
     def _calculate_line(
-        self, line: QuoteLine, data: QuoteCalculationData, variant_text: str, edits: list[CalculationComponent]
+        self,
+        line: QuoteLine,
+        data: QuoteCalculationData,
+        variant_text: str,
+        edits: list[CalculationComponent],
+        without_ancillary: bool = False,
     ) -> LineCalculation:
         reference = line.product_reference or ""
         article = data.articles.get(reference)
@@ -224,12 +323,22 @@ class QuoteCalculationController:
         elif reference and self.price_list_controller is not None:
             components = self.price_list_controller.calculate(reference, line.quantity, line.finishing, line.finishing_sides)
             note = self.price_list_controller.provisional_note(reference)
-        return self.complete_line(line, components or [], edits, note, cost_complete)
+        return self.complete_line(line, components or [], edits, note, cost_complete, without_ancillary)
 
 
 def _other_setup_article(rule: SetupArticleRule, settings: PkonfigArticles, known: set[str]) -> str:
     article = rule.other or rule.prefix + settings.setup_other_suffix
     return article if article in known else ""
+
+
+def _default_rule(settings: PkonfigArticles) -> SetupArticleRule:
+    return next((rule for rule in settings.setup_rules if not rule.words), settings.setup_rules[-1])
+
+
+# The one-off costs of a position that «Nebenkosten ausweisen» moves to a position of their own: the rows of the group ancillary costs
+# the calculation brings (online shop, price list, supplier article), not the rows the salesperson or the P-Konfig list added.
+def is_ancillary(row: CalculationComponent) -> bool:
+    return row.group == ComponentGroup.ANCILLARY and not row.manual and row.source != AUTOMATIC_SOURCE
 
 
 # The row of its own of a line without a calculation: the line's article with the price the line has, EK still to be entered.

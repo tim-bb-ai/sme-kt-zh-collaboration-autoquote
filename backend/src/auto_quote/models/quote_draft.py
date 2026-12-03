@@ -181,6 +181,11 @@ class DraftPosition(BaseModel):
     # Rows of the P-Konfig the salesperson changed or added (Tim, 01.12.2026: every field editable); they go into the calculation and,
     # when there are any, the formula price is the calculated price of the P-Konfig.
     component_edits: list[CalculationComponent] = []
+    # «Nebenkosten ausweisen» (Tim, 03.12.2026): the one-off costs of the article are left out of its P-Konfig and price and shown as a
+    # position of their own right below it.
+    ancillary_shown: bool = False
+    # Set on that position of its own: the id of the article position whose one-off costs it shows.
+    ancillary_for: str = ""
 
     @computed_field
     @property

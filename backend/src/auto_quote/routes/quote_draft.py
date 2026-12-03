@@ -61,6 +61,11 @@ def create_quote_draft_router(quote_draft_controller: QuoteDraftController, auth
     async def delete_position(extraction_id: str, position_id: str, user: CurrentUser) -> QuoteDraft:
         return await quote_draft_controller.delete_position(extraction_id, position_id)
 
+    # «Nebenkosten ausweisen»: the one-off costs of the position as a position of their own right below it.
+    @router.post(ApiPaths.DRAFT_POSITION_ANCILLARY)
+    async def show_ancillary(extraction_id: str, position_id: str, user: CurrentUser) -> QuoteDraft:
+        return await quote_draft_controller.show_ancillary(extraction_id, position_id)
+
     # Purchase prices for the salesperson's P-Konfig; tries out values without saving them.
     @router.post(ApiPaths.DRAFT_POSITION_CONFIGURATION)
     async def configure_position(

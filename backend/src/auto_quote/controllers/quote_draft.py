@@ -3,7 +3,13 @@ from pathlib import Path
 
 from auto_quote.controllers.onlineshop import FINISHING_TEXT_PREFIX, OnlineshopController
 from auto_quote.controllers.quote import QuoteController
-from auto_quote.controllers.quote_calculation import QuoteCalculationController, line_calculation
+from auto_quote.controllers.quote_calculation import (
+    OWN_ROW_KEY,
+    AncillaryCharge,
+    QuoteCalculationController,
+    is_ancillary,
+    line_calculation,
+)
 from auto_quote.controllers.staff_directory import StaffDirectory
 from auto_quote.controllers.supplier_article import SOURCE_OFFER, SOURCE_URL, SupplierArticleController
 from auto_quote.controllers.translation import TranslationController
@@ -12,7 +18,7 @@ from auto_quote.mail.addresses import is_own_address
 from auto_quote.models.extraction import Extraction, ExtractionDatabase
 from auto_quote.models.product import Product
 from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
-from auto_quote.models.quote_calculation import LineCalculation
+from auto_quote.models.quote_calculation import CalculatedComponent, CalculationComponent, ComponentGroup, LineCalculation
 from auto_quote.models.quote_draft import (
     DraftCustomer,
     DraftPosition,
@@ -42,6 +48,10 @@ NOTE_NO_PRICE = "Preis nicht berechenbar, bitte von Hand setzen"
 NOTE_FROM_QUOTE = "Aus der Offerte des Modells"
 NOTE_FREE_LINE = "Freie Zeile, Preis bitte von Hand setzen"
 NOTE_PKONFIG = "P-Konfig angepasst"
+NOTE_ANCILLARY_SHOWN = "Nebenkosten separat ausgewiesen"
+NOTE_ANCILLARY = "Nebenkosten der Position darüber"
+ANCILLARY_SOURCE = "Nebenkosten ausgewiesen"
+ANCILLARY_UNIT = "pauschal"
 # Values of the request that prefill the customer block (keys of the extraction configuration).
 COMPANY_FIELD_KEYS = ("firma", "company")
 CONTACT_FIELD_KEYS = ("kontakt", "contact")
@@ -255,6 +265,12 @@ class QuoteDraftController:
         elif "product_reference" in changes or position_update.source not in (None, *SUPPLIER_SOURCES):
             # Back to the shop, a price list or a free line: the supplier article goes.
             changes["supplier_article"] = None
+        if position.ancillary_for and position_update.component_edits is not None:
+            # The position of the one-off costs carries the ERP article of its row (a new EK in the P-Konfig gives another step).
+            row = next((edit for edit in position_update.component_edits if edit.key == OWN_ROW_KEY), None)
+            if row is not None and row.reference.strip() and row.reference != (position.product_reference or ""):
+                changes["product_reference"] = row.reference
+                changes.setdefault("description", row.label)
         changed_fields = {key for key, value in changes.items() if getattr(position, key) != value}
         if "color" in changed_fields and "description" not in changed_fields:
             # A chosen colour replaces the article's colour list in the text; back to the standard colour, the list returns.
@@ -311,8 +327,50 @@ class QuoteDraftController:
 
     async def delete_position(self, extraction_id: str, position_id: str) -> QuoteDraft:
         draft = await self.get_draft(extraction_id)
+        deleted = draft.positions[_find_index(draft, position_id)]
+        # An article goes with the position of its one-off costs; without that position the costs go back into the article.
+        dropped = {deleted.id} | {position.id for position in draft.positions if position.ancillary_for == deleted.id}
+        positions = []
+        for position in draft.positions:
+            if position.id in dropped:
+                continue
+            if position.id == deleted.ancillary_for:
+                position = await self._price(
+                    position.model_copy(update={"ancillary_shown": False}), reference_changed=False, description_given=True
+                )
+            positions.append(position)
+        return await self._save(extraction_id, draft.model_copy(update={"positions": positions}))
+
+    # «Nebenkosten ausweisen» (Tim, 03.12.2026): the one-off costs leave the article's P-Konfig and price and become a position of their
+    # own right below it, each article its own: EK what the suppliers charge, VP the next higher step of the ERP articles (see
+    # QuoteCalculationController.ancillary_charge). Deleting that position puts the costs back into the article.
+    async def show_ancillary(self, extraction_id: str, position_id: str) -> QuoteDraft:
+        draft = await self.get_draft(extraction_id)
         index = _find_index(draft, position_id)
-        positions = [position for position_index, position in enumerate(draft.positions) if position_index != index]
+        article = draft.positions[index]
+        if article.ancillary_shown or article.ancillary_for:
+            raise ConflictError("The one-off costs of this position are already shown on their own")
+        calculation = self._calculation(article)
+        rows = [row for row in calculation.components if is_ancillary(row)] if calculation is not None else []
+        if not rows or self.calculation_controller is None:
+            raise ConflictError("The position has no one-off costs to show")
+        charge = self.calculation_controller.ancillary_charge(rows, article.quantity)
+        position = DraftPosition(
+            id=generate_id(),
+            source=PositionSource.MANUAL,
+            type=QuoteLineType.EXTRA,
+            product_reference=charge.reference or None,
+            description=charge.label,
+            quantity=1,
+            unit=ANCILLARY_UNIT,
+            ancillary_for=article.id,
+            component_edits=[_ancillary_row(charge, rows, article.quantity)],
+        )
+        position = await self._price(position, reference_changed=True, description_given=True)
+        shown = await self._price(article.model_copy(update={"ancillary_shown": True}), reference_changed=False, description_given=True)
+        positions = list(draft.positions)
+        positions[index] = shown
+        positions.insert(index + 1, position)
         return await self._save(extraction_id, draft.model_copy(update={"positions": positions}))
 
     # The ids must be exactly those of the draft, in the new order.
@@ -417,26 +475,39 @@ class QuoteDraftController:
             priced = self.supplier_article_controller.price(position.supplier_article, position.quantity, SUPPLIER_SOURCES[position.source])
             if self.calculation_controller is not None:
                 return self.calculation_controller.complete_line(
-                    position.to_quote_line(), priced.components, position.component_edits, priced.note
+                    position.to_quote_line(),
+                    priced.components,
+                    position.component_edits,
+                    priced.note,
+                    without_ancillary=position.ancillary_shown,
                 )
             components = apply_component_edits(priced.components, position.component_edits, position.quantity)
+            if position.ancillary_shown:
+                components = [row for row in components if not is_ancillary(row)]
             return line_calculation(position.to_quote_line(), components, priced.note)
         # Every position has a P-Konfig (Tim, 03.12.2026), also one without an article number.
         if self.calculation_controller is None:
             return None
-        return self.calculation_controller.calculate_line(position.to_quote_line(), position.variant_text, position.component_edits)
+        return self.calculation_controller.calculate_line(
+            position.to_quote_line(), position.variant_text, position.component_edits, position.ancillary_shown
+        )
 
     # Prices the position by code; with rows changed or added in the P-Konfig the price is the P-Konfig's calculated price.
     async def _price(self, position: DraftPosition, reference_changed: bool, description_given: bool) -> DraftPosition:
         priced = await self._price_by_code(position, reference_changed, description_given)
-        if not priced.component_edits:
+        if priced.ancillary_for:
+            # The position of the one-off costs stays right below its article, also with an article number of the closing lines.
+            priced = priced.model_copy(update={"closing": False, "source": PositionSource.MANUAL})
+        if not priced.component_edits and not priced.ancillary_shown:
             return priced
         calculation = self._calculation(priced)
         if calculation is None or calculation.calculated_price is None:
             return priced
-        return priced.model_copy(
-            update={"formula_price": calculation.calculated_price, "type": QuoteLineType.PRODUCT, "note": NOTE_PKONFIG}
-        )
+        note = NOTE_ANCILLARY if priced.ancillary_for else NOTE_PKONFIG if priced.component_edits else NOTE_ANCILLARY_SHOWN
+        changes: dict = {"formula_price": calculation.calculated_price, "type": QuoteLineType.PRODUCT, "note": note}
+        if priced.ancillary_for and self.calculation_controller is not None:
+            changes["warning"] = self.calculation_controller.ancillary_warning(calculation)
+        return priced.model_copy(update=changes)
 
     # Prices the position by code as a new quote would; a changed article also brings its description, unit and source along.
     async def _price_by_code(self, position: DraftPosition, reference_changed: bool, description_given: bool) -> DraftPosition:
@@ -573,6 +644,26 @@ def _resolve(draft: QuoteDraft, item_id: str, resolved: bool) -> list[ReviewItem
     if all(item.id != item_id for item in draft.review_items):
         raise NotFoundError("Review item", item_id)
     return [item.model_copy(update={"resolved": resolved}) if item.id == item_id else item for item in draft.review_items]
+
+
+# The row of the position of the one-off costs: one row with their EK and the VP of the step, kept like a row the salesperson changed.
+def _ancillary_row(charge: AncillaryCharge, rows: list[CalculatedComponent], quantity: float) -> CalculationComponent:
+    pieces = quantity if quantity > 0 else 1
+    parts = "; ".join(f"{row.label} {row.cost_price_per_unit * pieces:.2f}" for row in rows)
+    return CalculationComponent(
+        position=10,
+        reference=charge.reference,
+        label=charge.label,
+        group=ComponentGroup.ANCILLARY,
+        purchase_price=charge.purchase_price,
+        sales_price=charge.sales_price,
+        flat=True,
+        fixed_price=True,
+        source=ANCILLARY_SOURCE,
+        note=f"EK aus der Position darüber: {parts}",
+        key=OWN_ROW_KEY,
+        edited=True,
+    )
 
 
 def _find_index(draft: QuoteDraft, position_id: str) -> int:

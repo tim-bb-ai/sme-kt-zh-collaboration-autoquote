@@ -40,6 +40,8 @@ export interface QuoteWorkspace {
     addPosition: (input: DraftPositionInput) => Promise<void>;
     updatePosition: (positionId: string, update: DraftPositionUpdate) => Promise<void>;
     deletePosition: (positionId: string) => Promise<void>;
+    // «Nebenkosten ausweisen»: the one-off costs of the position as a position of their own right below it.
+    showAncillary: (positionId: string) => Promise<void>;
     movePosition: (positionId: string, offset: number) => Promise<void>;
     setReviewItemResolved: (itemId: string, resolved: boolean) => Promise<void>;
     openPdf: () => Promise<void>;
@@ -292,6 +294,7 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         addPosition: (input) => save((id) => quoteDraftService.addPosition(id, input)),
         updatePosition: (positionId, update) => save((id) => quoteDraftService.updatePosition(id, positionId, update)),
         deletePosition: (positionId) => save((id) => quoteDraftService.deletePosition(id, positionId)),
+        showAncillary: (positionId) => save((id) => quoteDraftService.showAncillary(id, positionId)),
         movePosition,
         setReviewItemResolved: (itemId, resolved) => save((id) => quoteDraftService.updateReviewItem(id, itemId, resolved)),
         openPdf,

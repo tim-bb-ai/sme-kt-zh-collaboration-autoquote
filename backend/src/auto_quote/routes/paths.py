@@ -35,6 +35,7 @@ class ApiPaths:
     DRAFT_POSITIONS_ORDER = f"{DRAFT_POSITIONS}/order"
     DRAFT_POSITION = f"{DRAFT_POSITIONS}/{{position_id}}"
     DRAFT_POSITION_CONFIGURATION = f"{DRAFT_POSITION}/configuration"
+    DRAFT_POSITION_ANCILLARY = f"{DRAFT_POSITION}/ancillary"
     DRAFT_REVIEW_ITEM = f"{QUOTE_DRAFT}/review-items/{{item_id}}"
     ERP_HANDOVER = f"{QUOTE_DRAFT}/erp-handover"
     ERP_HANDOVER_CHECK = f"{ERP_HANDOVER}/check"

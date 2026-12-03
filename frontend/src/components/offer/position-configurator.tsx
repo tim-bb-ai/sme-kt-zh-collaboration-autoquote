@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { FunctionComponent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, LoaderCircle, RefreshCw, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { ChevronLeft, ListPlus, LoaderCircle, RefreshCw, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { cn } from "cn";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -53,6 +53,8 @@ const CALCULATE_DELAY_MS = 200;
 // In a cost article of the list, "{article}" stands for the article number of the position (e.g. "{article}_Handling").
 const ARTICLE_PLACEHOLDER = "{article}";
 const NEW_ROW_STEP = 10;
+// The row of a position without a calculation of its own; in the position of shown one-off costs it holds their EK and VP.
+const OWN_ROW_KEY = "article|own";
 const CHF = "CHF";
 
 const marginPercent = (price: number | null, cost: number | null): number | null =>
@@ -141,6 +143,36 @@ const lfFor = (article: PkonfigArticle, context: RowContext, current: number): n
 
 const articleReferenceOf = (article: PkonfigArticle, articleReference: string): string => article.reference.replace(ARTICLE_PLACEHOLDER, articleReference);
 const rateFor = (currency: string, rates: Record<string, number>, current: number): number => (currency === CHF ? 1 : (rates[currency] ?? current));
+
+// Shown one-off costs (Tim, 03.12.2026): the steps of an article row are the VP the quote shows. A new EK takes the next higher step; 0
+// the step «included» (the one of 0); above the highest step «included» carries the EK as VP, to be checked. The steps are the cost
+// articles of the list whose number is the row's start and a number, e.g. «<row>_120».
+interface AncillaryStep {
+    reference: string;
+    label: string;
+    sales: number;
+    above: boolean;
+}
+
+const ancillaryStep = (reference: string, purchase: number, articles: PkonfigArticle[]): AncillaryStep | null => {
+    const prefix = reference.replace(/_P$/, "").replace(/[^_]*$/, "");
+    if (prefix === "") {
+        return null;
+    }
+    const steps = articles
+        .filter((article) => article.reference.startsWith(prefix) && /^\d+$/.test(article.reference.slice(prefix.length)))
+        .map((article) => ({ value: Number(article.reference.slice(prefix.length)), article }))
+        .sort((first, second) => first.value - second.value);
+    const included = steps.find((step) => step.value === 0);
+    const higher = steps.find((step) => step.value > 0 && step.value >= purchase);
+    if (purchase <= 0 && included !== undefined) {
+        return { reference: included.article.reference, label: included.article.label, sales: 0, above: false };
+    }
+    if (higher !== undefined) {
+        return { reference: higher.article.reference, label: higher.article.label, sales: higher.value, above: false };
+    }
+    return included !== undefined ? { reference: included.article.reference, label: included.article.label, sales: purchase, above: true } : null;
+};
 
 // A row as the salesperson changed it (Tim, 01.12.2026: every field of the P-Konfig editable, all that depends on it follows). The row
 // is written as enventa calculates: EK in its currency × Kurs × LF × AF × IQ = VP brutto, less bb Rabatt = VP netto. A changed EK, Kurs
@@ -408,7 +440,37 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
     };
     const saveRow = (row: CalculationComponent) =>
         setEdits((current) => (current.some((edit) => edit.key === row.key) ? current.map((edit) => (edit.key === row.key ? row : edit)) : [...current, row]));
-    const changeRow = (component: CalculationComponent, field: RowField, value: RowValue) => saveRow(editedRow(component, field, value, rowContext));
+    const changeRow = (component: CalculationComponent, field: RowField, value: RowValue) => {
+        const row = editedRow(component, field, value, rowContext);
+        const step =
+            position.ancillary_for !== "" && field === "purchase" && component.key === OWN_ROW_KEY ? ancillaryStep(component.reference, Number(value), costArticles) : null;
+        saveRow(
+            step === null
+                ? row
+                : {
+                      ...row,
+                      reference: step.reference,
+                      label: step.label,
+                      sales_price: step.sales,
+                      fixed_price: true,
+                      note: step.above ? t("offer.configurator.ancillaryAbove") : row.note,
+                  },
+        );
+    };
+    // The article's one-off costs, which «Nebenkosten ausweisen» moves to a position of their own (rows added here stay).
+    const hasAncillary =
+        position.ancillary_for === "" &&
+        !position.ancillary_shown &&
+        (calculation?.components.some(
+            (component) => component.group === ComponentGroups.ANCILLARY && !component.manual && (component.cost_price_per_unit > 0 || component.sales_price_per_unit > 0),
+        ) ??
+            false);
+    const showAncillary = async () => {
+        setIsApplying(true);
+        await workspace.showAncillary(position.id);
+        setIsApplying(false);
+        onClose();
+    };
     const dropRow = (key: string) => setEdits((current) => current.filter((edit) => edit.key !== key));
     const addRow = (article: PkonfigArticle | null) => {
         const last = Math.max(0, ...(calculation?.components.map((component) => component.position) ?? []), ...edits.map((edit) => edit.position));
@@ -480,6 +542,16 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                             })}
                         </DialogDescription>
                     </div>
+                    {hasAncillary && (
+                        <ActionButton
+                            onClick={() => void showAncillary()}
+                            disabled={isDirty || isApplying}
+                            title={isDirty ? t("offer.configurator.showAncillaryDirty") : t("offer.configurator.showAncillaryHint")}
+                        >
+                            <ListPlus />
+                            {t("offer.configurator.showAncillary")}
+                        </ActionButton>
+                    )}
                     <ActionButton onClick={() => void calculate(tried)} disabled={isLoading}>
                         <RefreshCw className={cn(isLoading && "animate-spin")} />
                         {t("offer.configurator.recalculate")}

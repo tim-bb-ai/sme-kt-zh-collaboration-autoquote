@@ -251,6 +251,10 @@ export interface DraftPosition {
     supplier_article: SupplierArticleData | null;
     // Rows of the P-Konfig changed or added by the salesperson.
     component_edits: CalculationComponent[];
+    // «Nebenkosten ausweisen»: the article's one-off costs are left out of its P-Konfig and shown in a position of their own below it.
+    ancillary_shown: boolean;
+    // Set on that position of its own: the id of the article position whose one-off costs it shows.
+    ancillary_for: string;
 }
 
 // The header fields of the enventa offer (Kopfdaten): Liefertext 1 and 2, Zahlung, VK (Vertreter) and ABW (Zuständig).
@@ -473,6 +477,10 @@ class QuoteDraftService extends ApiClient {
 
     updatePosition(extractionId: string, positionId: string, update: DraftPositionUpdate): Promise<QuoteDraft> {
         return this.patch<QuoteDraft>(`${draftPath(extractionId)}/positions/${positionId}`, update);
+    }
+
+    showAncillary(extractionId: string, positionId: string): Promise<QuoteDraft> {
+        return this.post<QuoteDraft>(`${draftPath(extractionId)}/positions/${positionId}/ancillary`);
     }
 
     deletePosition(extractionId: string, positionId: string): Promise<QuoteDraft> {
