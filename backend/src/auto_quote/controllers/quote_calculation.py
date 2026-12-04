@@ -243,6 +243,24 @@ class QuoteCalculationController:
             above_steps=above,
         )
 
+    # The «included» article the quote shows for one-off costs that are in the article price (Tim, 04.12.2026): the one of the rule of
+    # the costs when that rule has its own, otherwise the one of the rule for all others (also without rows). "" without rules.
+    def included_line(self, rows: list[CalculatedComponent]) -> str:
+        settings = self._pkonfig_articles()
+        if not settings.setup_rules or not settings.setup_included_suffix:
+            return ""
+        rule = self._setup_rule(max(rows, key=lambda row: row.cost_price_per_unit), settings) if rows else None
+        if rule is None or not rule.included_line:
+            rule = _default_rule(settings)
+        return rule.prefix + settings.setup_included_suffix
+
+    # All «included» articles, to find such a line on the quote.
+    def included_lines(self) -> set[str]:
+        settings = self._pkonfig_articles()
+        if not settings.setup_included_suffix:
+            return set()
+        return {rule.prefix + settings.setup_included_suffix for rule in settings.setup_rules}
+
     # The note for the salesperson when the charge of the one-off costs is above the highest step: the article «included» with a price.
     def ancillary_warning(self, calculation: LineCalculation) -> str:
         settings = self._pkonfig_articles()

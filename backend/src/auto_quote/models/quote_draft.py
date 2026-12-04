@@ -131,6 +131,9 @@ class SetupArticleRule(BaseModel):
     prefix: str
     # The article for an amount without its own step; empty: prefix + PkonfigArticles.setup_other_suffix.
     other: str = ""
+    # Costs in the article price show on the quote as the «included» article of this row (e.g. full colour); otherwise as the one of
+    # the rule for all others (Tim, 04.12.2026, as the quote rules say).
+    included_line: bool = False
 
 
 class PkonfigArticles(BaseModel):
@@ -186,6 +189,9 @@ class DraftPosition(BaseModel):
     ancillary_shown: bool = False
     # Set on that position of its own: the id of the article position whose one-off costs it shows.
     ancillary_for: str = ""
+    # The EK that position took from its article. While its row still has it, the position follows the article when its costs change
+    # (Tim, 04.12.2026: live); an EK the salesperson entered stays. None: follows.
+    ancillary_purchase: float | None = None
 
     @computed_field
     @property

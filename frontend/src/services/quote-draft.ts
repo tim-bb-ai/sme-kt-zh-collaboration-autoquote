@@ -255,6 +255,8 @@ export interface DraftPosition {
     ancillary_shown: boolean;
     // Set on that position of its own: the id of the article position whose one-off costs it shows.
     ancillary_for: string;
+    // The EK the position of the one-off costs took from its article; while its row has it, it follows the article.
+    ancillary_purchase: number | null;
 }
 
 // The header fields of the enventa offer (Kopfdaten): Liefertext 1 and 2, Zahlung, VK (Vertreter) and ABW (Zuständig).

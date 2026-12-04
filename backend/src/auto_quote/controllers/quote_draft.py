@@ -52,6 +52,7 @@ NOTE_ANCILLARY_SHOWN = "Nebenkosten separat ausgewiesen"
 NOTE_ANCILLARY = "Nebenkosten der Position darüber"
 ANCILLARY_SOURCE = "Nebenkosten ausgewiesen"
 ANCILLARY_UNIT = "pauschal"
+NOTE_INCLUDED = "Nebenkosten im Artikelpreis enthalten"
 # Values of the request that prefill the customer block (keys of the extraction configuration).
 COMPANY_FIELD_KEYS = ("firma", "company")
 CONTACT_FIELD_KEYS = ("kontakt", "contact")
@@ -212,7 +213,7 @@ class QuoteDraftController:
             changes["customer"] = draft.customer.model_copy(update=draft_update.customer.model_dump(exclude_none=True))
         if draft_update.header is not None:
             changes["header"] = draft.header.model_copy(update=draft_update.header.model_dump(exclude_none=True))
-        saved = await self._save(extraction_id, draft.model_copy(update=changes))
+        saved = await self._save(extraction_id, draft.model_copy(update=changes), positions_changed=False)
         # Another language: the texts are translated right away, so the PDF preview that follows is quick.
         if self.translation_controller is not None and draft_update.language is not None and draft_update.language != draft.language:
             await self.translation_controller.translate_draft(extraction_id)
@@ -323,7 +324,9 @@ class QuoteDraftController:
 
     async def update_review_item(self, extraction_id: str, item_id: str, resolved: bool) -> QuoteDraft:
         draft = await self.get_draft(extraction_id)
-        return await self._save(extraction_id, draft.model_copy(update={"review_items": _resolve(draft, item_id, resolved)}))
+        return await self._save(
+            extraction_id, draft.model_copy(update={"review_items": _resolve(draft, item_id, resolved)}), positions_changed=False
+        )
 
     async def delete_position(self, extraction_id: str, position_id: str) -> QuoteDraft:
         draft = await self.get_draft(extraction_id)
@@ -364,6 +367,7 @@ class QuoteDraftController:
             quantity=1,
             unit=ANCILLARY_UNIT,
             ancillary_for=article.id,
+            ancillary_purchase=charge.purchase_price,
             component_edits=[_ancillary_row(charge, rows, article.quantity)],
         )
         position = await self._price(position, reference_changed=True, description_given=True)
@@ -380,12 +384,103 @@ class QuoteDraftController:
         if sorted(order.position_ids) != sorted(positions_by_id):
             raise ConflictError("The new order must name every position of the draft exactly once")
         positions = [positions_by_id[position_id] for position_id in order.position_ids]
-        return await self._save(extraction_id, draft.model_copy(update={"positions": positions}))
+        return await self._save(extraction_id, draft.model_copy(update={"positions": positions}), positions_changed=False)
 
-    async def _save(self, extraction_id: str, draft: QuoteDraft) -> QuoteDraft:
+    # After a change of the positions the one-off costs are brought in line (see _ancillary_lines).
+    async def _save(self, extraction_id: str, draft: QuoteDraft, positions_changed: bool = True) -> QuoteDraft:
+        if positions_changed:
+            draft = draft.model_copy(update={"positions": await self._ancillary_lines(list(draft.positions))})
         extraction = await self.extraction_database.save_draft(extraction_id, draft)
         assert extraction.draft is not None
         return self._with_header_defaults(extraction.draft)
+
+    # The one-off costs on the quote (Tim, 04.12.2026): a position of their own follows its article live; costs in the article price
+    # (online shop articles have them in the export) show as one line «included» at CHF 0, also for several articles. The tool sets,
+    # changes and removes that line; it goes when no article has costs in its price any more (e.g. all shown on their own).
+    async def _ancillary_lines(self, positions: list[DraftPosition]) -> list[DraftPosition]:
+        controller = self.calculation_controller
+        included = controller.included_lines() if controller is not None else set()
+        if controller is None or not included:
+            return positions
+        positions = await self._follow_articles(positions)
+        wanted = []
+        for position in positions:
+            reference = position.product_reference or ""
+            if position.closing or position.ancillary_for or position.ancillary_shown or reference in included:
+                continue
+            calculation = self._calculation(position)
+            rows = [row for row in calculation.components if is_ancillary(row)] if calculation is not None else []
+            if rows or position.finishing:
+                wanted.append(controller.included_line(rows))
+        lines = [position for position in positions if not position.ancillary_for and (position.product_reference or "") in included]
+        kept = [position for position in positions if position not in lines]
+        if not wanted:
+            return kept
+        reference = wanted[0] if len(set(wanted)) == 1 else controller.included_line([])
+        line = lines[0] if lines else None
+        if line is not None and line.product_reference == reference:
+            return [position for position in positions if position not in lines[1:]]
+        if line is None:
+            line = DraftPosition(
+                id=generate_id(), source=PositionSource.CATALOGUE, type=QuoteLineType.EXTRA, description="", quantity=1, unit=ANCILLARY_UNIT
+            )
+        line = await self._price(line.model_copy(update={"product_reference": reference}), reference_changed=True, description_given=False)
+        if line.formula_price is None:
+            # An «included» article the catalogue does not know: the line still says CHF 0.
+            line = line.model_copy(update={"formula_price": 0.0, "note": NOTE_INCLUDED})
+        if not line.description.strip():
+            labels = {article.reference: article.label for article in self.get_pkonfig_articles().articles}
+            line = line.model_copy(update={"description": labels.get(reference, reference)})
+        if lines:
+            return [line if position is lines[0] else position for position in positions if position not in lines[1:]]
+        kept.insert(self._closing_index(kept), line)
+        return kept
+
+    # A position of the one-off costs takes the article's costs again when they changed (another finishing, technique ...), as long as
+    # its EK is still the one it took; without costs left it goes and the article is priced with them again.
+    async def _follow_articles(self, positions: list[DraftPosition]) -> list[DraftPosition]:
+        controller = self.calculation_controller
+        assert controller is not None
+        articles = {position.id: position for position in positions}
+        released: set[str] = set()
+        followed = []
+        for position in positions:
+            article = articles.get(position.ancillary_for) if position.ancillary_for else None
+            row = next((edit for edit in position.component_edits if edit.key == OWN_ROW_KEY), None)
+            if article is None or row is None:
+                followed.append(position)
+                continue
+            if position.ancillary_purchase is not None and abs(row.purchase_price - position.ancillary_purchase) >= 0.005:
+                followed.append(position)
+                continue
+            calculation = self._calculation(article.model_copy(update={"ancillary_shown": False}))
+            rows = [cost for cost in calculation.components if is_ancillary(cost)] if calculation is not None else []
+            if not rows:
+                released.add(article.id)
+                continue
+            charge = controller.ancillary_charge(rows, article.quantity)
+            if abs(charge.purchase_price - row.purchase_price) < 0.005:
+                followed.append(position.model_copy(update={"ancillary_purchase": charge.purchase_price}))
+                continue
+            edits = [
+                _ancillary_row(charge, rows, article.quantity) if edit.key == OWN_ROW_KEY else edit for edit in position.component_edits
+            ]
+            changes: dict = {
+                "component_edits": edits,
+                "product_reference": charge.reference or None,
+                "ancillary_purchase": charge.purchase_price,
+            }
+            if position.description == row.label:
+                changes["description"] = charge.label
+            followed.append(await self._price(position.model_copy(update=changes), reference_changed=False, description_given=True))
+        if not released:
+            return followed
+        return [
+            await self._price(position.model_copy(update={"ancillary_shown": False}), reference_changed=False, description_given=True)
+            if position.id in released
+            else position
+            for position in followed
+        ]
 
     async def _make_draft(self, extraction: Extraction) -> QuoteDraft:
         quote = extraction.adjustments[-1].quote if extraction.adjustments else extraction.quote
