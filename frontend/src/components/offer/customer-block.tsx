@@ -33,13 +33,22 @@ const FIELDS: { key: keyof DraftCustomer; wide?: boolean }[] = [
 ];
 
 // The header fields of the enventa offer and the list each is picked from (Tim, 01.12.2026; bb's Anleitung Angebote, Kopfdaten).
-// VK and ABW offer only the people of bb's areas Sales and Order Processing, found also by their short sign (Tim, 02.12.2026).
-const HEADER_FIELDS: { key: keyof DraftHeader; options: (options: ErpHeaderOptions) => string[]; wide?: boolean; staff?: boolean }[] = [
+// VK and ABW offer only the people of bb's areas Sales and Order Processing, found also by their short sign (Tim, 02.12.2026). Status
+// and Lieferung take only enventa's choices (Tim, 07.12.2026).
+const HEADER_FIELDS: {
+    key: keyof DraftHeader;
+    options: (options: ErpHeaderOptions) => string[];
+    wide?: boolean;
+    staff?: boolean;
+    fixed?: boolean;
+}[] = [
     { key: "delivery_text_1", options: (options) => options.delivery_texts_1, wide: true },
     { key: "delivery_text_2", options: (options) => options.delivery_texts_2, wide: true },
     { key: "payment_terms", options: (options) => options.payment_terms, wide: true },
     { key: "sales_rep", options: (options) => options.sales_reps, staff: true },
     { key: "handler", options: (options) => options.handlers, staff: true },
+    { key: "status", options: (options) => options.statuses, fixed: true },
+    { key: "delivery_terms", options: (options) => options.delivery_terms, fixed: true },
 ];
 
 const NO_OPTIONS: ErpHeaderOptions = {
@@ -50,6 +59,8 @@ const NO_OPTIONS: ErpHeaderOptions = {
     sales_reps: [],
     handlers: [],
     staff_codes: {},
+    statuses: [],
+    delivery_terms: [],
 };
 
 // The short signs of each person, to find a name by its sign.
@@ -225,7 +236,7 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                             onCommit={saveHeader(field.key)}
                             chooseLabel={t("offer.customer.chooseOption")}
                             aliases={field.staff === true ? staffAliases : undefined}
-                            onlyOptions={field.staff === true}
+                            onlyOptions={field.staff === true || field.fixed === true}
                             className={field.wide === true ? "sm:col-span-2" : undefined}
                         />
                     ))}

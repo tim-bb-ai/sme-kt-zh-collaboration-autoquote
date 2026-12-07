@@ -259,13 +259,15 @@ export interface DraftPosition {
     ancillary_purchase: number | null;
 }
 
-// The header fields of the enventa offer (Kopfdaten): Liefertext 1 and 2, Zahlung, VK (Vertreter) and ABW (Zuständig).
+// The header fields of the enventa offer (Kopfdaten): Liefertext 1 and 2, Zahlung, VK (Vertreter), ABW (Zuständig), Status and Lieferung.
 export interface DraftHeader {
     delivery_text_1: string;
     delivery_text_2: string;
     payment_terms: string;
     sales_rep: string;
     handler: string;
+    status: string;
+    delivery_terms: string;
 }
 
 // The choices of the header fields; bb's lists live only in the local data/kopfdaten.json.
@@ -280,6 +282,9 @@ export interface ErpHeaderOptions {
     handlers: string[];
     // enventa's short signs of the people (Sachbearbeiter) to their names.
     staff_codes: Record<string, string>;
+    // enventa's choices for the status of the offer and for Lieferung.
+    statuses: string[];
+    delivery_terms: string[];
 }
 
 export interface QuoteDraft {

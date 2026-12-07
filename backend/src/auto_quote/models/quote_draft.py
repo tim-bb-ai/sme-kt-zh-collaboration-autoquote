@@ -74,6 +74,9 @@ class DraftHeader(BaseModel):
     # VK (Vertreter, customer care; required) and ABW (Zuständig, order handling).
     sales_rep: str = ""
     handler: str = ""
+    # Status of the offer (Offen, Erhalten, Verloren ...) and Lieferung (Frei Haus, nach Aufwand) as enventa has them (Tim, 07.12.2026).
+    status: str = ""
+    delivery_terms: str = ""
 
 
 # The choices of the header fields as enventa offers them. bb's lists are internal (names, its own carrier customer number): they live
@@ -95,6 +98,11 @@ class ErpHeaderOptions(BaseModel):
     default_delivery_text_2: str = ""
     # bb's rule (Tim, 01.12.2026): without terms of the customer, 30 days net.
     default_payment_terms: str = "30 Tage netto"
+    # enventa's choices for the status of an offer and the delivery terms (Tim, 07.12.2026); a new quote is open, postage at cost.
+    statuses: list[str] = ["Offen", "Teilw. erhalten", "Erhalten", "Verloren", "Überarbeitet"]
+    delivery_terms: list[str] = ["Frei Haus", "nach Aufwand"]
+    default_status: str = "Offen"
+    default_delivery_terms: str = "nach Aufwand"
 
 
 # A cost article of the P-Konfig (transport, finishing, other costs, customs, handling ...), offered in the P-Konfig's list to add a row
@@ -327,6 +335,8 @@ class DraftHeaderUpdate(BaseModel):
     payment_terms: str | None = None
     sales_rep: str | None = None
     handler: str | None = None
+    status: str | None = None
+    delivery_terms: str | None = None
 
 
 class QuoteDraftUpdate(BaseModel):

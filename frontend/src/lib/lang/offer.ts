@@ -118,6 +118,8 @@ export const offerEn = {
             payment_terms: "Payment",
             sales_rep: "VK (sales rep)",
             handler: "ABW (in charge)",
+            status: "Status",
+            delivery_terms: "Delivery",
         },
         chooseOption: "Choose",
         fields: {
@@ -493,6 +495,8 @@ export const offerDe: typeof offerEn = {
             payment_terms: "Zahlung",
             sales_rep: "VK (Vertreter)",
             handler: "ABW (Zuständig)",
+            status: "Status",
+            delivery_terms: "Lieferung",
         },
         chooseOption: "Auswählen",
         fields: {

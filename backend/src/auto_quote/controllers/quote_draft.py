@@ -170,6 +170,8 @@ class QuoteDraftController:
             "delivery_text_1": header.delivery_text_1 or options.default_delivery_text_1,
             "delivery_text_2": header.delivery_text_2 or options.default_delivery_text_2,
             "payment_terms": header.payment_terms or options.default_payment_terms,
+            "status": header.status or options.default_status,
+            "delivery_terms": header.delivery_terms or options.default_delivery_terms,
         }
         return draft.model_copy(update={"header": header.model_copy(update=defaults)})
 
