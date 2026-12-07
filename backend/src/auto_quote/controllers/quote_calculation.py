@@ -10,6 +10,11 @@ from auto_quote.errors import MissingQuoteError
 from auto_quote.models.extraction import ExtractionDatabase, get_current_draft, get_latest_quote
 from auto_quote.models.quote import QuoteLine
 from auto_quote.models.quote_calculation import (
+    CARTON_SUFFIX,
+    FINISHING_SUFFIX,
+    HANDLING_SUFFIX,
+    SETUP_SUFFIX,
+    TRANSPORT_SUFFIX,
     CalculatedComponent,
     CalculationComponent,
     ComponentGroup,
@@ -32,8 +37,6 @@ AUTOMATIC_SOURCE = "P-Konfig"
 AUTOMATIC_POSITION = 900
 ARTICLE_PLACEHOLDER = "{article}"
 # Endings of the rows the online shop and the price lists give a finishing's one-off costs and handling (e.g. "<technique>_setup").
-SETUP_SUFFIX = "_setup"
-HANDLING_SUFFIX = "_handling"
 ABOVE_STEPS_NOTE = "Über der höchsten Stufe: Artikel «inklusive» mit dem Betrag, bitte prüfen"
 ABOVE_STEPS_WARNING = "Nebenkosten über der höchsten Stufe: EK als VP übernommen, bitte prüfen"
 ANCILLARY_LABEL = "Nebenkosten"
@@ -180,6 +183,16 @@ class QuoteCalculationController:
                     changes["note"] = f"{ABOVE_STEPS_NOTE}; {row.note}".strip("; ")
             elif row.reference.endswith(HANDLING_SUFFIX) and settings.handling_article:
                 changes = {"reference": settings.handling_article}
+            elif row.reference.endswith(FINISHING_SUFFIX):
+                # The finishing of a supplier article by its kind (engraving, embroidery ...), else the general finishing article.
+                text = row.label.casefold()
+                rule = next((rule for rule in settings.finishing_rules if any(word.casefold() in text for word in rule.words)), None)
+                article = rule.article if rule is not None else settings.finishing_article
+                changes = {"reference": article} if article else {}
+            elif row.reference.endswith(TRANSPORT_SUFFIX) and settings.transport_article:
+                changes = {"reference": settings.transport_article}
+            elif row.reference.endswith(CARTON_SUFFIX) and settings.carton_article:
+                changes = {"reference": settings.carton_article}
             mapped.append(row.model_copy(update=changes) if changes else row)
         return mapped
 

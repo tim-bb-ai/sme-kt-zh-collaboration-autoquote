@@ -19,7 +19,15 @@ from auto_quote.errors import NotFoundError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
 from auto_quote.mail.attachments import read_attachment_text, safe_file_name
 from auto_quote.models.extraction import ExtractionDatabase
-from auto_quote.models.quote_calculation import CalculatedComponent, CalculationComponent, ComponentGroup
+from auto_quote.models.quote_calculation import (
+    CARTON_SUFFIX,
+    FINISHING_SUFFIX,
+    SETUP_SUFFIX,
+    TRANSPORT_SUFFIX,
+    CalculatedComponent,
+    CalculationComponent,
+    ComponentGroup,
+)
 from auto_quote.models.supplier_article import (
     SupplierArticleData,
     SupplierArticleReadResult,
@@ -188,12 +196,12 @@ class SupplierArticleController:
 
         # A price as the offer shows it, less the offer's reseller discount: the P-Konfig shows the list price and the discount.
         def _priced(
-            position: int, label: str, group: ComponentGroup, price: float, discount: float, flat: bool = False
+            position: int, label: str, group: ComponentGroup, price: float, discount: float, flat: bool = False, suffix: str = ""
         ) -> CalculationComponent:
             net = round(price * (1 - discount / 100), 4)
             return CalculationComponent(
                 position=position,
-                reference=article.reference,
+                reference=article.reference + suffix,
                 label=label,
                 group=group,
                 list_price=price if discount else None,
@@ -215,7 +223,7 @@ class SupplierArticleController:
             reached = _reached([SupplierPriceTier(from_quantity=cost.from_quantity, price=cost.price) for cost in tiers], quantity)
             discount = article.discount_percent if all(cost.discountable for cost in tiers) else 0.0
             position += 10
-            components.append(_priced(position, label, ComponentGroup.FINISHING, reached.price, discount))
+            components.append(_priced(position, label, ComponentGroup.FINISHING, reached.price, discount, suffix=FINISHING_SUFFIX))
         for cost in article.costs:
             if cost.per_piece and not cost.per_carton:
                 continue
@@ -228,7 +236,15 @@ class SupplierArticleController:
                 label = f"{label} ({cartons} × {cost.price:g})"
             position += 10
             discount = article.discount_percent if cost.discountable else 0.0
-            components.append(_priced(position, label, ComponentGroup.ANCILLARY, amount, discount, flat=True))
+            # The ERP article follows from the kind (bb's guide): transport as transport, other one-off costs as the step articles of
+            # the ancillary costs (setup, cliché, film ...), costs per carton as packing work.
+            if cost.per_carton:
+                group, suffix = ComponentGroup.ANCILLARY, CARTON_SUFFIX
+            elif _is_transport(label):
+                group, suffix = ComponentGroup.TRANSPORT, TRANSPORT_SUFFIX
+            else:
+                group, suffix = ComponentGroup.ANCILLARY, SETUP_SUFFIX
+            components.append(_priced(position, label, group, amount, discount, flat=True, suffix=suffix))
         return components
 
     # Source «URL mit Screenshot»: the page gives the article data, the screenshots its prices (they need the supplier login).
@@ -355,6 +371,14 @@ class SupplierArticleController:
         name = f"{datetime.now():%Y%m%d-%H%M%S}_{safe_file_name(file.file_name)}"
         (folder / name).write_bytes(file.data)
         return name
+
+
+TRANSPORT_WORDS = ("fracht", "transport", "versand", "porto", "lieferkosten", "shipping", "freight", "delivery")
+
+
+def _is_transport(label: str) -> bool:
+    text = label.casefold()
+    return any(word in text for word in TRANSPORT_WORDS)
 
 
 def _reached(tiers: list[SupplierPriceTier], quantity: float) -> SupplierPriceTier:

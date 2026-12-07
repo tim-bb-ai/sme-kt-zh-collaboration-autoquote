@@ -59,9 +59,11 @@ class SupplierArticleData(BaseModel):
             return f"{supplier}_{number}"
         return number or supplier
 
-    # The article text in bb's structure: title, blank line, one attribute per line.
+    # The article text in bb's structure: title, blank line, one attribute per line in the order of bb's guide (colour, material, size,
+    # further description, packaging; «Artikelerfassung im Angebot»), whatever order the offer had.
     def description(self) -> str:
         lines = [line.strip() for line in self.description_lines if line.strip()]
+        lines.sort(key=_attribute_rank)
         return "\n".join([self.name.strip(), "", *lines]) if lines else self.name.strip()
 
 
@@ -86,3 +88,16 @@ class SupplierFactors(BaseModel):
             if key.strip() and key.strip().casefold() in by_key:
                 return by_key[key.strip().casefold()]
         return self.default_factor
+
+
+# The labels of the attribute lines in the order of bb's guide; any other label is «further description» and comes before the packaging.
+ATTRIBUTE_ORDER = (("farbe", "farben"), ("material",), ("grösse", "groesse", "masse", "abmessung"))
+PACKAGING_LABELS = ("verpackung",)
+
+
+def _attribute_rank(line: str) -> int:
+    label = line.split(":", 1)[0].strip().casefold() if ":" in line else ""
+    for rank, labels in enumerate(ATTRIBUTE_ORDER):
+        if label in labels:
+            return rank
+    return len(ATTRIBUTE_ORDER) + (1 if label in PACKAGING_LABELS else 0)

@@ -17,6 +17,16 @@ class ComponentGroup(StrEnum):
     TRANSPORT = "transport"
 
 
+# Endings of a row's reference that the P-Konfig replaces with an ERP article (see QuoteCalculationController._erp_references): one-off
+# finishing costs (to the step articles of the ancillary costs), handling, and for supplier articles the finishing per piece, the
+# transport and the costs per carton.
+SETUP_SUFFIX = "_setup"
+HANDLING_SUFFIX = "_handling"
+FINISHING_SUFFIX = "_finishing"
+TRANSPORT_SUFFIX = "_transport"
+CARTON_SUFFIX = "_carton"
+
+
 class CalculationComponent(BaseModel):
     # One position of the calculation: the article itself, its finishing, ancillary costs, transport, ...
     position: int

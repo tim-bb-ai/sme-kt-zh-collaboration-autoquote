@@ -98,10 +98,11 @@ class ErpHeaderOptions(BaseModel):
     default_delivery_text_2: str = ""
     # bb's rule (Tim, 01.12.2026): without terms of the customer, 30 days net.
     default_payment_terms: str = "30 Tage netto"
-    # enventa's choices for the status of an offer and the delivery terms (Tim, 07.12.2026); a new quote is open, postage at cost.
+    # enventa's choices for the status of an offer and the delivery terms (Tim, 07.12.2026); by rule a new quote is «Erhalten» with
+    # postage at cost.
     statuses: list[str] = ["Offen", "Teilw. erhalten", "Erhalten", "Verloren", "Überarbeitet"]
     delivery_terms: list[str] = ["Frei Haus", "nach Aufwand"]
-    default_status: str = "Offen"
+    default_status: str = "Erhalten"
     default_delivery_terms: str = "nach Aufwand"
 
 
@@ -132,6 +133,12 @@ class PkonfigArticle(BaseModel):
     automatic: PkonfigAutomatic = PkonfigAutomatic.NEVER
 
 
+class ArticleWordRule(BaseModel):
+    # Words of the row's label (compared without case, as a part of a word) that pick the article.
+    words: list[str]
+    article: str
+
+
 class SetupArticleRule(BaseModel):
     # Words of the finishing (technique code, kind or name, compared without case) that pick this rule; empty: the rule for all others.
     words: list[str] = []
@@ -157,6 +164,15 @@ class PkonfigArticles(BaseModel):
     setup_other_suffix: str = ""
     # The ERP article of the online shop's handling costs per finishing position; empty: the shop's code stays.
     handling_article: str = ""
+    # The ERP articles of a supplier article's finishing per piece, by the words of its label (e.g. engraving, embroidery), and the
+    # general one for all others; and of its transport (bb's guide «Artikelerfassung im Angebot», Tim 07.12.2026). Empty: the row
+    # keeps the supplier's article number.
+    finishing_rules: list[ArticleWordRule] = []
+    finishing_article: str = ""
+    transport_article: str = ""
+    # The ERP article of a supplier article's costs per carton (e.g. labels per carton), as packing work (Tim, 07.12.2026). Empty: the
+    # row keeps the supplier's article number.
+    carton_article: str = ""
 
 
 class DraftPosition(BaseModel):

@@ -36,6 +36,7 @@ from auto_quote.embeddings.openai import OpenAIEmbeddingModel
 from auto_quote.llm.openai import OpenAILLM
 from auto_quote.models.branding import Branding
 from auto_quote.models.chroma.document_vector import ChromaDocumentVectorStore
+from auto_quote.models.erp_handover import DiversArticles
 from auto_quote.models.file_system.document_file import FileSystemDocumentFileStorage
 from auto_quote.models.json_file.extraction import JSONFileExtractionDatabase
 from auto_quote.models.json_file.extraction_configuration import JSONFileExtractionConfigurationDatabase
@@ -62,6 +63,8 @@ ROOT_FOLDER = BACKEND_FOLDER.parent
 DATA_FOLDER = BACKEND_FOLDER / "data"
 BRANDING_FOLDER = ROOT_FOLDER / "branding"
 QUOTE_TEMPLATE_FOLDER = DATA_FOLDER / "quote_template"
+# bb's «Divers» articles for new supplier articles in the ERP (internal, see DiversArticles).
+DIVERS_ARTICLES_FILE = DATA_FOLDER / "divers_artikel.json"
 QUOTE_CALCULATION_FILE = DATA_FOLDER / "quote_calculation" / "calculation.json"
 PRICE_LIST_DATA_FILE = DATA_FOLDER / "price_lists" / "price_lists.json"
 ONLINESHOP_DATA_FOLDER = DATA_FOLDER / "onlineshop"
@@ -256,6 +259,13 @@ erp_handover_controller = ErpHandoverController(
     extraction_controller=extraction_controller,
     handover_folder=Path(os.getenv("ENVENTA_HANDOVER_FOLDER") or DATA_FOLDER / "enventa_uebergabe"),
     onlineshop_controller=onlineshop_controller,
+    supplier_files_folder=DATA_FOLDER / "lieferantenartikel",
+    requests_folder=DATA_FOLDER / "requests",
+    price_list_controller=price_list_controller,
+    text_line=quote_template.notice if quote_template_file.is_file() else "",
+    divers_articles=DiversArticles.model_validate_json(DIVERS_ARTICLES_FILE.read_text(encoding="utf-8"))
+    if DIVERS_ARTICLES_FILE.is_file()
+    else None,
 )
 app.include_router(create_erp_handover_router(erp_handover_controller=erp_handover_controller, auth_provider=auth_provider))
 # Customer mails (.msg from Outlook or .eml) as input, and the reply as an Outlook draft; the mails and attachments are kept in the data

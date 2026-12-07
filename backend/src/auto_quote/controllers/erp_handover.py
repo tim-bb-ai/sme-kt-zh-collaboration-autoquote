@@ -1,31 +1,42 @@
 import json
+import shutil
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from loguru import logger
 
 from auto_quote.controllers.extraction import ExtractionController
 from auto_quote.controllers.onlineshop import OnlineshopController
+from auto_quote.controllers.price_list import PriceListController
 from auto_quote.controllers.quote_calculation import QuoteCalculationController
 from auto_quote.controllers.quote_draft import QuoteDraftController
 from auto_quote.errors import ConflictError
+from auto_quote.mail.attachments import safe_file_name
 from auto_quote.models.erp_handover import (
     MIN_MARGIN_PERCENT,
+    DiversArticles,
     HandoverCheck,
     HandoverComponent,
     HandoverCustomer,
+    HandoverDocument,
     HandoverPackage,
     HandoverPosition,
     HandoverPositionCheck,
     HandoverRequest,
     HandoverVariant,
 )
-from auto_quote.models.extraction import ExtractionDatabase
-from auto_quote.models.quote_calculation import LineCalculation, QuoteCalculation
+from auto_quote.models.extraction import Extraction, ExtractionDatabase
+from auto_quote.models.quote_calculation import ComponentGroup, LineCalculation, QuoteCalculation
 from auto_quote.models.quote_draft import DraftPosition, HandoverRecord, PositionSource, QuoteDraft
+from auto_quote.onlineshop.search import ShopArticleInfo
+from auto_quote.price_lists.catalogue import catalogue_key
+from auto_quote.price_lists.excerpt import price_list_excerpt_pdf
 
 
 PACKAGE_FILE_NAME = "offerte.json"
+# The kinds of reference documents by the source of the position (Tim, 07.12.2026): the supplier's offer and screenshots of prices.
+DOCUMENT_KINDS = {PositionSource.SUPPLIER_OFFER: "Angebot", PositionSource.URL: "Preise"}
+PRICE_LIST_KIND = "Preise"
 
 
 class ErpHandoverController:
@@ -43,6 +54,15 @@ class ErpHandoverController:
         extraction_controller: ExtractionController,
         handover_folder: Path,
         onlineshop_controller: OnlineshopController | None = None,
+        # Where the supplier articles' screenshots and uploaded offers lie (see SupplierArticleController), and the customer mails with
+        # their attachments; the reference documents are copied from there.
+        supplier_files_folder: Path | None = None,
+        requests_folder: Path | None = None,
+        # For the excerpt of the price list of a catalogue position («_Preise», Tim 07.12.2026).
+        price_list_controller: PriceListController | None = None,
+        # A text line after all positions, e.g. the myclimate sentence the quote prints below the positions (Tim, 07.12.2026: always).
+        text_line: str = "",
+        divers_articles: DiversArticles | None = None,
     ):
         self.extraction_database = extraction_database
         self.quote_draft_controller = quote_draft_controller
@@ -50,6 +70,11 @@ class ErpHandoverController:
         self.extraction_controller = extraction_controller
         self.handover_folder = handover_folder
         self.onlineshop_controller = onlineshop_controller
+        self.supplier_files_folder = supplier_files_folder
+        self.requests_folder = requests_folder
+        self.price_list_controller = price_list_controller
+        self.text_line = text_line
+        self.divers_articles = divers_articles or DiversArticles()
 
     async def check(self, extraction_id: str) -> HandoverCheck:
         draft = await self.quote_draft_controller.get_draft(extraction_id)
@@ -72,6 +97,10 @@ class ErpHandoverController:
         pdf_name = f"Offerte_{draft.number}.pdf"
         pdf = await self.extraction_controller.render_quote_pdf(extraction_id)
         customer = draft.customer
+        documents = self._documents(extraction_id, draft, await self.extraction_database.get_extraction_by_id(extraction_id), created)
+        positions = [self._position(index + 1, position, _line(calculation, index)) for index, position in enumerate(draft.positions)]
+        if self.text_line.strip():
+            positions.append(_text_position(len(positions) + 1, self.text_line.strip()))
         package = HandoverPackage(
             created_at=created.isoformat(timespec="seconds"),
             quote_number=draft.number,
@@ -82,11 +111,17 @@ class ErpHandoverController:
             margin_percent=check.total_margin_percent,
             low_margin_confirmed=check.low_margin,
             customer=HandoverCustomer(**customer.model_dump()),
-            positions=[self._position(index + 1, position, _line(calculation, index)) for index, position in enumerate(draft.positions)],
+            positions=positions,
             pdf_file=pdf_name,
+            documents=[document for document, _ in documents],
         )
         folder.mkdir(parents=True)
         (folder / pdf_name).write_bytes(pdf)
+        for document, source in documents:
+            if isinstance(source, bytes):
+                (folder / document.file).write_bytes(source)
+            else:
+                shutil.copyfile(source, folder / document.file)
         # The JSON file comes last and appears at once (written under another name, then renamed), so the robot never reads half a file.
         partial = folder / f"{PACKAGE_FILE_NAME}.part"
         partial.write_text(json.dumps(package.model_dump(mode="json"), ensure_ascii=False, indent=2), encoding="utf-8")
@@ -128,6 +163,12 @@ class ErpHandoverController:
         return folder
 
     def _position(self, line_number: int, position: DraftPosition, line: LineCalculation | None) -> HandoverPosition:
+        info = self._shop_info(position)
+        erp_article, erp_label = ("", "")
+        if position.source in (PositionSource.URL, PositionSource.SUPPLIER_OFFER):
+            # By the title only: the attribute lines (e.g. «Verpackung: Einzelbeutel») would pick the wrong kind.
+            title = next((text.strip() for text in position.description.splitlines() if text.strip()), "")
+            erp_article, erp_label = self.divers_articles.choose(title)
         return HandoverPosition(
             line_number=line_number,
             product_reference=position.product_reference,
@@ -140,7 +181,12 @@ class ErpHandoverController:
             colour=position.color,
             finishing=position.finishing,
             finishing_sides=position.finishing_sides,
-            variant=self._variant(position),
+            variant=_variant(info),
+            erp_article=erp_article,
+            erp_article_label=erp_label,
+            customs_tariff=info.customs_tariff if info is not None else "",
+            origin=info.origin if info is not None else "",
+            supplier_note=info.supplier_note if info is not None else "",
             unit_price=position.unit_price,
             total=position.total,
             price_source="manual" if position.manual_price is not None else "formula",
@@ -151,7 +197,9 @@ class ErpHandoverController:
                 HandoverComponent(
                     position=component.position,
                     reference=component.reference,
-                    pkonfig_article=pkonfig_article(component.reference),
+                    pkonfig_article=pkonfig_article(
+                        erp_article if erp_article and component.group == ComponentGroup.ARTICLE else component.reference
+                    ),
                     label=component.label,
                     group=component.group,
                     supplier=component.supplier,
@@ -163,23 +211,132 @@ class ErpHandoverController:
                     factors=component.factors,
                     purchase_price_per_unit=component.purchase_price_per_unit,
                     cost_price_per_unit=component.cost_price_per_unit,
+                    gross_price_per_unit=component.gross_price_per_unit,
                     sales_price_per_unit=component.sales_price_per_unit,
+                    discount_percent=component.discount_percent,
+                    quantity=component.quantity,
                     source=component.source,
                 )
                 for component in (line.components if line is not None else [])
             ],
         )
 
-    def _variant(self, position: DraftPosition) -> HandoverVariant | None:
+    def _shop_info(self, position: DraftPosition) -> ShopArticleInfo | None:
         if position.source != PositionSource.SHOP or not position.product_reference or self.onlineshop_controller is None:
             return None
-        info = self.onlineshop_controller.article_info(position.product_reference, position.variant_text)
-        variant = next((variant for variant in info.variants if variant.sku == info.selected_variant), None) if info is not None else None
-        if variant is None:
+        return self.onlineshop_controller.article_info(position.product_reference, position.variant_text)
+
+    # The reference documents of the quote with their content: the sources of the supplier positions (files to copy, each once) and an
+    # excerpt of the price list of each catalogue position priced from one, named by the quote number and kind. A file that cannot be
+    # found is left out (logged).
+    def _documents(
+        self, extraction_id: str, draft: QuoteDraft, extraction: Extraction, created: datetime
+    ) -> list[tuple[HandoverDocument, Path | bytes]]:
+        found: dict[Path | str, tuple[str, str, list[int]]] = {}
+        for index, position in enumerate(draft.positions):
+            kind = DOCUMENT_KINDS.get(position.source)
+            if kind is not None and position.supplier_article is not None:
+                for name in position.supplier_article.source_files:
+                    source = self._source_file(extraction_id, name, extraction)
+                    if source is None:
+                        logger.warning(f"Reference document {name} of quote {draft.number} not found")
+                        continue
+                    found.setdefault(source, (kind, name, []))[2].append(index + 1)
+            elif position.source == PositionSource.CATALOGUE and position.product_reference and self._price_list_entry(position):
+                key = catalogue_key(position.product_reference)
+                found.setdefault(f"{key}|{position.finishing}", (PRICE_LIST_KIND, key, []))[2].append(index + 1)
+        documents: list[tuple[HandoverDocument, Path | bytes]] = []
+        counts: dict[str, int] = {}
+        prefix = safe_file_name(draft.number or "ohne-Nummer")
+        for source, (kind, name, line_numbers) in found.items():
+            counts[kind] = counts.get(kind, 0) + 1
+            suffix = "" if counts[kind] == 1 else f"_{counts[kind]}"
+            if isinstance(source, Path):
+                file = f"{prefix}_{kind}{suffix}{PurePath(source).suffix.lower()}"
+                document = HandoverDocument(file=file, kind=kind, original_name=_original_name(name), line_numbers=line_numbers)
+                documents.append((document, source))
+                continue
+            position = draft.positions[line_numbers[0] - 1]
+            content = self._price_list_excerpt(position, draft.number, line_numbers, created)
+            if content is not None:
+                file = f"{prefix}_{kind}{suffix}.pdf"
+                documents.append(
+                    (HandoverDocument(file=file, kind=kind, original_name="Auszug Preisliste", line_numbers=line_numbers), content)
+                )
+        return documents
+
+    def _price_list_entry(self, position: DraftPosition) -> bool:
+        if self.price_list_controller is None or not position.product_reference:
+            return False
+        return catalogue_key(position.product_reference) in self.price_list_controller.get_data().catalogue
+
+    def _price_list_excerpt(self, position: DraftPosition, number: str, line_numbers: list[int], created: datetime) -> bytes | None:
+        if self.price_list_controller is None or not position.product_reference:
             return None
-        return HandoverVariant(
-            sku=variant.sku, colour=variant.colour, supplier_article=variant.supplier_article, order_number=variant.order_number
-        )
+        data = self.price_list_controller.get_data()
+        entry = data.catalogue.get(catalogue_key(position.product_reference))
+        supplier = data.suppliers.get(entry.supplier_number) if entry is not None else None
+        if entry is None or supplier is None:
+            return None
+        numbers = {entry.main_article_number, *entry.article_numbers.values()}
+        articles = [a for a in data.articles if a.supplier_number == entry.supplier_number and a.article_number in numbers]
+        return price_list_excerpt_pdf(entry, supplier, articles, number, line_numbers, position.finishing, created)
+
+    # A source file is stored with the supplier articles, or (an offer read from the customer's mail) is an attachment of the run.
+    def _source_file(self, extraction_id: str, name: str, extraction: Extraction) -> Path | None:
+        if self.supplier_files_folder is not None:
+            stored = self.supplier_files_folder / safe_file_name(extraction_id) / name
+            if stored.is_file():
+                return stored
+        if self.requests_folder is not None:
+            for mail in extraction.mails:
+                for attachment in mail.attachments:
+                    if attachment.file_name == name:
+                        path = self.requests_folder / mail.id / attachment.stored_name
+                        if path.is_file():
+                            return path
+        return None
+
+
+# The text line after all positions: a position of its own without article, quantity or price (Positionsart text in enventa).
+def _text_position(line_number: int, text: str) -> HandoverPosition:
+    return HandoverPosition(
+        line_number=line_number,
+        product_reference=None,
+        source=PositionSource.MANUAL,
+        closing=False,
+        text_only=True,
+        description=text,
+        details="",
+        quantity=0,
+        unit="",
+        colour="",
+        finishing="",
+        finishing_sides=0,
+        variant=None,
+        unit_price=0,
+        total=0,
+        price_source="formula",
+        formula_price=None,
+        cost_price=None,
+        margin_percent=None,
+        components=[],
+    )
+
+
+def _variant(info: ShopArticleInfo | None) -> HandoverVariant | None:
+    variant = next((variant for variant in info.variants if variant.sku == info.selected_variant), None) if info is not None else None
+    if variant is None:
+        return None
+    return HandoverVariant(
+        sku=variant.sku, colour=variant.colour, supplier_article=variant.supplier_article, order_number=variant.order_number
+    )
+
+
+# Stored files start with the time they were stored ("20261207-101500_offer.pdf"); the original name is the rest.
+def _original_name(name: str) -> str:
+    head, _, rest = name.partition("_")
+    return rest if rest and len(head) == 15 and head[8] == "-" and head.replace("-", "").isdigit() else name
 
 
 def _line(calculation: QuoteCalculation | None, index: int) -> LineCalculation | None:
