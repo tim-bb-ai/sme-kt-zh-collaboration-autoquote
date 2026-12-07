@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, SlidersHorizontal, Trash2 } from "lucide-react";
 import { cn } from "cn";
 import { ActionButton, formatChf, marginClassName, MarginField, marginPercent, NumberField, priceForMargin, SelectField, ShopWarning, TextField } from "@/components/offer/fields";
 import { FinishingFields, finishingCodesOf, finishingValues, useArticleOptions } from "@/components/offer/finishing-fields";
+import { ExtensionPanels } from "@/components/offer/extension-panels";
 import { PositionConfigurator } from "@/components/offer/position-configurator";
 import { SourceDialog, SourceTabs, tabOfSource } from "@/components/offer/source-dialog";
 import type { SourceTab } from "@/components/offer/source-dialog";
@@ -168,10 +169,13 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                 ) : (
                     <span className="text-xs text-muted-foreground">{t("offer.positions.noCalculation")}</span>
                 )}
-                <ActionButton onClick={() => setIsConfiguring(true)} title={t("offer.positions.configuratorHint")} className="ml-auto">
-                    <SlidersHorizontal />
-                    {t("offer.positions.configurator")}
-                </ActionButton>
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                    <ActionButton onClick={() => setIsConfiguring(true)} title={t("offer.positions.configuratorHint")}>
+                        <SlidersHorizontal />
+                        {t("offer.positions.configurator")}
+                    </ActionButton>
+                    <ExtensionPanels positionId={position.id} workspace={workspace} />
+                </div>
             </div>
 
             <div className="flex flex-col gap-3 rounded-b-lg border-t border-border px-5 py-4">

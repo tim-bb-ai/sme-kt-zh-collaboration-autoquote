@@ -7,6 +7,7 @@ from auto_quote.auth.session_cookie import SessionCookieProvider
 from auto_quote.controllers.app_settings import AppSettingsController
 from auto_quote.controllers.customer_directory import CustomerDirectory
 from auto_quote.controllers.document_index import DocumentIndexController
+from auto_quote.controllers.document_slots import DocumentSlotController
 from auto_quote.controllers.erp_handover import ErpHandoverController
 from auto_quote.controllers.extraction import ExtractionController
 from auto_quote.controllers.extraction_configuration import DEFAULT_EXTRACTION_CONFIGURATION, ExtractionConfigurationController
@@ -33,6 +34,7 @@ from auto_quote.documents.renderer.quote_renderer import QuoteRenderer
 from auto_quote.documents.renderer.reportlab import ReportLabQuoteRenderer
 from auto_quote.documents.renderer.template_reportlab import TemplateQuoteRenderer
 from auto_quote.embeddings.openai import OpenAIEmbeddingModel
+from auto_quote.extensions import Extensions, ExtensionServices, load_extensions
 from auto_quote.llm.openai import OpenAILLM
 from auto_quote.models.branding import Branding
 from auto_quote.models.chroma.document_vector import ChromaDocumentVectorStore
@@ -48,6 +50,7 @@ from auto_quote.models.quote_template import QuoteTemplate
 from auto_quote.routes.app_settings import create_app_settings_router
 from auto_quote.routes.customers import create_customers_router
 from auto_quote.routes.erp_handover import create_erp_handover_router
+from auto_quote.routes.extensions import create_extensions_router
 from auto_quote.routes.mail_request import create_mail_request_router
 from auto_quote.routes.onlineshop import create_onlineshop_router
 from auto_quote.routes.price_list import create_price_list_router
@@ -69,6 +72,9 @@ QUOTE_CALCULATION_FILE = DATA_FOLDER / "quote_calculation" / "calculation.json"
 PRICE_LIST_DATA_FILE = DATA_FOLDER / "price_lists" / "price_lists.json"
 ONLINESHOP_DATA_FOLDER = DATA_FOLDER / "onlineshop"
 ENV = os.getenv("ENV", "local")
+# Local extensions (data/erweiterungen, git-ignored, see auto_quote.extensions): loaded at the end, once every part they may use exists.
+EXTENSIONS_FOLDER = DATA_FOLDER / "erweiterungen"
+extensions = Extensions()
 
 load_dotenv(ROOT_FOLDER / f".env.{ENV}")
 
@@ -182,6 +188,7 @@ extraction_controller = ExtractionController(
     translation_controller=translation_controller,
     exchange_rate=onlineshop_controller.quote_exchange_rate,
     staff_directory=staff_directory,
+    extensions=extensions,
 )
 
 app = create_app(
@@ -215,6 +222,7 @@ quote_calculation_controller = QuoteCalculationController(
     onlineshop_controller=onlineshop_controller,
     supplier_article_controller=supplier_article_controller,
     pkonfig_articles_file=DATA_FOLDER / "pkonfig_artikel.json",
+    extensions=extensions,
 )
 app.include_router(create_quote_calculation_router(quote_calculation_controller=quote_calculation_controller, auth_provider=auth_provider))
 app.include_router(
@@ -266,6 +274,7 @@ erp_handover_controller = ErpHandoverController(
     divers_articles=DiversArticles.model_validate_json(DIVERS_ARTICLES_FILE.read_text(encoding="utf-8"))
     if DIVERS_ARTICLES_FILE.is_file()
     else None,
+    extensions=extensions,
 )
 app.include_router(create_erp_handover_router(erp_handover_controller=erp_handover_controller, auth_provider=auth_provider))
 # Customer mails (.msg from Outlook or .eml) as input, and the reply as an Outlook draft; the mails and attachments are kept in the data
@@ -280,3 +289,26 @@ mail_request_controller = MailRequestController(
     translation_controller=translation_controller,
 )
 app.include_router(create_mail_request_router(mail_request_controller=mail_request_controller, auth_provider=auth_provider))
+
+# The local extensions get the parts of the app by name; their routes come after all others.
+extension_services = ExtensionServices(DATA_FOLDER)
+extension_services.values.update(
+    extraction_database=extraction_database,
+    quote_draft_controller=quote_draft_controller,
+    quote_calculation_controller=quote_calculation_controller,
+    onlineshop_controller=onlineshop_controller,
+    supplier_article_controller=supplier_article_controller,
+    llm=llm,
+    auth_provider=auth_provider,
+    document_readers=document_readers,
+)
+extensions.items = load_extensions(EXTENSIONS_FOLDER, extension_services).items
+for extension_router in extensions.routers():
+    app.include_router(extension_router)
+# Documents the admin area replaces (lists, tables), as the local data/dokumente.json names them.
+document_slot_controller = DocumentSlotController(
+    data_folder=DATA_FOLDER, config_file=DATA_FOLDER / "dokumente.json", archive_folder=DATA_FOLDER / "archiv", extensions=extensions
+)
+app.include_router(
+    create_extensions_router(extensions=extensions, document_slot_controller=document_slot_controller, auth_provider=auth_provider)
+)

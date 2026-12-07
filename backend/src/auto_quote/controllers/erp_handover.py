@@ -11,6 +11,7 @@ from auto_quote.controllers.price_list import PriceListController
 from auto_quote.controllers.quote_calculation import QuoteCalculationController
 from auto_quote.controllers.quote_draft import QuoteDraftController
 from auto_quote.errors import ConflictError
+from auto_quote.extensions import Extensions
 from auto_quote.mail.attachments import safe_file_name
 from auto_quote.models.erp_handover import (
     MIN_MARGIN_PERCENT,
@@ -60,9 +61,11 @@ class ErpHandoverController:
         requests_folder: Path | None = None,
         # For the excerpt of the price list of a catalogue position («_Preise», Tim 07.12.2026).
         price_list_controller: PriceListController | None = None,
-        # A text line after all positions, e.g. the myclimate sentence the quote prints below the positions (Tim, 07.12.2026: always).
+        # A text line after all positions: the notice the quote prints below the positions (the quote template's), unless a local
+        # extension leaves it out for this quote (see LocalExtension.shows_notice).
         text_line: str = "",
         divers_articles: DiversArticles | None = None,
+        extensions: Extensions | None = None,
     ):
         self.extraction_database = extraction_database
         self.quote_draft_controller = quote_draft_controller
@@ -75,6 +78,7 @@ class ErpHandoverController:
         self.price_list_controller = price_list_controller
         self.text_line = text_line
         self.divers_articles = divers_articles or DiversArticles()
+        self.extensions = extensions or Extensions()
 
     async def check(self, extraction_id: str) -> HandoverCheck:
         draft = await self.quote_draft_controller.get_draft(extraction_id)
@@ -99,7 +103,7 @@ class ErpHandoverController:
         customer = draft.customer
         documents = self._documents(extraction_id, draft, await self.extraction_database.get_extraction_by_id(extraction_id), created)
         positions = [self._position(index + 1, position, _line(calculation, index)) for index, position in enumerate(draft.positions)]
-        if self.text_line.strip():
+        if self.text_line.strip() and self.extensions.shows_notice(draft):
             positions.append(_text_position(len(positions) + 1, self.text_line.strip()))
         package = HandoverPackage(
             created_at=created.isoformat(timespec="seconds"),

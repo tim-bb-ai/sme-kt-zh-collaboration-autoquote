@@ -57,6 +57,15 @@ export class ApiClient {
         return response.json();
     }
 
+    protected async putForm<T>(path: string, formData: FormData): Promise<T> {
+        const response = await this.request(path, { method: "PUT", body: formData });
+        return response.json();
+    }
+
+    protected basePath(): string {
+        return API_BASE_PATH;
+    }
+
     protected async getFile(path: string): Promise<DownloadedFile> {
         return this.toDownloadedFile(await this.request(path, { method: "GET" }));
     }

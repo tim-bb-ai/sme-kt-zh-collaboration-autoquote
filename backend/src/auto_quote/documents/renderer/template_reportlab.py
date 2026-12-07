@@ -206,7 +206,7 @@ class TemplateQuoteRenderer(QuoteRenderer):
         for index, (row, row_gap) in enumerate(rows):
             row_height = max(text.y for text in row)
             if index == keep_from and index > 0:
-                needed = self._end_height(rows[index:])
+                needed = self._end_height(rows[index:], quote)
                 if y + needed > layout.content_bottom and last_page_top + needed <= layout.content_bottom:
                     page = self._next_page(quote, with_table_header=True)
                     pages.append(page)
@@ -221,7 +221,7 @@ class TemplateQuoteRenderer(QuoteRenderer):
             y = last_y + row_gap
 
         # The notice and the conditions go to the next page together when they do not both fit below the last row.
-        end_blocks = self._end_blocks()
+        end_blocks = self._end_blocks(quote)
         end_height = sum(gap + max(text.y for text in block) for block, gap, _ in end_blocks)
         together = last_y + end_height > layout.content_bottom and layout.next_page_table_header_top + end_height <= layout.content_bottom
         for position, (block, gap, is_tail) in enumerate(end_blocks):
@@ -247,17 +247,17 @@ class TemplateQuoteRenderer(QuoteRenderer):
         indexes = [index for index, line in enumerate(lines) if not (line.product_reference or "").startswith(tuple(prefixes))]
         return indexes[-1] if indexes else (0 if lines else None)
 
-    def _end_blocks(self) -> list[tuple[list[_Text], float, bool]]:
-        blocks = ((self._notice(), self.layout.notice_gap, False), (self._tail(), self.layout.conditions_gap, True))
+    def _end_blocks(self, quote: Quote) -> list[tuple[list[_Text], float, bool]]:
+        blocks = ((self._notice(quote), self.layout.notice_gap, False), (self._tail(), self.layout.conditions_gap, True))
         return [block for block in blocks if block[0]]
 
     # Height from the first baseline of the given rows to the end of the texts below the table.
-    def _end_height(self, rows: list[tuple[list[_Text], float]]) -> float:
+    def _end_height(self, rows: list[tuple[list[_Text], float]], quote: Quote) -> float:
         y, last_y = 0.0, 0.0
         for row, row_gap in rows:
             last_y = y + max(text.y for text in row)
             y = last_y + row_gap
-        for block, gap, _ in self._end_blocks():
+        for block, gap, _ in self._end_blocks(quote):
             last_y += gap + max(text.y for text in block)
         return last_y
 
@@ -332,8 +332,9 @@ class TemplateQuoteRenderer(QuoteRenderer):
             texts.append(_Text(_format_amount(quote_line.total), layout.total_right, 0, align="right"))
         return texts
 
-    def _notice(self) -> list[_Text]:
-        if not self.template.notice:
+    # The template's notice below the positions; left out for a quote it does not apply to (Quote.notice_hidden).
+    def _notice(self, quote: Quote) -> list[_Text]:
+        if not self.template.notice or quote.notice_hidden:
             return []
         layout, medium = self.layout, self.emphasis.notice
         setter = self.medium if medium else self.regular

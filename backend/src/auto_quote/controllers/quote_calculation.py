@@ -7,6 +7,7 @@ from auto_quote.controllers.onlineshop import OnlineshopController
 from auto_quote.controllers.price_list import PriceListController
 from auto_quote.controllers.supplier_article import SOURCE_OFFER, SOURCE_URL, SupplierArticleController
 from auto_quote.errors import MissingQuoteError
+from auto_quote.extensions import Extensions, PositionContext
 from auto_quote.models.extraction import ExtractionDatabase, get_current_draft, get_latest_quote
 from auto_quote.models.quote import QuoteLine
 from auto_quote.models.quote_calculation import (
@@ -67,6 +68,7 @@ class QuoteCalculationController:
         onlineshop_controller: OnlineshopController | None = None,
         supplier_article_controller: SupplierArticleController | None = None,
         pkonfig_articles_file: Path | None = None,
+        extensions: Extensions | None = None,
     ):
         self.extraction_database = extraction_database
         self.data_file = data_file
@@ -74,6 +76,8 @@ class QuoteCalculationController:
         self.onlineshop_controller = onlineshop_controller
         self.supplier_article_controller = supplier_article_controller
         self.pkonfig_articles_file = pkonfig_articles_file
+        # Local extensions (see auto_quote.extensions) may add or fill rows of the P-Konfig.
+        self.extensions = extensions or Extensions()
 
     async def get_quote_calculation(self, extraction_id: str) -> QuoteCalculation:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -98,6 +102,7 @@ class QuoteCalculationController:
                         position.variant_text if position is not None else line.details,
                         position.component_edits if position is not None else [],
                         position is not None and position.ancillary_shown,
+                        position,
                     )
                 )
         return QuoteCalculation(lines=lines)
@@ -109,7 +114,7 @@ class QuoteCalculationController:
             return None
         priced = self.supplier_article_controller.price(position.supplier_article, line.quantity, labels[position.source])
         return self.complete_line(
-            line, priced.components, position.component_edits, priced.note, without_ancillary=position.ancillary_shown
+            line, priced.components, position.component_edits, priced.note, without_ancillary=position.ancillary_shown, position=position
         )
 
     # The P-Konfig of a line from its calculated rows: the row of its own when it has none, the rows every P-Konfig has (or every
@@ -123,10 +128,12 @@ class QuoteCalculationController:
         note: str = "",
         cost_complete: bool = True,
         without_ancillary: bool = False,
+        position: DraftPosition | None = None,
     ) -> LineCalculation:
         settings = self._pkonfig_articles()
         rows = self._erp_references(list(components), line.quantity, settings) or _own_row(line)
         rows += self._automatic_rows(line, rows, settings)
+        rows = self.extensions.adjust_rows(PositionContext(line=line, position=position), rows)
         rows = apply_component_edits(rows, edits, line.quantity)
         if without_ancillary:
             rows = [row for row in rows if not is_ancillary(row)]
@@ -309,9 +316,18 @@ class QuoteCalculationController:
 
     # One line, e.g. a draft position with the values the P-Konfig tries out; variant_text names the colour (details and colour).
     def calculate_line(
-        self, line: QuoteLine, variant_text: str, edits: list[CalculationComponent] | None = None, without_ancillary: bool = False
+        self,
+        line: QuoteLine,
+        variant_text: str,
+        edits: list[CalculationComponent] | None = None,
+        without_ancillary: bool = False,
+        position: DraftPosition | None = None,
     ) -> LineCalculation:
-        return self._calculate_line(line, self._read_data(), variant_text, edits or [], without_ancillary)
+        return self._calculate_line(line, self._read_data(), variant_text, edits or [], without_ancillary, position)
+
+    # True when a local extension makes the price of the position follow its P-Konfig (see LocalExtension.follows_rows).
+    def follows_extension(self, position: DraftPosition) -> bool:
+        return self.extensions.follows_rows(PositionContext(line=position.to_quote_line(), position=position))
 
     # Read on every request, so a changed calculation file shows without restarting the app.
     def _read_data(self) -> QuoteCalculationData:
@@ -326,6 +342,7 @@ class QuoteCalculationController:
         variant_text: str,
         edits: list[CalculationComponent],
         without_ancillary: bool = False,
+        position: DraftPosition | None = None,
     ) -> LineCalculation:
         reference = line.product_reference or ""
         article = data.articles.get(reference)
@@ -354,7 +371,7 @@ class QuoteCalculationController:
         elif reference and self.price_list_controller is not None:
             components = self.price_list_controller.calculate(reference, line.quantity, line.finishing, line.finishing_sides)
             note = self.price_list_controller.provisional_note(reference)
-        return self.complete_line(line, components or [], edits, note, cost_complete, without_ancillary)
+        return self.complete_line(line, components or [], edits, note, cost_complete, without_ancillary, position)
 
 
 def _other_setup_article(rule: SetupArticleRule, settings: PkonfigArticles, known: set[str]) -> str:

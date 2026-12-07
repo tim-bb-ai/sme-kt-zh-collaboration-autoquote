@@ -1,0 +1,84 @@
+import { useEffect, useState } from "react";
+import type { FunctionComponent } from "react";
+import { useTranslation } from "react-i18next";
+import { PanelsTopLeft } from "lucide-react";
+import { ActionButton } from "@/components/offer/fields";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { extensionsService } from "@/services/extensions";
+import type { ExtensionPanel } from "@/services/extensions";
+import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
+
+// The page of an extension asks the tool to close its window with this message (window.parent.postMessage).
+const CLOSE_MESSAGE = "extension-panel-close";
+
+// The panels are the same for every position: read once.
+let panelsRequest: Promise<ExtensionPanel[]> | null = null;
+const loadPanels = (): Promise<ExtensionPanel[]> => {
+    panelsRequest ??= extensionsService.getPanels().catch(() => []);
+    return panelsRequest;
+};
+
+interface Props {
+    positionId: string;
+    workspace: QuoteWorkspace;
+}
+
+// Buttons of the local extensions next to the P-Konfig (none without extensions). A page opens in a window over the view; when it
+// closes, the draft is loaded again, as the page may have changed the position.
+export const ExtensionPanels: FunctionComponent<Props> = ({ positionId, workspace }) => {
+    const { t } = useTranslation();
+    const [panels, setPanels] = useState<ExtensionPanel[]>([]);
+    const [open, setOpen] = useState<ExtensionPanel | null>(null);
+
+    useEffect(() => {
+        let active = true;
+        void loadPanels().then((result) => active && setPanels(result));
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    useEffect(() => {
+        if (open === null) {
+            return;
+        }
+        const onMessage = (event: MessageEvent) => {
+            if (event.origin === window.location.origin && event.data === CLOSE_MESSAGE) {
+                close();
+            }
+        };
+        window.addEventListener("message", onMessage);
+        return () => window.removeEventListener("message", onMessage);
+    }, [open]);
+
+    const close = () => {
+        setOpen(null);
+        void workspace.reload();
+    };
+
+    if (panels.length === 0 || workspace.extraction === null) {
+        return null;
+    }
+    const extractionId = workspace.extraction.id;
+    return (
+        <>
+            {panels.map((panel) => (
+                <ActionButton key={panel.id} onClick={() => setOpen(panel)} title={panel.hint || panel.label}>
+                    <PanelsTopLeft />
+                    {panel.label}
+                </ActionButton>
+            ))}
+            {open !== null && (
+                <Dialog open onOpenChange={(isOpen) => !isOpen && close()}>
+                    <DialogContent className="flex h-[calc(100vh-2rem)] max-h-none w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden bg-surface p-0 sm:max-w-none sm:p-0">
+                        <div className="border-b border-border px-5 py-3">
+                            <DialogTitle className="text-base font-semibold">{open.label}</DialogTitle>
+                            <DialogDescription className="text-xs text-muted-foreground">{t("offer.extensions.hint")}</DialogDescription>
+                        </div>
+                        <iframe title={open.label} src={extensionsService.panelUrl(open, extractionId, positionId)} className="min-h-0 w-full flex-1 border-0 bg-white" />
+                    </DialogContent>
+                </Dialog>
+            )}
+        </>
+    );
+};

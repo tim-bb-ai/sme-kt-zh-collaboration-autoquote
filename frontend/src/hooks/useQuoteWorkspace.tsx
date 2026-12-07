@@ -48,6 +48,8 @@ export interface QuoteWorkspace {
     downloadReplyMail: () => Promise<void>;
     // Hands the quote over to enventa; true when the package was written.
     handOver: (confirm: HandoverConfirmation) => Promise<boolean>;
+    // Loads the draft and its calculation again, e.g. after a page of a local extension changed a position.
+    reload: () => Promise<void>;
 }
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -300,5 +302,6 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         openPdf,
         downloadReplyMail,
         handOver,
+        reload: () => save((id) => quoteDraftService.getDraft(id)),
     };
 };

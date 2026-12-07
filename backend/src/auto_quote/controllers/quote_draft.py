@@ -48,6 +48,8 @@ NOTE_NO_PRICE = "Preis nicht berechenbar, bitte von Hand setzen"
 NOTE_FROM_QUOTE = "Aus der Offerte des Modells"
 NOTE_FREE_LINE = "Freie Zeile, Preis bitte von Hand setzen"
 NOTE_PKONFIG = "P-Konfig angepasst"
+# The price follows the P-Konfig because a local extension adds rows to it (see auto_quote.extensions).
+NOTE_PKONFIG_PRICE = "Preis aus P-Konfig"
 NOTE_ANCILLARY_SHOWN = "Nebenkosten separat ausgewiesen"
 NOTE_ANCILLARY = "Nebenkosten der Position darüber"
 ANCILLARY_SOURCE = "Nebenkosten ausgewiesen"
@@ -284,6 +286,14 @@ class QuoteDraftController:
             updated = await self._price(updated, reference_changed=reference_changed, description_given="description" in changed_fields)
         positions = list(draft.positions)
         positions[index] = updated
+        return await self._save(extraction_id, draft.model_copy(update={"positions": positions}))
+
+    # Prices a position again without a change of its own, e.g. after a local extension changed the rows it adds to the P-Konfig.
+    async def reprice_position(self, extraction_id: str, position_id: str) -> QuoteDraft:
+        draft = await self.get_draft(extraction_id)
+        index = _find_index(draft, position_id)
+        positions = list(draft.positions)
+        positions[index] = await self._price(positions[index], reference_changed=False, description_given=True)
         return await self._save(extraction_id, draft.model_copy(update={"positions": positions}))
 
     # The P-Konfig of a position: its calculation with the tried values (colour, quantity, finishing), the shop's master data and a
@@ -577,6 +587,7 @@ class QuoteDraftController:
                     position.component_edits,
                     priced.note,
                     without_ancillary=position.ancillary_shown,
+                    position=position,
                 )
             components = apply_component_edits(priced.components, position.component_edits, position.quantity)
             if position.ancillary_shown:
@@ -586,7 +597,7 @@ class QuoteDraftController:
         if self.calculation_controller is None:
             return None
         return self.calculation_controller.calculate_line(
-            position.to_quote_line(), position.variant_text, position.component_edits, position.ancillary_shown
+            position.to_quote_line(), position.variant_text, position.component_edits, position.ancillary_shown, position
         )
 
     # Prices the position by code; with rows changed or added in the P-Konfig the price is the P-Konfig's calculated price.
@@ -595,12 +606,21 @@ class QuoteDraftController:
         if priced.ancillary_for:
             # The position of the one-off costs stays right below its article, also with an article number of the closing lines.
             priced = priced.model_copy(update={"closing": False, "source": PositionSource.MANUAL})
-        if not priced.component_edits and not priced.ancillary_shown:
+        follows = self.calculation_controller is not None and self.calculation_controller.follows_extension(priced)
+        if not priced.component_edits and not priced.ancillary_shown and not follows:
             return priced
         calculation = self._calculation(priced)
         if calculation is None or calculation.calculated_price is None:
             return priced
-        note = NOTE_ANCILLARY if priced.ancillary_for else NOTE_PKONFIG if priced.component_edits else NOTE_ANCILLARY_SHOWN
+        note = (
+            NOTE_ANCILLARY
+            if priced.ancillary_for
+            else NOTE_PKONFIG
+            if priced.component_edits
+            else NOTE_PKONFIG_PRICE
+            if follows
+            else NOTE_ANCILLARY_SHOWN
+        )
         changes: dict = {"formula_price": calculation.calculated_price, "type": QuoteLineType.PRODUCT, "note": note}
         if priced.ancillary_for and self.calculation_controller is not None:
             changes["warning"] = self.calculation_controller.ancillary_warning(calculation)

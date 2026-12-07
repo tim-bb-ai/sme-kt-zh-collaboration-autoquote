@@ -11,6 +11,7 @@ from auto_quote.controllers.retrieval import RetrievalController
 from auto_quote.controllers.staff_directory import StaffDirectory
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.errors import ConflictError, LLMResponseError, MissingQuoteError
+from auto_quote.extensions import Extensions
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
 from auto_quote.models.extraction import (
     ExtractedField,
@@ -23,6 +24,7 @@ from auto_quote.models.extraction import (
     FollowUpType,
     QuoteAdjustmentInput,
     ReplyLanguage,
+    get_current_draft,
     get_latest_quote,
 )
 from auto_quote.models.extraction_configuration import ExtractionConfiguration, ExtractionConfigurationDatabase
@@ -64,6 +66,7 @@ class ExtractionController:
         exchange_rate: Callable[[str], float | None] | None = None,
         # Phone and email of the salesperson (VK) for «Kundenbetreuung» on the quote; None prints the name alone.
         staff_directory: StaffDirectory | None = None,
+        extensions: Extensions | None = None,
     ):
         self.extraction_database = extraction_database
         self.extraction_configuration_database = extraction_configuration_database
@@ -74,6 +77,8 @@ class ExtractionController:
         self.translation_controller = translation_controller
         self.exchange_rate = exchange_rate
         self.staff_directory = staff_directory
+        # Local extensions may leave out the template's notice (see LocalExtension.shows_notice).
+        self.extensions = extensions or Extensions()
 
     async def create_extraction(self, extraction_input: ExtractionInput) -> Extraction:
         extraction_configuration = await self.extraction_configuration_database.get_extraction_configuration()
@@ -176,6 +181,9 @@ class ExtractionController:
         quote = _get_latest_quote(extraction)
         if self.translation_controller is not None:
             quote = await self.translation_controller.quote_for_output(extraction) or quote
+        draft = get_current_draft(extraction)
+        if draft is not None and not self.extensions.shows_notice(draft):
+            quote = quote.model_copy(update={"notice_hidden": True})
         if self.staff_directory is not None:
             # The quote goes out only with a salesperson (VK), who is its contact and signs it (Tim, 02.12.2026).
             if not quote.sales_contact and self.staff_directory.members():

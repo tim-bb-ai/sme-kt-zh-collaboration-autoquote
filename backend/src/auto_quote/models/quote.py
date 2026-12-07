@@ -74,6 +74,8 @@ class Quote(BaseModel):
     sales_contact: list[str] = []
     # The salesperson's function from the staff list, printed below the signature.
     sales_function: str = ""
+    # The notice the quote template prints below the positions is left out (e.g. a local extension finds it does not apply).
+    notice_hidden: bool = False
     # Not printed: what the model could not put in the quote, for the salesperson.
     missing_products: list[MissingProduct] = []
     questions_for_sales: list[str] = []

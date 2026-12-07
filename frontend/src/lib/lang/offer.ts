@@ -263,6 +263,9 @@ export const offerEn = {
         delivery: "Delivery time {{time}}",
         purchaseOnly: "Purchase prices are shown only here and in the P-Konfig, never in the quote or the email.",
     },
+    extensions: {
+        hint: "Changes here apply to this position; the quote reloads when the window closes",
+    },
     translation: {
         label: "Check translation ({{language}})",
         hint: "German on the left, the customer's text on the right. Corrections stay until the German text changes.",
@@ -641,6 +644,9 @@ export const offerDe: typeof offerEn = {
         minQuantity: "Mindestmenge {{quantity}}",
         delivery: "Lieferzeit {{time}}",
         purchaseOnly: "Einkaufspreise stehen nur hier und im P-Konfig, nie in der Offerte oder der Mail.",
+    },
+    extensions: {
+        hint: "Änderungen hier gelten für diese Position; beim Schliessen wird die Offerte neu geladen",
     },
     translation: {
         label: "Übersetzung prüfen ({{language}})",
