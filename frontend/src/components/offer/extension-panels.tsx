@@ -11,10 +11,15 @@ import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 // The page of an extension asks the tool to close its window with this message (window.parent.postMessage).
 const CLOSE_MESSAGE = "extension-panel-close";
 
-// The panels are the same for every position: read once.
+// The panels are the same for every position: read once. A failed read (e.g. while the backend restarts) is not kept, so a later
+// retry asks again.
+const RETRY_MS = 5000;
 let panelsRequest: Promise<ExtensionPanel[]> | null = null;
 const loadPanels = (): Promise<ExtensionPanel[]> => {
-    panelsRequest ??= extensionsService.getPanels().catch(() => []);
+    panelsRequest ??= extensionsService.getPanels().catch((error: unknown) => {
+        panelsRequest = null;
+        throw error;
+    });
     return panelsRequest;
 };
 
@@ -32,9 +37,24 @@ export const ExtensionPanels: FunctionComponent<Props> = ({ positionId, workspac
 
     useEffect(() => {
         let active = true;
-        void loadPanels().then((result) => active && setPanels(result));
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const read = () => {
+            loadPanels()
+                .then((result) => {
+                    if (active) {
+                        setPanels(result);
+                    }
+                })
+                .catch(() => {
+                    if (active) {
+                        timer = setTimeout(read, RETRY_MS);
+                    }
+                });
+        };
+        read();
         return () => {
             active = false;
+            clearTimeout(timer);
         };
     }, []);
 
