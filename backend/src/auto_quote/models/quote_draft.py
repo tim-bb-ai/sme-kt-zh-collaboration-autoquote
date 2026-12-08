@@ -131,6 +131,8 @@ class PkonfigArticle(BaseModel):
     # Added to the P-Konfig without the salesperson (Tim, 03.12.2026: e.g. myclimate and «nicht vorkalkulierte Kosten» in every
     # P-Konfig, customs only for food); the salesperson can still change the row.
     automatic: PkonfigAutomatic = PkonfigAutomatic.NEVER
+    # Not in the P-Konfig of the closing lines (ancillary costs included, postage): only article positions get it (Tim, 08.12.2026).
+    products_only: bool = False
 
 
 class ArticleWordRule(BaseModel):

@@ -33,6 +33,8 @@ ERP_SOURCE = "ERP-Kalkulation"
 # a row of its own with the price it has; its cost is unknown until the salesperson enters the EK in that row.
 OWN_ROW_SOURCE = "Offertzeile"
 OWN_ROW_NOTE = "Keine Kalkulation hinterlegt: EK in dieser Zeile erfassen"
+# A closing line (ancillary costs included, postage) costs nothing itself: its row has EK 0, as in the ERP (Tim, 08.12.2026).
+CLOSING_ROW_NOTE = "Schlusszeile ohne eigene Kosten"
 OWN_ROW_KEY = f"{ComponentGroup.ARTICLE}|own"
 AUTOMATIC_SOURCE = "P-Konfig"
 AUTOMATIC_POSITION = 900
@@ -131,14 +133,15 @@ class QuoteCalculationController:
         position: DraftPosition | None = None,
     ) -> LineCalculation:
         settings = self._pkonfig_articles()
-        rows = self._erp_references(list(components), line.quantity, settings) or _own_row(line)
+        closing = position is not None and position.closing
+        rows = self._erp_references(list(components), line.quantity, settings) or _own_row(line, closing)
         rows += self._automatic_rows(line, rows, settings, position)
         rows = self.extensions.adjust_rows(PositionContext(line=line, position=position), rows)
         rows = apply_component_edits(rows, edits, line.quantity)
         if without_ancillary:
             rows = [row for row in rows if not is_ancillary(row)]
         # The row of its own has no EK until the salesperson enters one: until then the cost and the margin are not known.
-        if any(row.key == OWN_ROW_KEY and not row.edited for row in rows):
+        if not closing and any(row.key == OWN_ROW_KEY and not row.edited for row in rows):
             cost_complete = False
         return line_calculation(line, rows, note, cost_complete)
 
@@ -156,8 +159,11 @@ class QuoteCalculationController:
         )
         present = {row.reference.removesuffix("_P") for row in rows}
         added = []
+        closing = position is not None and position.closing
         for index, article in enumerate(wanted):
             if article.automatic == PkonfigAutomatic.FOOD and not is_food:
+                continue
+            if closing and article.products_only:
                 continue
             article_reference = article.reference.replace(ARTICLE_PLACEHOLDER, reference)
             if article_reference in present:
@@ -406,7 +412,7 @@ def is_ancillary(row: CalculationComponent) -> bool:
 
 
 # The row of its own of a line without a calculation: the line's article with the price the line has, EK still to be entered.
-def _own_row(line: QuoteLine) -> list[CalculatedComponent]:
+def _own_row(line: QuoteLine, closing: bool = False) -> list[CalculatedComponent]:
     title = next((text.strip() for text in line.description.splitlines() if text.strip()), "")
     row = CalculationComponent(
         position=10,
@@ -417,7 +423,7 @@ def _own_row(line: QuoteLine) -> list[CalculatedComponent]:
         # The price stays when the salesperson enters the EK; only cost and margin follow.
         fixed_price=True,
         source=OWN_ROW_SOURCE,
-        note=OWN_ROW_NOTE,
+        note=CLOSING_ROW_NOTE if closing else OWN_ROW_NOTE,
         key=OWN_ROW_KEY,
     )
     return calculate_components([row], line.quantity)

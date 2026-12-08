@@ -342,12 +342,13 @@ def purchase_discount(article: ShopArticle, variant: ShopVariant, config: ShopCo
     return config.purchase_discounts.get(supplier, 0.0)
 
 
-# The shop rounds the tier to the cent and takes the percent off without rounding again (nextag-product.js, 08.12.2026).
+# The shop rounds the article's purchase tier to the cent, also without a discount (three decimals -> two), and takes the percent off without
+# rounding again (nextag-product.js, 08.12.2026).
 def _discounted(tier: PriceTier | None, percent: float) -> PriceTier | None:
-    if tier is None or not percent:
+    if tier is None:
         return tier
     price = round_cent(decimal(tier.price))
-    return tier.model_copy(update={"price": float(price - price / 100 * decimal(percent))})
+    return tier.model_copy(update={"price": float(price - price / 100 * decimal(percent) if percent else price)})
 
 
 # "vorderseite_oben" -> "Vorderseite oben"; positions of bb's own articles are already written out ("Vorderseite").
