@@ -724,6 +724,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                             {/* A typed margin sets the manual price (Tim, 01.12.2026). */}
                                             <MarginField
                                                 percent={margin}
+                                                isLoss={marginPerUnit !== null && marginPerUnit < 0}
                                                 isDisabled={cost === null || shown.isDemo}
                                                 onCommit={(percent) => {
                                                     const typedPrice = cost !== null ? priceForMargin(cost, percent) : null;
@@ -907,7 +908,8 @@ const parseCell = (text: string): number | null => {
     return Number.isNaN(number) ? null : number;
 };
 
-// A number in the table: typed freely, taken with Enter, Tab or leaving the cell; an invalid text goes back to the value.
+// A number in the table: typed freely, taken with Enter, Tab or leaving the cell; an invalid text goes back to the value. A typed value
+// is shown in the format of the column at once, also when it does not change the value (Tim, 08.12.2026: «5» shows as «5.00»).
 const NumberCell: FunctionComponent<{
     value: number;
     onCommit: (value: number) => void;
@@ -925,7 +927,11 @@ const NumberCell: FunctionComponent<{
         const number = parseCell(text);
         if (isReadOnly || number === null || number < 0) {
             setText(shown);
-        } else if (inputText(number, minDecimals, maxDecimals) !== shown) {
+            return;
+        }
+        const formatted = inputText(number, minDecimals, maxDecimals);
+        setText(formatted);
+        if (formatted !== shown) {
             onCommit(number);
         }
     };

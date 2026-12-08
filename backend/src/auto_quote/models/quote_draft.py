@@ -104,6 +104,9 @@ class ErpHeaderOptions(BaseModel):
     delivery_terms: list[str] = ["Frei Haus", "nach Aufwand"]
     default_status: str = "Erhalten"
     default_delivery_terms: str = "nach Aufwand"
+    # The postage line that goes with each Lieferung (term to article number; Tim, 08.12.2026: «Frei Haus» has postage included). The
+    # line on the quote follows the chosen term. The article numbers are internal and set only in the local data/kopfdaten.json.
+    postage_lines: dict[str, str] = {}
 
 
 # A cost article of the P-Konfig (transport, finishing, other costs, customs, handling ...), offered in the P-Konfig's list to add a row
@@ -223,6 +226,9 @@ class DraftPosition(BaseModel):
     # The EK that position took from its article. While its row still has it, the position follows the article when its costs change
     # (Tim, 04.12.2026: live); an EK the salesperson entered stays. None: follows.
     ancillary_purchase: float | None = None
+    # The salesperson confirmed that a DB of 0 or below is meant for this position (Tim, 08.12.2026: «Zu prüfen» asks for it). A new
+    # price or another article asks again.
+    margin_confirmed: bool = False
 
     @computed_field
     @property
@@ -411,6 +417,7 @@ class DraftPositionUpdate(BaseModel):
     clear_manual_price: bool = False
     component_edits: list[CalculationComponent] | None = None
     image: str | None = None
+    margin_confirmed: bool | None = None
 
 
 # Values the P-Konfig tries out for a position without saving it; None keeps the value of the position.

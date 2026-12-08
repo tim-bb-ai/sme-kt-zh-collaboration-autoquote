@@ -42,6 +42,8 @@ def build_catalogue_products(articles: list[SupplierArticle], supplier: Supplier
         bb_number = next(
             (supplier.bb_article_numbers[a.article_number] for a, _ in members if a.article_number in supplier.bb_article_numbers), None
         )
+        # Not the «_N» number of new supplier articles (SupplierArticleData.reference): the catalogue needs one number per product, and
+        # many products of a list share the first four digits of their article numbers (08.12.2026).
         reference = bb_number or f"{supplier.supplier_number}_{main_article.article_number}"
         entry = CatalogueEntry(
             product_reference=reference,

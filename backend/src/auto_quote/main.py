@@ -223,6 +223,7 @@ quote_calculation_controller = QuoteCalculationController(
     supplier_article_controller=supplier_article_controller,
     pkonfig_articles_file=DATA_FOLDER / "pkonfig_artikel.json",
     extensions=extensions,
+    max_margin_percentage=lambda: quote_configuration_database.current_configuration().max_margin_percentage,
 )
 app.include_router(create_quote_calculation_router(quote_calculation_controller=quote_calculation_controller, auth_provider=auth_provider))
 app.include_router(

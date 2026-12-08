@@ -141,6 +141,8 @@ export interface SupplierArticleData {
     name: string;
     description_lines: string[];
     colours: string[];
+    // «Veredelung: …» in bb's form, empty without a print (older reads do not have it).
+    finishing_text?: string;
     url: string;
     currency: string;
     price_tiers: SupplierPriceTier[];
@@ -272,6 +274,8 @@ export interface DraftPosition {
     ancillary_for: string;
     // The EK the position of the one-off costs took from its article; while its row has it, it follows the article.
     ancillary_purchase: number | null;
+    // The salesperson confirmed that a DB of 0 or below is meant; a new price or article asks again.
+    margin_confirmed: boolean;
 }
 
 // The header fields of the enventa offer (Kopfdaten): Liefertext 1 and 2, Zahlung, VK (Vertreter), ABW (Zuständig), Status and Lieferung.
@@ -417,6 +421,7 @@ export interface DraftPositionUpdate {
     component_edits?: CalculationComponent[];
     manual_price?: number;
     clear_manual_price?: boolean;
+    margin_confirmed?: boolean;
 }
 
 const EXTRACTIONS_PATH = "/extractions";

@@ -5,46 +5,162 @@ import { Plus, RotateCcw } from "lucide-react";
 import { cn } from "cn";
 import { PanelLabel, formatChf, formatQuantity } from "@/components/offer/fields";
 import { PositionSources, ReviewKinds } from "@/services/quote-draft";
-import type { ReviewItem } from "@/services/quote-draft";
+import type { DraftPosition, PositionSource, QuoteDraft, ReviewItem } from "@/services/quote-draft";
+import type { QuoteCalculation } from "@/services/extraction";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 
 // The "Zu prüfen" list: what the model could not settle (missing products with shop suggestions, questions for the salesperson,
-// questions of the customer, a further mail) and positions that have no price yet.
+// questions of the customer, a further mail), positions that have no price yet, positions sold at or below cost and article texts
+// without a mandatory line.
 
 export const openReviewItems = (items: ReviewItem[]): ReviewItem[] => items.filter((item) => !item.resolved);
+
+const RAPPEN = 100;
+
+// Positions with a DB of 0 or below, to the Rappen (Tim, 08.12.2026: the salesperson confirms that it is meant). Closing lines and
+// positions without price are left out, and so is a price 0 at cost 0 (nothing to check).
+export const positionsWithoutMargin = (draft: QuoteDraft, calculation: QuoteCalculation | null): { position: DraftPosition; number: number }[] =>
+    draft.positions.flatMap((position, index) => {
+        const line = calculation?.lines[index];
+        const cost = line !== undefined && line.product_reference === position.product_reference ? line.cost_price : null;
+        const isChecked =
+            cost !== null &&
+            !position.closing &&
+            !draft.positions_without_price.includes(position.id) &&
+            !(position.unit_price === 0 && cost === 0) &&
+            Math.round((position.unit_price - cost) * RAPPEN) <= 0;
+        return isChecked ? [{ position, number: index + 1 }] : [];
+    });
+
+const titleOf = (position: DraftPosition): string => position.description.split("\n").find((line) => line.trim() !== "") ?? position.product_reference ?? "";
+
+// The lines every article text needs (Tim, 08.12.2026); the finishing line may also stand in the details. Other spellings of a label as
+// the texts of older quotes have them.
+const MANDATORY_LINES: { label: string; spellings: string[] }[] = [
+    { label: "Farben", spellings: ["farben", "farbe"] },
+    { label: "Material", spellings: ["material", "materialien"] },
+    { label: "Details", spellings: ["details"] },
+    { label: "Verpackung", spellings: ["verpackung"] },
+    { label: "Veredelung", spellings: ["veredelung"] },
+];
+const ARTICLE_SOURCES: PositionSource[] = [PositionSources.SHOP, PositionSources.URL, PositionSources.SUPPLIER_OFFER];
+const LABEL_LINE = /^(\p{L}[^:]{0,40}):\s*(.*)$/u;
+
+const labelOf = (line: string): { label: string; value: string } | null => {
+    const match = LABEL_LINE.exec(line.trim());
+    return match === null ? null : { label: match[1].trim().toLowerCase(), value: match[2].trim() };
+};
+
+// An article text: a position from the shop, a URL or a supplier offer, or a text of «Label: value» lines below its title. Lines of
+// costs (one line) and texts with lists (gift set, Konfektion) are no article texts.
+const hasArticleText = (position: DraftPosition): boolean => {
+    if (ARTICLE_SOURCES.includes(position.source) || position.supplier_article !== null) {
+        return true;
+    }
+    const body = position.description
+        .split("\n")
+        .slice(1)
+        .filter((line) => line.trim() !== "");
+    return body.length > 0 && body.every((line) => (labelOf(line)?.value ?? "") !== "");
+};
+
+// Article positions whose text lacks one of the mandatory lines, with the labels missing. A following position of the same article
+// prints «wie oben» and is reported with the first one only.
+export const positionsWithMissingLines = (draft: QuoteDraft): { position: DraftPosition; number: number; missing: string[] }[] => {
+    const seen = new Set<string>();
+    return draft.positions.flatMap((position, index) => {
+        if (position.closing || position.ancillary_for !== "" || !hasArticleText(position)) {
+            return [];
+        }
+        const article = `${position.product_reference ?? ""}\n${titleOf(position)}`.toLowerCase();
+        if (position.product_reference !== null && seen.has(article)) {
+            return [];
+        }
+        seen.add(article);
+        const given = new Set(
+            [...position.description.split("\n").slice(1), ...position.details.split("\n")].flatMap((line) => {
+                const attribute = labelOf(line);
+                return attribute !== null && attribute.value !== "" ? [attribute.label] : [];
+            }),
+        );
+        const missing = MANDATORY_LINES.filter(({ spellings }) => !spellings.some((spelling) => given.has(spelling))).map(({ label }) => label);
+        return missing.length > 0 ? [{ position, number: index + 1, missing }] : [];
+    });
+};
 
 export const ReviewPanel: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ workspace }) => {
     const { t } = useTranslation();
     const [showDone, setShowDone] = useState(false);
-    const { draft, isSaving } = workspace;
+    const { draft, calculation, isSaving } = workspace;
     if (draft === null) {
         return null;
     }
     const open = openReviewItems(draft.review_items);
     const done = draft.review_items.filter((item) => item.resolved);
     const withoutPrice = draft.positions.filter((position) => draft.positions_without_price.includes(position.id));
+    const withoutMargin = positionsWithoutMargin(draft, calculation);
+    const marginOpen = withoutMargin.filter(({ position }) => !position.margin_confirmed);
+    const marginDone = withoutMargin.filter(({ position }) => position.margin_confirmed);
+    const missingLines = positionsWithMissingLines(draft);
+    const openCount = open.length + withoutPrice.length + marginOpen.length + missingLines.length;
+    const doneCount = done.length + marginDone.length;
 
-    if (open.length === 0 && withoutPrice.length === 0 && done.length === 0) {
+    if (openCount === 0 && doneCount === 0) {
         return null;
     }
 
     return (
-        <section className={cn("flex flex-col gap-3 rounded-lg p-4", open.length + withoutPrice.length > 0 ? "bg-bb-lachs-25" : "bg-bb-gruen-25")}>
+        <section className={cn("flex flex-col gap-3 rounded-lg p-4", openCount > 0 ? "bg-bb-lachs-25" : "bg-bb-gruen-25")}>
             <PanelLabel className="text-ink">{t("offer.review.label")}</PanelLabel>
-            {open.length + withoutPrice.length === 0 && <p className="text-sm">{t("offer.review.allDone")}</p>}
+            {openCount === 0 && <p className="text-sm">{t("offer.review.allDone")}</p>}
             {withoutPrice.map((position) => (
                 <p key={position.id} className="text-sm">
                     <strong>{t("offer.review.withoutPriceTitle")}</strong> {t("offer.review.withoutPrice", { description: position.description || position.product_reference })}
                 </p>
             ))}
+            {marginOpen.map(({ position, number }) => (
+                <div key={position.id} className="flex flex-col gap-1.5 text-sm">
+                    <p>
+                        <strong className="text-bb-rot">{t("offer.review.marginTitle")}</strong> {t("offer.review.margin", { number, title: titleOf(position) })}
+                    </p>
+                    <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => void workspace.updatePosition(position.id, { margin_confirmed: true })}
+                        className="cursor-pointer self-start text-xs underline underline-offset-2 hover:text-ink disabled:cursor-wait"
+                    >
+                        {t("offer.review.marginOk")}
+                    </button>
+                </div>
+            ))}
+            {missingLines.map(({ position, number, missing }) => (
+                <p key={position.id} className="text-sm">
+                    <strong>{t("offer.review.missingLinesTitle")}</strong>{" "}
+                    {t("offer.review.missingLines", { number, title: titleOf(position), lines: missing.map((label) => `«${label}:»`).join(", "), count: missing.length })}
+                </p>
+            ))}
             {open.map((item) => (
                 <ReviewEntry key={item.id} item={item} workspace={workspace} disabled={isSaving} />
             ))}
-            {done.length > 0 && (
+            {doneCount > 0 && (
                 <div className="flex flex-col gap-1.5 border-t border-black/10 pt-2">
                     <button type="button" onClick={() => setShowDone(!showDone)} className="cursor-pointer self-start text-xs text-muted-foreground hover:text-ink">
-                        {showDone ? t("offer.review.hideDone") : t("offer.review.showDone", { count: done.length })}
+                        {showDone ? t("offer.review.hideDone") : t("offer.review.showDone", { count: doneCount })}
                     </button>
+                    {showDone &&
+                        marginDone.map(({ position, number }) => (
+                            <div key={position.id} className="flex items-start justify-between gap-2 text-xs text-muted-foreground">
+                                <span className="line-through">{t("offer.review.marginConfirmed", { number, title: titleOf(position) })}</span>
+                                <button
+                                    type="button"
+                                    title={t("offer.review.reopen")}
+                                    onClick={() => void workspace.updatePosition(position.id, { margin_confirmed: false })}
+                                    className="cursor-pointer hover:text-ink"
+                                >
+                                    <RotateCcw className="size-3.5" />
+                                </button>
+                            </div>
+                        ))}
                     {showDone &&
                         done.map((item) => (
                             <div key={item.id} className="flex items-start justify-between gap-2 text-xs text-muted-foreground">

@@ -290,6 +290,10 @@ export const app: typeof englishApp = {
                     label: "Zusätzliche Marge in %",
                     help: "Kommt auf jeden Einheitspreis obendrauf. Der Kunde sieht sie nicht.",
                 },
+                maxMargin: {
+                    label: "Margen-Obergrenze in %",
+                    help: "Nur für neu erfasste Artikel (URL mit Screenshot, Lieferantenofferte): Liegt die errechnete Marge darüber, senkt das Tool den LF in der P-Konfig, bis die Marge der Obergrenze entspricht. Leer heisst keine Obergrenze.",
+                },
             },
             businessRules: {
                 title: "Regeln",

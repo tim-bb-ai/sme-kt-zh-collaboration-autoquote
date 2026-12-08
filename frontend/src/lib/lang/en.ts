@@ -288,6 +288,10 @@ export const app = {
                     label: "Extra margin (%)",
                     help: "Added to every unit price by the quote function. Not shown to the customer.",
                 },
+                maxMargin: {
+                    label: "Margin cap (%)",
+                    help: "Only for articles entered new (URL with screenshot, supplier offer): when the calculated margin is higher, the tool lowers the LF in the P-Konfig until the margin matches the cap. Empty means no cap.",
+                },
             },
             businessRules: {
                 title: "Business rules",

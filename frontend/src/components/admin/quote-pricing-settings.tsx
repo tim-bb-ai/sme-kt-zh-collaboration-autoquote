@@ -8,6 +8,7 @@ import { parsePercentage, toConfigurationInput } from "@/lib/quote-configuration
 import type { QuoteConfiguration } from "@/services/quote-configuration";
 
 const PERCENTAGE_STEP = 0.1;
+const MAX_PERCENTAGE = 100;
 
 interface Props {
     quoteConfiguration: QuoteConfiguration;
@@ -18,6 +19,7 @@ export const QuotePricingSettings: FunctionComponent<Props> = (props: Props) => 
     const { t } = useTranslation();
     const { updateConfiguration } = useQuoteConfiguration();
     const [marginText, setMarginText] = useState(String(quoteConfiguration.extra_margin_percentage));
+    const [maxMarginText, setMaxMarginText] = useState(quoteConfiguration.max_margin_percentage === null ? "" : String(quoteConfiguration.max_margin_percentage));
 
     const handleMarginBlur = () => {
         const percentage = parsePercentage(marginText);
@@ -28,6 +30,21 @@ export const QuotePricingSettings: FunctionComponent<Props> = (props: Props) => 
         setMarginText(String(percentage));
         if (percentage !== quoteConfiguration.extra_margin_percentage) {
             void updateConfiguration({ ...toConfigurationInput(quoteConfiguration), extra_margin_percentage: percentage });
+        }
+    };
+
+    // Margen-Obergrenze (Tim, 08.12.2026): empty for no limit, else a percentage above 0 and below 100.
+    const handleMaxMarginBlur = () => {
+        const current = quoteConfiguration.max_margin_percentage;
+        const percentage = maxMarginText.trim() === "" ? null : parsePercentage(maxMarginText);
+        const isValid = maxMarginText.trim() === "" || (percentage !== null && percentage > 0 && percentage < MAX_PERCENTAGE);
+        if (!isValid) {
+            setMaxMarginText(current === null ? "" : String(current));
+            return;
+        }
+        setMaxMarginText(percentage === null ? "" : String(percentage));
+        if (percentage !== current) {
+            void updateConfiguration({ ...toConfigurationInput(quoteConfiguration), max_margin_percentage: percentage });
         }
     };
 
@@ -52,6 +69,21 @@ export const QuotePricingSettings: FunctionComponent<Props> = (props: Props) => 
                     onBlur={handleMarginBlur}
                 />
                 <span className="text-[0.8rem] text-muted-foreground">{t("admin.quoteConfiguration.pricing.extraMargin.help")}</span>
+            </div>
+            <div className="flex max-w-sm flex-col gap-2">
+                <Label htmlFor="pricing-max-margin">{t("admin.quoteConfiguration.pricing.maxMargin.label")}</Label>
+                <Input
+                    id="pricing-max-margin"
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    max={MAX_PERCENTAGE}
+                    step={PERCENTAGE_STEP}
+                    value={maxMarginText}
+                    onChange={(e) => setMaxMarginText(e.target.value)}
+                    onBlur={handleMaxMarginBlur}
+                />
+                <span className="text-[0.8rem] text-muted-foreground">{t("admin.quoteConfiguration.pricing.maxMargin.help")}</span>
             </div>
         </section>
     );

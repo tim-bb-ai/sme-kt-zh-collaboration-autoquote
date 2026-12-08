@@ -6,6 +6,9 @@ from pydantic import BaseModel, Field
 
 class QuoteConfigurationInput(BaseModel):
     extra_margin_percentage: float = Field(ge=0)
+    # Margen-Obergrenze in percent (Tim, 08.12.2026): an article entered new (URL or supplier offer) is sold at most at this margin;
+    # None: no limit. See QuoteCalculationController._with_margin_cap.
+    max_margin_percentage: float | None = Field(default=None, gt=0, lt=100)
     business_rules: str = Field(min_length=1)
 
 

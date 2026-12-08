@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -24,7 +25,16 @@ from auto_quote.models.quote_calculation import (
     QuoteCalculationData,
 )
 from auto_quote.models.quote_draft import DraftPosition, PkonfigArticles, PkonfigAutomatic, PositionSource, SetupArticleRule
-from auto_quote.price_lists.calculation import CENT, HUNDRED, apply_component_edits, calculate_components, decimal, round_cent
+from auto_quote.price_lists.calculation import (
+    CENT,
+    HUNDRED,
+    SUPPLIER_FACTOR_LABEL,
+    apply_component_edits,
+    calculate_component,
+    calculate_components,
+    decimal,
+    round_cent,
+)
 
 
 # Source shown in the P-Konfig for components copied from the ERP's product configurator into the calculation file.
@@ -44,6 +54,10 @@ ARTICLE_PLACEHOLDER = "{article}"
 ABOVE_STEPS_NOTE = "Über der höchsten Stufe: Artikel «inklusive» mit dem Betrag, bitte prüfen"
 ABOVE_STEPS_WARNING = "Nebenkosten über der höchsten Stufe: EK als VP übernommen, bitte prüfen"
 ANCILLARY_LABEL = "Nebenkosten"
+# Margen-Obergrenze (Tim, 08.12.2026): it applies to articles entered new, from a URL or a supplier offer, only.
+MARGIN_CAP_SOURCES = (PositionSource.URL, PositionSource.SUPPLIER_OFFER)
+MARGIN_CAP_NOTE = "Margen-Obergrenze: LF {before:g} auf {after:g}"
+FACTOR_DECIMALS = Decimal("0.0001")
 
 
 # The one-off costs of a position as a charge of their own (see QuoteCalculationController.ancillary_charge).
@@ -72,6 +86,7 @@ class QuoteCalculationController:
         supplier_article_controller: SupplierArticleController | None = None,
         pkonfig_articles_file: Path | None = None,
         extensions: Extensions | None = None,
+        max_margin_percentage: Callable[[], float | None] | None = None,
     ):
         self.extraction_database = extraction_database
         self.data_file = data_file
@@ -81,6 +96,8 @@ class QuoteCalculationController:
         self.pkonfig_articles_file = pkonfig_articles_file
         # Local extensions (see auto_quote.extensions) may add or fill rows of the P-Konfig.
         self.extensions = extensions or Extensions()
+        # The Margen-Obergrenze of the admin (quote configuration), read on every calculation; None or no value: no limit.
+        self.max_margin_percentage = max_margin_percentage
 
     async def get_quote_calculation(self, extraction_id: str) -> QuoteCalculation:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -138,6 +155,8 @@ class QuoteCalculationController:
         rows = self._erp_references(list(components), line.quantity, settings) or _own_row(line, closing)
         rows += self._automatic_rows(line, rows, settings, position)
         rows = self.extensions.adjust_rows(PositionContext(line=line, position=position), rows)
+        if position is not None and not closing and position.source in MARGIN_CAP_SOURCES:
+            rows = self._with_margin_cap(rows, line.quantity)
         rows = apply_component_edits(rows, edits, line.quantity)
         if without_ancillary:
             rows = [row for row in rows if not is_ancillary(row)]
@@ -145,6 +164,25 @@ class QuoteCalculationController:
         if not closing and any(row.key == OWN_ROW_KEY and not row.edited for row in rows):
             cost_complete = False
         return line_calculation(line, rows, note, cost_complete)
+
+    # Margen-Obergrenze (Tim, 08.12.2026): a new article whose calculated margin is above the limit set in the admin is sold at the
+    # limit. The factor LF of its rows goes down by the same share, so the P-Konfig itself gives the price; rows with an LF of 1 or
+    # less and rows with a given sales price stay. Rows the salesperson changes in the P-Konfig win over it.
+    def _with_margin_cap(self, rows: list[CalculatedComponent], quantity: float) -> list[CalculatedComponent]:
+        limit = self.max_margin_percentage() if self.max_margin_percentage is not None else None
+        if limit is None or not 0 < limit < 100:
+            return rows
+        cost = sum((decimal(row.cost_price_per_unit) for row in rows), Decimal(0))
+        price = sum((decimal(row.sales_price_per_unit) for row in rows), Decimal(0))
+        if cost <= 0 or price <= cost or (price - cost) / price * HUNDRED <= decimal(limit):
+            return rows
+        scaled_price = sum((decimal(row.sales_price_per_unit) for row in rows if _scalable(row)), Decimal(0))
+        target = cost / (1 - decimal(limit) / HUNDRED)
+        if scaled_price <= 0 or target <= price - scaled_price:
+            return rows
+        share = (target - (price - scaled_price)) / scaled_price
+        pieces = decimal(quantity) if quantity > 0 else Decimal(1)
+        return [_with_factor_share(row, share, pieces) if _scalable(row) else row for row in rows]
 
     def _automatic_rows(
         self, line: QuoteLine, rows: list[CalculatedComponent], settings: PkonfigArticles, position: DraftPosition | None = None
@@ -416,6 +454,20 @@ def _default_rule(settings: PkonfigArticles) -> SetupArticleRule:
 # the calculation brings (online shop, price list, supplier article), not the rows the salesperson or the P-Konfig list added.
 def is_ancillary(row: CalculationComponent) -> bool:
     return row.group == ComponentGroup.ANCILLARY and not row.manual and row.source != AUTOMATIC_SOURCE
+
+
+def _scalable(row: CalculatedComponent) -> bool:
+    return row.sales_price is None and not row.fixed_price and row.factors.get(SUPPLIER_FACTOR_LABEL, 0) > 1
+
+
+def _with_factor_share(row: CalculatedComponent, share: Decimal, quantity: Decimal) -> CalculatedComponent:
+    before = row.factors[SUPPLIER_FACTOR_LABEL]
+    after = float((decimal(before) * share).quantize(FACTOR_DECIMALS, rounding=ROUND_HALF_UP))
+    component = CalculationComponent(**row.model_dump(include=set(CalculationComponent.model_fields)))
+    note = "; ".join(part for part in (MARGIN_CAP_NOTE.format(before=before, after=after), row.note) if part)
+    return calculate_component(
+        component.model_copy(update={"factors": {**row.factors, SUPPLIER_FACTOR_LABEL: after}, "note": note}), quantity
+    )
 
 
 # The row of its own of a line without a calculation: the line's article with the price the line has, EK still to be entered.

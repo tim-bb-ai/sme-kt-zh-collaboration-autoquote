@@ -1,3 +1,5 @@
+import re
+
 from pydantic import BaseModel, Field
 
 from auto_quote.utils.offer_text import offer_text
@@ -37,7 +39,7 @@ class SupplierCost(BaseModel):
 
 class SupplierArticleData(BaseModel):
     supplier_name: str = ""
-    # bb's supplier number in the ERP, typed in by the salesperson; the article becomes <Lieferantennummer>_<Lieferanten-Artikelnummer>.
+    # bb's supplier number in the ERP, typed in by the salesperson; the article number follows from it (see reference).
     supplier_number: str = ""
     article_number: str = ""
     # Short German title, e.g. «Baumwolltasche Bio».
@@ -45,6 +47,9 @@ class SupplierArticleData(BaseModel):
     # One attribute per line in bb's format, e.g. «Material: Baumwolle», «Grösse: 38 x 42 cm».
     description_lines: list[str] = []
     colours: list[str] = []
+    # The finishing line in bb's form (guide «Veredelung manuell erfassen», Tim 08.12.2026): technique, position, colours, logo, size,
+    # e.g. «Veredelung: Tampondruck, auf Vorderseite, 1-farbig Dunkelblau, «Muster AG»-Logo ca. 4 cm breit». Empty without a print.
+    finishing_text: str = ""
     url: str = ""
     currency: str = "CHF"
     price_tiers: list[SupplierPriceTier] = []
@@ -71,23 +76,27 @@ class SupplierArticleData(BaseModel):
     # Files it was read from (screenshots, offer), stored with the run.
     source_files: list[str] = []
 
+    # The ERP number of an article that is not in the ERP yet (Tim, 08.12.2026): supplier number, «_N» and the first four digits in a row
+    # of the supplier's article number, e.g. «AB1234» or «AB1234-07» becomes «<supplier>_N1234». Without four such digits the supplier
+    # number and the whole article number, as before.
     @property
     def reference(self) -> str:
         number = self.article_number.strip()
         supplier = self.supplier_number.strip()
         if supplier and number:
-            return f"{supplier}_{number}"
+            digits = re.search(r"\d{4}", number)
+            return f"{supplier}_N{digits.group()}" if digits else f"{supplier}_{number}"
         return number or supplier
 
-    # The article text in bb's structure: title, blank line, one attribute per line in the order and spelling of bb's guide (colour,
-    # material, size, details, further attributes, packaging), whatever order the offer had.
+    # The article text in bb's structure: title, directly below it one attribute per line in the order and spelling of bb's guide
+    # (colour, material, size, details, further attributes, packaging), whatever order the offer had.
     def description(self) -> str:
         lines = [line.strip() for line in self.description_lines if line.strip()]
         # The colours offered make the colour line (guide: «Farben:» always in the text) unless the offer's text already has one.
         if self.colours and not any(_attribute_rank(line) == 0 for line in lines):
             lines.append(f"Farben: {', '.join(colour.strip() for colour in self.colours if colour.strip())}")
         lines.sort(key=_attribute_rank)
-        return offer_text("\n".join([self.name.strip(), "", *lines])) if lines else self.name.strip()
+        return offer_text("\n".join([self.name.strip(), *lines])) if lines else self.name.strip()
 
 
 class SupplierArticleReadResult(BaseModel):

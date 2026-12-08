@@ -1,7 +1,8 @@
+import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
-import { NumberField, SelectField } from "@/components/offer/fields";
+import { ActionButton, SelectField } from "@/components/offer/fields";
 import { quoteDraftService } from "@/services/quote-draft";
 import type { ShopArticleOptions } from "@/services/quote-draft";
 
@@ -62,8 +63,9 @@ interface Props {
     extraClassName?: string;
 }
 
-// Rendered into the parent's grid: the first finishing, the number of finishing positions, and one dropdown per further position
-// (Tim, 01.12.2026: a copy of the first that can be changed where the position differs).
+// Rendered into the parent's grid: the first finishing, a «+» that adds a finishing position, and one dropdown per further position
+// (Tim, 01.12.2026: a copy of the first that can be changed where the position differs). The «+» replaced the field with the number of
+// positions (Tim, 08.12.2026); a further position goes with «Veredelung entfernen» in its dropdown.
 export const FinishingFields: FunctionComponent<Props> = ({ codes, options, onChange, extraClassName }) => {
     const { t } = useTranslation();
     const choices = [
@@ -87,26 +89,27 @@ export const FinishingFields: FunctionComponent<Props> = ({ codes, options, onCh
                 disabled={options === null && codes.length === 0}
                 onChange={(code) => onChange(code === "" ? [] : [code, ...codes.slice(1)])}
             />
-            <NumberField
-                label={t("offer.positions.finishingCount")}
-                value={codes.length}
-                decimals={0}
-                disabled={codes.length === 0}
-                onCommit={(count) => {
-                    if (count !== null && count >= 1 && count <= MAX_FINISHINGS) {
-                        // New finishing positions start as a copy of the first; the salesperson changes them where they differ.
-                        onChange(Array.from({ length: Math.round(count) }, (_, index) => codes[index] ?? codes[0]));
-                    }
-                }}
-                className="w-32"
-            />
+            <div className="flex w-52 flex-col gap-1">
+                <span className="text-xs text-muted-foreground">{t("offer.positions.finishingAdd")}</span>
+                <ActionButton
+                    // A new finishing position starts as a copy of the first; the salesperson changes it where it differs.
+                    onClick={() => onChange([...codes, codes[0]])}
+                    disabled={codes.length === 0 || codes.length >= MAX_FINISHINGS}
+                    title={t("offer.positions.finishingAdd")}
+                    className="w-9 px-0"
+                >
+                    <Plus />
+                </ActionButton>
+            </div>
             {codes.slice(1).map((code, offset) => (
                 <SelectField
                     key={offset + 1}
                     label={t("offer.positions.finishingNumber", { number: offset + 2 })}
                     value={code}
-                    options={choices.filter((choice) => choice.value !== "")}
-                    onChange={(changed) => onChange(codes.map((current, index) => (index === offset + 1 ? changed : current)))}
+                    options={[{ value: "", label: t("offer.positions.finishingRemove") }, ...choices.filter((choice) => choice.value !== "")]}
+                    onChange={(changed) =>
+                        onChange(changed === "" ? codes.filter((_, index) => index !== offset + 1) : codes.map((current, index) => (index === offset + 1 ? changed : current)))
+                    }
                     className={extraClassName}
                 />
             ))}

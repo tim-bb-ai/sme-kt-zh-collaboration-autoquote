@@ -16,5 +16,9 @@ class JSONFileQuoteConfigurationDatabase(QuoteConfigurationDatabase):
     async def get_quote_configuration(self) -> QuoteConfiguration:
         return self.store.get_record()
 
+    # The configuration without awaiting, for the calculation of a line (see QuoteCalculationController.max_margin_percentage).
+    def current_configuration(self) -> QuoteConfiguration:
+        return self.store.get_record()
+
     async def update_quote_configuration(self, configuration_input: QuoteConfigurationInput) -> QuoteConfiguration:
         return self.store.update_record(configuration_input)

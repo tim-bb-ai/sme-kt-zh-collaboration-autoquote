@@ -291,6 +291,10 @@ export const app: typeof englishApp = {
                     label: "Margine aggiuntivo (%)",
                     help: "Aggiunto a ogni prezzo unitario dalla funzione delle offerte. Non visibile al cliente.",
                 },
+                maxMargin: {
+                    label: "Margine massimo (%)",
+                    help: "Solo per articoli inseriti ex novo (URL con screenshot, offerta fornitore): se il margine calcolato è più alto, lo strumento abbassa il LF nel P-Konfig fino al margine massimo. Vuoto significa nessun limite.",
+                },
             },
             businessRules: {
                 title: "Regole aziendali",

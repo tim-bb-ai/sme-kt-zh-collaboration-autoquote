@@ -595,10 +595,13 @@ const ReadResult: FunctionComponent<{ reading: Reading; onPick: (article: Suppli
     );
 };
 
+// As the backend's SupplierArticleData.reference: supplier number, «_N» and the first four digits in a row of the article number.
 const referenceOf = (article: SupplierArticleData): string => {
     const supplier = article.supplier_number.trim();
     const number = article.article_number.trim();
-    return supplier !== "" && number !== "" ? `${supplier}_${number}` : number || supplier;
+    if (supplier === "" || number === "") return number || supplier;
+    const digits = /\d{4}/.exec(number);
+    return digits !== null ? `${supplier}_N${digits[0]}` : `${supplier}_${number}`;
 };
 
 // Piece weights are often a few grams: three decimals of a kg.
@@ -630,11 +633,12 @@ const SupplierArticleCard: FunctionComponent<{ article: SupplierArticleData; onP
                     {t("offer.source.take")}
                 </ActionButton>
             </div>
-            {article.description_lines.length > 0 && (
+            {(article.description_lines.length > 0 || (article.finishing_text ?? "") !== "") && (
                 <ul className="text-xs whitespace-pre-wrap">
                     {article.description_lines.map((line, index) => (
                         <li key={index}>{line}</li>
                     ))}
+                    {(article.finishing_text ?? "") !== "" && <li>{article.finishing_text}</li>}
                 </ul>
             )}
             {tiers.length > 0 && (

@@ -33,11 +33,13 @@ class QuoteConfigurationController:
     async def update_quote_configuration(self, configuration_input: QuoteConfigurationInput) -> QuoteConfiguration:
         return await self.quote_configuration_database.update_quote_configuration(configuration_input)
 
-    # Only the business rules go back to the default: the margin is a business figure, not part of the prompt text.
+    # Only the business rules go back to the default: the margins are business figures, not part of the prompt text.
     async def reset_quote_configuration(self) -> QuoteConfiguration:
         quote_configuration = await self.get_quote_configuration()
         configuration_input = QuoteConfigurationInput(
-            extra_margin_percentage=quote_configuration.extra_margin_percentage, business_rules=DEFAULT_BUSINESS_RULES
+            extra_margin_percentage=quote_configuration.extra_margin_percentage,
+            max_margin_percentage=quote_configuration.max_margin_percentage,
+            business_rules=DEFAULT_BUSINESS_RULES,
         )
         return await self.update_quote_configuration(configuration_input=configuration_input)
 

@@ -114,6 +114,7 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                             <span>{t("offer.positions.manual")}</span>
                             <MarginField
                                 percent={isManual ? manualMargin : null}
+                                isLoss={isManual && cost !== null && position.manual_price! < cost}
                                 onCommit={(percent) => {
                                     const price = cost !== null ? priceForMargin(cost, percent) : null;
                                     if (price !== null) {

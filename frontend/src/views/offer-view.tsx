@@ -9,7 +9,7 @@ import { CustomerBlock } from "@/components/offer/customer-block";
 import { InboxPanel } from "@/components/offer/inbox-panel";
 import { PipelinePanel } from "@/components/offer/pipeline-panel";
 import { PositionCard } from "@/components/offer/position-card";
-import { ReviewPanel, openReviewItems } from "@/components/offer/review-panel";
+import { ReviewPanel, openReviewItems, positionsWithMissingLines, positionsWithoutMargin } from "@/components/offer/review-panel";
 import { SourceDialog, SourceTabKeys } from "@/components/offer/source-dialog";
 import { TotalBar } from "@/components/offer/total-bar";
 import { TranslationPanel } from "@/components/offer/translation-panel";
@@ -43,7 +43,11 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
     const [isConfirmingReset, setIsConfirmingReset] = useState(false);
     const [isHandingOver, setIsHandingOver] = useState(false);
 
-    const openReviewCount = (draft !== null ? openReviewItems(draft.review_items).length : 0) + (draft?.positions_without_price.length ?? 0);
+    // Positions sold at or below cost count until the salesperson confirms them (Tim, 08.12.2026).
+    const marginOpenCount = draft !== null ? positionsWithoutMargin(draft, calculation).filter(({ position }) => !position.margin_confirmed).length : 0;
+    // Article texts without a mandatory line count until the line is there (Tim, 08.12.2026).
+    const missingLinesCount = draft !== null ? positionsWithMissingLines(draft).length : 0;
+    const openReviewCount = (draft !== null ? openReviewItems(draft.review_items).length : 0) + (draft?.positions_without_price.length ?? 0) + marginOpenCount + missingLinesCount;
     const positions = draft?.positions.filter((position) => !position.closing) ?? [];
     const firstMail = extraction?.mails?.[0];
     const customerLine = [draft?.customer.company, draft?.customer.contact].filter((part) => part !== undefined && part.trim() !== "").join(" · ");

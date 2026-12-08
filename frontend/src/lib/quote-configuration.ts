@@ -2,6 +2,7 @@ import type { QuoteConfiguration, QuoteConfigurationInput } from "@/services/quo
 
 export const toConfigurationInput = (quoteConfiguration: QuoteConfiguration): QuoteConfigurationInput => ({
     extra_margin_percentage: quoteConfiguration.extra_margin_percentage,
+    max_margin_percentage: quoteConfiguration.max_margin_percentage ?? null,
     business_rules: quoteConfiguration.business_rules,
 });
 

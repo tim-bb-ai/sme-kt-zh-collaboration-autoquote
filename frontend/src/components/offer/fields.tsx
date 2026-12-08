@@ -15,9 +15,10 @@ export const formatQuantity = (quantity: number): string => QUANTITY_FORMAT.form
 export const MARGIN_GOOD_PERCENT = 38;
 export const MARGIN_LOW_PERCENT = 30;
 
-export const marginClassName = (percent: number | null): string => {
+// A loss (price below cost) is red also where the margin has no percent, e.g. at price 0 (Tim, 08.12.2026).
+export const marginClassName = (percent: number | null, isLoss = false): string => {
     if (percent === null) {
-        return "bg-bb-grau-hell/40";
+        return isLoss ? "bg-bb-rot" : "bg-bb-grau-hell/40";
     }
     if (percent >= MARGIN_GOOD_PERCENT) {
         return "bg-bb-gruen";
@@ -40,9 +41,11 @@ export const MarginField: FunctionComponent<{
     label?: string;
     placeholder?: string;
     isDisabled?: boolean;
+    // The price is below the cost: red, also when there is no percent (price 0).
+    isLoss?: boolean;
     className?: string;
     inputClassName?: string;
-}> = ({ percent, onCommit, label, placeholder, isDisabled = false, className, inputClassName }) => {
+}> = ({ percent, onCommit, label, placeholder, isDisabled = false, isLoss = false, className, inputClassName }) => {
     const shown = (value: number | null) => (value === null ? "" : value.toFixed(1));
     const [text, setText] = useState(shown(percent));
 
@@ -54,13 +57,14 @@ export const MarginField: FunctionComponent<{
             setText(shown(percent));
             return;
         }
+        setText(shown(value));
         onCommit(value);
     };
 
     return (
         <label className={cn("flex flex-col gap-1", className)}>
             {label !== undefined && <span className="text-xs text-muted-foreground">{label}</span>}
-            <span className={cn("flex items-center rounded-md border border-input focus-within:border-ink", marginClassName(percent))}>
+            <span className={cn("flex items-center rounded-md border border-input focus-within:border-ink", marginClassName(percent, isLoss))}>
                 <input
                     value={text}
                     inputMode="decimal"
@@ -233,6 +237,8 @@ export const NumberField: FunctionComponent<NumberFieldProps> = (props) => {
             setText(shown(value));
             return;
         }
+        // A typed value takes the field's format at once, also when it does not change the value (Tim, 08.12.2026).
+        setText(shown(number));
         if (number !== value) {
             onCommit(number);
         }

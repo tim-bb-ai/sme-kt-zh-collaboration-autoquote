@@ -291,6 +291,10 @@ export const app: typeof englishApp = {
                     label: "Marge supplémentaire (%)",
                     help: "Ajoutée à chaque prix unitaire par la fonction d'offre. Non visible par le client.",
                 },
+                maxMargin: {
+                    label: "Marge maximale (%)",
+                    help: "Uniquement pour les articles saisis à nouveau (URL avec capture, offre fournisseur) : si la marge calculée est plus élevée, l'outil baisse le LF dans le P-Konfig jusqu'à la marge maximale. Vide signifie sans limite.",
+                },
             },
             businessRules: {
                 title: "Règles métier",

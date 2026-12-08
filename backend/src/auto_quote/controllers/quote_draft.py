@@ -91,6 +91,17 @@ PRICE_FIELDS = {
     "source",
     "component_edits",
 }
+# Changing one of these asks again whether a DB of 0 or below is meant (DraftPosition.margin_confirmed).
+MARGIN_FIELDS = {
+    "manual_price",
+    "product_reference",
+    "quantity",
+    "finishing",
+    "finishing_sides",
+    "supplier_article",
+    "source",
+    "component_edits",
+}
 # Sources whose article is a supplier article read by the model (see SupplierArticleController), not a catalogue product.
 SUPPLIER_SOURCES = {PositionSource.URL: SOURCE_URL, PositionSource.SUPPLIER_OFFER: SOURCE_OFFER}
 # Value of the request that gives the sizes of a textile (key of the extraction configuration).
@@ -242,8 +253,10 @@ class QuoteDraftController:
         values = position_input.model_dump(exclude={"source", "index", "review_item_id"})
         article = position_input.supplier_article
         if article is not None and not position_input.description.strip():
-            # A supplier article brings its text in bb's structure (title, blank line, one attribute per line).
+            # A supplier article brings its text in bb's structure (title, then one attribute per line).
             values["description"] = article.description()
+        if article is not None:
+            values["details"] = _with_finishing_text(position_input.details, article.finishing_text, replace=False)
         position = DraftPosition(id=generate_id(), source=position_input.source, type=QuoteLineType.EXTRA, **values)
         description_given = bool(position_input.description.strip()) or article is not None
         position = await self._price(position, reference_changed=True, description_given=description_given)
@@ -275,6 +288,11 @@ class QuoteDraftController:
                 source=position_update.source if position_update.source in SUPPLIER_SOURCES else PositionSource.URL,
                 product_reference=article.reference or None,
                 description=position_update.description or article.description(),
+                details=(
+                    position_update.details
+                    if position_update.details is not None
+                    else _with_finishing_text(position.details, article.finishing_text, replace=False)
+                ),
                 color="",
                 size="",
                 finishing="",
@@ -290,6 +308,8 @@ class QuoteDraftController:
                 changes["product_reference"] = row.reference
                 changes.setdefault("description", row.label)
         changed_fields = {key for key, value in changes.items() if getattr(position, key) != value}
+        if changed_fields & MARGIN_FIELDS and position_update.margin_confirmed is None:
+            changes["margin_confirmed"] = False
         if "color" in changed_fields and "description" not in changed_fields:
             # A chosen colour replaces the article's colour list in the text; back to the standard colour, the list returns.
             changes["description"] = await self._description_with_colour(position, changes["color"])
@@ -328,7 +348,7 @@ class QuoteDraftController:
                 position=tried,
                 calculation=calculation,
                 suggested_description=tried.supplier_article.description(),
-                suggested_details=tried.details,
+                suggested_details=_with_finishing_text(tried.details, tried.supplier_article.finishing_text, replace=True),
             )
         reference = (tried.product_reference or "").strip()
         if not reference:
@@ -415,6 +435,7 @@ class QuoteDraftController:
     async def _save(self, extraction_id: str, draft: QuoteDraft, positions_changed: bool = True) -> QuoteDraft:
         if positions_changed:
             draft = draft.model_copy(update={"positions": await self._ancillary_lines(list(draft.positions))})
+        draft = draft.model_copy(update={"positions": await self._postage_line(draft)})
         extraction = await self.extraction_database.save_draft(extraction_id, draft)
         assert extraction.draft is not None
         return self._with_header_defaults(extraction.draft)
@@ -460,6 +481,30 @@ class QuoteDraftController:
             return [line if position is lines[0] else position for position in positions if position not in lines[1:]]
         kept.insert(self._closing_index(kept), line)
         return kept
+
+    # The postage line follows the Lieferung of the header (Tim, 08.12.2026): a postage line of another term becomes the line of the chosen
+    # one (ErpHeaderOptions.postage_lines), with that article's text. A postage line the salesperson deleted is not added again.
+    async def _postage_line(self, draft: QuoteDraft) -> list[DraftPosition]:
+        options = self.get_header_options()
+        wanted = options.postage_lines.get(draft.header.delivery_terms or options.default_delivery_terms, "")
+        others = set(options.postage_lines.values()) - {wanted}
+        if not wanted or not any((position.product_reference or "") in others for position in draft.positions):
+            return list(draft.positions)
+        product = await self.quote_controller.find_product(wanted)
+        labels = {article.reference: article.label for article in self.get_pkonfig_articles().articles}
+        positions = []
+        for position in draft.positions:
+            if (position.product_reference or "") not in others or position.ancillary_for:
+                positions.append(position)
+                continue
+            # The P-Konfig of the old line belongs to its article; the new line gets its own.
+            swapped = position.model_copy(update={"product_reference": wanted, "component_edits": [], "manual_price": None})
+            if product is None:
+                swapped = swapped.model_copy(update={"description": labels.get(wanted, wanted), "formula_price": 0.0})
+            else:
+                swapped = await self._price(swapped, reference_changed=True, description_given=False)
+            positions.append(swapped)
+        return positions
 
     # A position of the one-off costs takes the article's costs again when they changed (another finishing, technique ...), as long as
     # its EK is still the one it took; without costs left it goes and the article is priced with them again.
@@ -769,6 +814,20 @@ def _is_colour_line(line: str) -> bool:
     return line.startswith((COLOUR_LINE_PREFIX, OLD_CHOSEN_COLOUR_LINE_PREFIX))
 
 
+# The details with the finishing line a supplier article was read with (Tim, 08.12.2026). replace False keeps a finishing line that is
+# already there (written from the request or by hand); replace True puts the article's line in its place («Neu generieren»).
+def _with_finishing_text(details: str, finishing_text: str, replace: bool) -> str:
+    text = finishing_text.strip()
+    prefix = FINISHING_TEXT_PREFIX.strip()
+    lines = [line for line in details.splitlines() if line.strip()]
+    present = any(line.startswith(prefix) for line in lines)
+    if not text or (present and not replace):
+        return details
+    if not text.startswith(prefix):
+        text = f"{FINISHING_TEXT_PREFIX}{text}"
+    return "\n".join([*(line for line in lines if not line.startswith(prefix)), text])
+
+
 # The article text with only the chosen colour in its colour line ("Farben: Rot, Blau" -> "Farben: Blau"); without a colour the text
 # stays as it is.
 def _with_colour(description: str, colour: str) -> str:
@@ -780,10 +839,9 @@ def _with_colour(description: str, colour: str) -> str:
         if _is_colour_line(line):
             lines[index] = colour_line
             return "\n".join(lines)
-    # bb's structure: title, blank line, one attribute per line; the colour comes first.
-    if len(lines) >= 2 and not lines[1].strip():
-        return "\n".join([*lines[:2], colour_line, *lines[2:]])
-    return "\n".join([*lines, "", colour_line])
+    # bb's structure: title, directly below it one attribute per line, the colour first (older texts have a blank line after the title).
+    after_title = 2 if len(lines) >= 2 and not lines[1].strip() else 1
+    return "\n".join([*lines[:after_title], colour_line, *lines[after_title:]])
 
 
 # The article text without a chosen colour: the article's colour list comes back (or the colour line goes if there is none).

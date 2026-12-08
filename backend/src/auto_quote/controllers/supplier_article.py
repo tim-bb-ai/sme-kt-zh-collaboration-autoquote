@@ -23,6 +23,7 @@ from auto_quote.models.extraction import ExtractionDatabase
 from auto_quote.models.quote_calculation import (
     CARTON_SUFFIX,
     FINISHING_SUFFIX,
+    HANDLING_SUFFIX,
     SETUP_SUFFIX,
     TRANSPORT_SUFFIX,
     CalculatedComponent,
@@ -72,11 +73,17 @@ READ_SYSTEM_PROMPT = (
     "«Vorkosten 50.00» and «Druckkosten 120.00», «Handling 10.00», «Produktpreis 200.00», «Total 380.00»): take the parts, never a "
     "line that adds up others (a print position, a subtotal, the total). Divide amounts that grow with the quantity by that quantity: "
     "the product price into price_tiers (from that quantity), print costs into costs per piece. Setup, «Vorkosten» and handling are "
-    "one-off costs (per_piece false). Say in notes that the prices come from a calculator for that quantity.\n"
+    "one-off costs (per_piece false). Say in notes that the prices come from a calculator for that quantity. A print position shown "
+    "only as its sum (its parts folded away, e.g. «Druckposition 1: SIDE 1 62.00») is still a print cost, never leave it out: take "
+    "the sum divided by the quantity as a print cost per piece, labelled with the position as shown (e.g. «Druckposition 1: SIDE 1»), "
+    "and say in notes that setup and print costs were not shown apart, so the price per piece includes the setup for that quantity "
+    "(unfold the print position for the exact parts).\n"
     "- optional true for a cost the offer names as an option or alternative («optional», «wahlweise», «alternativ», «bei Bedarf», "
     "«nach Absprache», «auf Wunsch»), for samples and for charges by time (per hour, per quarter hour). counted: true for every cost "
     "that is not optional; for an optional cost true only when the customer's request (given below the offer) asks for it, and of "
-    "alternatives (e.g. two kinds of bag) only the one that fits the request best. shared true for a one-off cost the offer names "
+    "alternatives (e.g. two kinds of bag) only the one that fits the request best. A print or finishing position the offer, page or "
+    "calculator shows for the article is always counted (counted true), also when the request does not name it; of alternative "
+    "techniques count the one that fits the request best. shared true for a one-off cost the offer names "
     "once for several articles together (one setup line below all articles) instead of per article; give it with each article.\n"
     "- food true for food and drinks (sweets, chocolate, snacks, bars, drinks). customs_tariff: the customs tariff number when the "
     "offer gives one (e.g. «Zolltarifnummer 1234 5678» is «1234.5678»), else empty.\n"
@@ -85,12 +92,25 @@ READ_SYSTEM_PROMPT = (
     "- name: a short German article title, the brand for branded goods (e.g. «<Marke> Taschenmesser»), without model names and "
     "marketing words. description_lines: German, one attribute per line as «Label: Wert», with these labels where the offer gives "
     "the value: «Material:» (textiles in percent, e.g. «100% Polyester»), «Grösse:» (cm, «Ø» for a diameter), «Inhalt:» (ml or l), "
-    "«Details:», «Verpackung:» (e.g. «Polybeutel», not «in Polybeutel»). Product attributes customers need, each on its own line: "
+    "«Details:» (one very short sentence with the small features that round the article off but are not worth a line each, e.g. "
+    "«Details: Mit Karabiner und Innenfach»), «Verpackung:» (e.g. «Polybeutel», not «in Polybeutel»). Material, details and "
+    "packaging are mandatory: give them whenever the offer or page tells them, never guess. A capital letter after each colon. "
+    "Product attributes customers need, each on its own line: "
     "food «Mindesthaltbarkeit:», «Geschmack:»; food contact «Spülmaschinenfest:», «Mikrowellenfest:» (Ja/Nein), «Hält warm (h):», "
     "«Hält kühl (h):»; textiles and bags «Grammatur/Gewicht:», «Geschlecht:», «Grösse Textilien:» (e.g. «XS – 2XL»), «Oeko Tex "
     "Zertifizierungsnummer:»; electronics «Batterie inkludiert:», «Kapazität mAh:», «Input:», «Output:»; pens «Minenfarbe:»; "
     "office «Format:»; sunglasses «UV 400-Filter:»; umbrellas «Windproof:». Certificate numbers (FSC, Oeko-Tex) stay. Only "
-    "the offered version when the offer lists choices. No colours (they go in colours) and no prices in the text.\n"
+    "the offered version when the offer lists choices. No colours (they go in colours), no finishing (it goes in finishing_text) "
+    "and no prices in the text.\n"
+    "- finishing_text: when the article has a print or finishing (in the offer, page, calculator or the request), one German line "
+    "«Veredelung: <technique>, <position>, <colours>, «<name>»-Logo <size>, <further details>» as precisely as the offer and the "
+    "request tell where and how it is printed: technique (e.g. Tampondruck, Siebdruck, Gravur, Stickerei, Digitaldruck); position "
+    "in German (e.g. «auf Vorderseite», «auf linker Brust»; when unknown «1-seitig», when known no «1-seitig»; a supplier's position "
+    "code without a place, e.g. «SIDE 1» or «Position 1», is «1-seitig»); number of colours with the colours when known (e.g. "
+    "«1-farbig Dunkelblau», «4-farbig Euroskala»); the customer's logo or motif as «<name>»-Logo when the request names the customer "
+    "or logo (never a name the request does not give); the print size or length (e.g. «ca. 4 cm lang», «40 x 20 mm»); leave out what "
+    "is not known, never guess. Examples: «Veredelung: Siebdruck, 1-seitig, 1-farbig», «Veredelung: Tampondruck, auf Vorderseite, "
+    "1-farbig Dunkelblau, «XY»-Logo ca. 4 cm breit». Empty when there is no print.\n"
     "- colours: the colours offered, in German. article_number: the supplier's article number. supplier_name: the supplier "
     "(company), not the brand, when it can be told.\n"
     "- min_quantity: the minimum order quantity when given, else null. delivery_time: as written, else empty.\n"
@@ -124,6 +144,7 @@ def _article_schema() -> dict:
             "name": {"type": "string"},
             "description_lines": {"type": "array", "items": {"type": "string"}},
             "colours": {"type": "array", "items": {"type": "string"}},
+            "finishing_text": {"type": "string"},
             "currency": {"type": "string", "enum": ["CHF", "EUR", "USD", "GBP"]},
             "price_tiers": {"type": "array", "items": tier},
             "costs": {"type": "array", "items": cost},
@@ -267,11 +288,15 @@ class SupplierArticleController:
             reached = _reached([SupplierPriceTier(from_quantity=cost.from_quantity, price=cost.price) for cost in tiers], quantity)
             discount = article.discount_percent if all(cost.discountable for cost in tiers) else 0.0
             position += 10
-            if _is_transport(label):
-                # Freight per piece is transport, a flat row for the whole quantity as the P-Konfig's «Transport vom Lieferanten».
+            if _is_transport(label) or _is_handling(label):
+                # Freight per piece is transport, a flat row for the whole quantity as the P-Konfig's «Transport vom Lieferanten»;
+                # handling per piece likewise one row for the whole quantity, as the handling article.
                 amount = reached.price * quantity
                 text = f"{label} ({quantity:g} × {reached.price:g})"
-                components.append(_priced(position, text, ComponentGroup.TRANSPORT, amount, discount, flat=True, suffix=TRANSPORT_SUFFIX))
+                group, suffix = (
+                    (ComponentGroup.TRANSPORT, TRANSPORT_SUFFIX) if _is_transport(label) else (ComponentGroup.ANCILLARY, HANDLING_SUFFIX)
+                )
+                components.append(_priced(position, text, group, amount, discount, flat=True, suffix=suffix))
                 continue
             components.append(_priced(position, label, ComponentGroup.FINISHING, reached.price, discount, suffix=FINISHING_SUFFIX))
         for cost in costs:
@@ -286,12 +311,14 @@ class SupplierArticleController:
                 label = f"{label} ({cartons} × {cost.price:g})"
             position += 10
             discount = article.discount_percent if cost.discountable else 0.0
-            # The ERP article follows from the kind (bb's guide): transport as transport, other one-off costs as the step articles of
-            # the ancillary costs (setup, cliché, film ...), costs per carton as packing work.
+            # The ERP article follows from the kind (bb's guide): transport as transport, handling as the handling article, other
+            # one-off costs as the step articles of the ancillary costs (setup, cliché, film ...), costs per carton as packing work.
             if cost.per_carton:
                 group, suffix = ComponentGroup.ANCILLARY, CARTON_SUFFIX
             elif _is_transport(label):
                 group, suffix = ComponentGroup.TRANSPORT, TRANSPORT_SUFFIX
+            elif _is_handling(label):
+                group, suffix = ComponentGroup.ANCILLARY, HANDLING_SUFFIX
             else:
                 group, suffix = ComponentGroup.ANCILLARY, SETUP_SUFFIX
             components.append(_priced(position, label, group, amount, discount, flat=True, suffix=suffix))
@@ -452,6 +479,11 @@ PACKING_WORDS = ("karton", "etikett", "label", "carton")
 def _is_transport(label: str) -> bool:
     text = label.casefold()
     return any(word in text for word in TRANSPORT_WORDS) and not any(word in text for word in PACKING_WORDS)
+
+
+# Handling is always the P-Konfig's handling article, never a step article of the one-off costs (Tim, 08.12.2026).
+def _is_handling(label: str) -> bool:
+    return "handling" in label.casefold()
 
 
 MAX_REQUEST_CHARS = 4_000

@@ -32,7 +32,7 @@ from auto_quote.models.quote_draft import DraftPosition, HandoverRecord, Positio
 from auto_quote.onlineshop.search import ShopArticleInfo
 from auto_quote.price_lists.catalogue import catalogue_key
 from auto_quote.price_lists.excerpt import price_list_excerpt_pdf
-from auto_quote.utils.offer_text import printed_lines, variant_of
+from auto_quote.utils.offer_text import printed_lines, variant_of, without_title_gap
 
 
 PACKAGE_FILE_NAME = "offerte.json"
@@ -187,7 +187,7 @@ class ErpHandoverController:
             product_reference=position.product_reference,
             source=position.source,
             closing=position.closing,
-            description=position.description,
+            description=without_title_gap(position.description),
             details=position.details,
             quantity=position.quantity,
             unit=position.unit,

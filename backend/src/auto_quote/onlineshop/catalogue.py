@@ -47,7 +47,7 @@ def describe(article: ShopArticle, text: ArticleText) -> str:
     if text.packaging:
         lines.append(f"Verpackung: {text.packaging}")
     title = text.title or text.name or article.sku
-    return "\n".join([title, "", *lines]) if lines else title
+    return "\n".join([title, *lines])
 
 
 def _spec(article: ShopArticle, text: ArticleText, source_file: str) -> dict[str, str]:

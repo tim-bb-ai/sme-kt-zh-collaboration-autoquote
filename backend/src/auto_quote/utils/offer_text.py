@@ -4,9 +4,11 @@ from collections.abc import Iterable
 from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
 
 
-# Article texts of a quote in the structure and spelling of bb's quote guide (chapter on the RPA article texts): title, blank line, one
-# «Label: value» line per attribute in a fixed order, colours, sizes and packaging written the same way for every source. Catalogue,
-# shop and supplier texts go through offer_text when they become the text of a quote position, so all of them read alike.
+# Article texts of a quote in the structure and spelling of bb's quote guide (chapter on the RPA article texts): title, then directly
+# (Tim, 08.12.2026: no blank line after the title) one «Label: value» line per attribute in a fixed order, colours, sizes and packaging
+# written the same way for every source. Catalogue, shop and supplier texts go through offer_text when they become the text of a quote
+# position, so all of them read alike. Colours, material, details, packaging and finishing are mandatory; the quote view reports a
+# position whose text lacks one of them.
 
 COLOURS_LABEL = "Farben"
 MATERIAL_LABEL = "Material"
@@ -91,15 +93,26 @@ MADE_IN_SWITZERLAND = "Made in Switzerland"
 
 # The text of a quote position in the guide's structure. The title stays as it is; the attribute lines get the guide's labels, spelling
 # and order, empty ones are left out. A text with lines other than «Label: value» (e.g. the contents of a gift set) keeps its order.
-# Applying it twice changes nothing.
+# Blank lines go, also the one older texts have after the title. Applying it twice changes nothing.
 def offer_text(text: str) -> str:
+    lines = text.strip().splitlines()
+    if len(lines) < 2:
+        return text
+    body = [formatted for line in lines[1:] for formatted in _format_line(line.strip())]
+    if all(_LABEL_LINE.match(line) for line in body):
+        body.sort(key=_rank)
+    return "\n".join([lines[0].rstrip(), *body])
+
+
+# A text without the blank line that texts made before 08.12.2026 have after the title; the PDF and the ERP print them like new ones.
+def without_title_gap(text: str) -> str:
     lines = text.splitlines()
     if len(lines) < 3 or lines[1].strip():
         return text
-    body = [formatted for line in lines[2:] for formatted in _format_line(line.strip())]
-    if all(_LABEL_LINE.match(line) for line in body):
-        body.sort(key=_rank)
-    return "\n".join([lines[0].rstrip(), "", *body]) if body else lines[0].rstrip()
+    body = lines[1:]
+    while body and not body[0].strip():
+        body = body[1:]
+    return "\n".join([lines[0], *body])
 
 
 # A product attribute the request chooses (e.g. «Minenfarbe: Schwarz» in the details) belongs to the article text, before the packaging
@@ -118,9 +131,8 @@ def with_chosen_attributes(description: str, details: str, labels: Iterable[str]
     if not chosen:
         return description, details
     lines = description.splitlines() or [""]
-    rest = lines[2:] if len(lines) > 1 and not lines[1].strip() else lines[1:]
-    body = [line for line in rest if line.split(":", 1)[0].strip().casefold() not in chosen]
-    text = offer_text("\n".join([lines[0], "", *body, *chosen.values()]))
+    body = [line for line in lines[1:] if line.strip() and line.split(":", 1)[0].strip().casefold() not in chosen]
+    text = offer_text("\n".join([lines[0], *body, *chosen.values()]))
     return text, "\n".join(kept).strip()
 
 
@@ -179,7 +191,7 @@ def printed_lines(lines: list[QuoteLine]) -> list[QuoteLine]:
             continue
         main = line if line.product_reference and line.type == QuoteLineType.PRODUCT else None
         previous = main
-        printed.append(line)
+        printed.append(line.model_copy(update={"description": without_title_gap(line.description)}))
     return printed
 
 

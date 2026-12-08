@@ -33,8 +33,9 @@ const FIELDS: { key: keyof DraftCustomer; wide?: boolean }[] = [
 ];
 
 // The header fields of the enventa offer and the list each is picked from (Tim, 01.12.2026; bb's Anleitung Angebote, Kopfdaten).
-// VK and ABW offer only the people of bb's areas Sales and Order Processing, found also by their short sign (Tim, 02.12.2026). Status
-// and Lieferung take only enventa's choices (Tim, 07.12.2026).
+// VK and ABW offer only the people of bb's areas Sales and Order Processing, found also by their short sign (Tim, 02.12.2026).
+// Lieferung takes only enventa's choices (Tim, 07.12.2026). The status of the offer is not shown: it is set by itself (the default of
+// the header options) and changes later in enventa (Tim, 08.12.2026).
 const HEADER_FIELDS: {
     key: keyof DraftHeader;
     options: (options: ErpHeaderOptions) => string[];
@@ -47,7 +48,6 @@ const HEADER_FIELDS: {
     { key: "payment_terms", options: (options) => options.payment_terms, wide: true },
     { key: "sales_rep", options: (options) => options.sales_reps, staff: true },
     { key: "handler", options: (options) => options.handlers, staff: true },
-    { key: "status", options: (options) => options.statuses, fixed: true },
     { key: "delivery_terms", options: (options) => options.delivery_terms, fixed: true },
 ];
 

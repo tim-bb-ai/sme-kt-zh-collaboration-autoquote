@@ -55,6 +55,7 @@ export const TotalBar: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ wor
                 <div className="text-xs text-white/70">{t("offer.total.margin")}</div>
                 <MarginField
                     percent={margin}
+                    isLoss={earnings < 0}
                     isDisabled={margin === null || shown.isDemo}
                     onCommit={(percent) => void setMargin(percent)}
                     className="mt-0.5 w-28"

@@ -2,6 +2,8 @@ import { ApiClient } from "@/services/api";
 
 export interface QuoteConfigurationInput {
     extra_margin_percentage: number;
+    // Margen-Obergrenze in percent for articles entered new (URL, supplier offer); null: no limit.
+    max_margin_percentage: number | null;
     business_rules: string;
 }
 
