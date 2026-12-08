@@ -169,6 +169,8 @@ class PkonfigArticles(BaseModel):
     # keeps the supplier's article number.
     finishing_rules: list[ArticleWordRule] = []
     finishing_article: str = ""
+    # The ERP article of a shop article's print that costs nothing per piece (included in the article price); empty: as above.
+    finishing_included_article: str = ""
     transport_article: str = ""
     # The ERP article of a supplier article's costs per carton (e.g. labels per carton), as packing work (Tim, 07.12.2026). Empty: the
     # row keeps the supplier's article number.

@@ -196,11 +196,10 @@ class QuoteCalculationController:
                     changes["note"] = f"{ABOVE_STEPS_NOTE}; {row.note}".strip("; ")
             elif row.reference.endswith(HANDLING_SUFFIX) and settings.handling_article:
                 changes = {"reference": settings.handling_article}
-            elif row.reference.endswith(FINISHING_SUFFIX):
-                # The finishing of a supplier article by its kind (engraving, embroidery ...), else the general finishing article.
-                text = row.label.casefold()
-                rule = next((rule for rule in settings.finishing_rules if any(word.casefold() in text for word in rule.words)), None)
-                article = rule.article if rule is not None else settings.finishing_article
+            elif row.reference.endswith(FINISHING_SUFFIX) or (row.group == ComponentGroup.FINISHING and self._is_shop_technique(row)):
+                # The finishing of a supplier or shop article by its kind (engraving, embroidery ...), else the general finishing
+                # article; a shop print the article price includes (nothing per piece) the general «included» one (Tim, 08.12.2026).
+                article = self._finishing_article(row, settings)
                 changes = {"reference": article} if article else {}
             elif row.reference.endswith(TRANSPORT_SUFFIX) and settings.transport_article:
                 changes = {"reference": settings.transport_article}
@@ -208,6 +207,17 @@ class QuoteCalculationController:
                 changes = {"reference": settings.carton_article}
             mapped.append(row.model_copy(update=changes) if changes else row)
         return mapped
+
+    def _finishing_article(self, row: CalculatedComponent, settings: PkonfigArticles) -> str:
+        if settings.finishing_included_article and not row.reference.endswith(FINISHING_SUFFIX):
+            if not row.cost_price_per_unit and not row.gross_price_per_unit:
+                return settings.finishing_included_article
+        text = row.label.casefold()
+        rule = next((rule for rule in settings.finishing_rules if any(word.casefold() in text for word in rule.words)), None)
+        return rule.article if rule is not None else settings.finishing_article
+
+    def _is_shop_technique(self, row: CalculatedComponent) -> bool:
+        return self.onlineshop_controller is not None and row.reference in self.onlineshop_controller.get_index().techniques
 
     # The rule (row of ERP articles) of a one-off cost: by the technique's kind and colours, as costs per colour and per motif (full
     # colour) are different ERP articles (Tim, 03.12.2026), and by the row's text.
