@@ -457,7 +457,7 @@ interface OfferPaneProps extends SupplierPaneProps {
     mails: ReceivedMail[];
 }
 
-// Source «Lieferantenofferte»: an attachment of the run's mails or another file (PDF, Excel, Word or a picture).
+// Source «Lieferantenofferte»: an attachment of the run's mails or another file (PDF, Excel, Word, a picture or the supplier's mail).
 const OfferPane: FunctionComponent<OfferPaneProps> = ({ extractionId, mails, supplierNumber, onSupplierNumberChange, onPick }) => {
     const { t } = useTranslation();
     const attachments = mails.flatMap((mail) => mail.attachments.filter((attachment) => !attachment.inline));
@@ -496,7 +496,7 @@ const OfferPane: FunctionComponent<OfferPaneProps> = ({ extractionId, mails, sup
                     <input
                         ref={fileInput}
                         type="file"
-                        accept=".pdf,.xlsx,.xls,.csv,.docx,.txt,image/*"
+                        accept=".pdf,.xlsx,.xls,.csv,.docx,.txt,.msg,.eml,image/*"
                         hidden
                         onChange={(event) => {
                             const chosen = event.target.files?.[0];
@@ -647,23 +647,32 @@ const SupplierArticleCard: FunctionComponent<{ article: SupplierArticleData; onP
                     <span className="text-[0.65rem] tracking-[0.06em] text-muted-foreground uppercase">{t("offer.source.costs")}</span>
                     <ul className="flex flex-col gap-0.5 text-xs">
                         {article.costs.map((cost, index) => (
-                            <li key={index} className="tabular-nums">
+                            <li key={index} className={cn("tabular-nums", !cost.counted && "text-muted-foreground")}>
                                 {cost.label}: {formatPurchase(cost.price)}{" "}
                                 {cost.per_carton ? t("offer.source.perCarton") : cost.per_piece ? t("offer.source.perPiece") : t("offer.source.once")}
                                 {cost.from_quantity > 0 && ` (${t("offer.source.fromQuantity", { quantity: formatQuantity(cost.from_quantity) })})`}
                                 {article.discount_percent > 0 && !cost.discountable && ` · ${t("offer.source.noDiscount")}`}
+                                {cost.optional && ` · ${t(cost.counted ? "offer.source.optionCounted" : "offer.source.optionNotCounted")}`}
+                                {cost.shared && ` · ${t(cost.counted ? "offer.source.sharedOnce" : "offer.source.sharedNotCounted")}`}
                             </li>
                         ))}
                     </ul>
                 </div>
             )}
-            {(article.min_quantity !== null || article.pieces_per_carton !== null || article.delivery_time !== "" || article.colours.length > 0) && (
+            {(article.min_quantity !== null ||
+                article.pieces_per_carton !== null ||
+                article.delivery_time !== "" ||
+                article.colours.length > 0 ||
+                article.food ||
+                article.customs_tariff !== "") && (
                 <div className="text-xs text-muted-foreground">
                     {[
                         article.colours.join(", "),
                         article.min_quantity !== null ? t("offer.source.minQuantity", { quantity: formatQuantity(article.min_quantity) }) : "",
                         article.pieces_per_carton !== null ? t("offer.source.piecesPerCarton", { quantity: formatQuantity(article.pieces_per_carton) }) : "",
                         article.delivery_time !== "" ? t("offer.source.delivery", { time: article.delivery_time }) : "",
+                        article.food ? t("offer.source.food") : "",
+                        article.customs_tariff !== "" ? t("offer.source.customsTariff", { tariff: article.customs_tariff }) : "",
                     ]
                         .filter((part) => part !== "")
                         .join(" · ")}

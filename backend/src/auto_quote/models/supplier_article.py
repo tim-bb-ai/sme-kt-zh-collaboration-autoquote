@@ -24,6 +24,13 @@ class SupplierCost(BaseModel):
     per_carton: bool = False
     # False when the offer excludes the cost from its reseller discount (e.g. freight «nicht rabattierbar»).
     discountable: bool = True
+    # The offer names the cost as an option, an alternative or a charge by the hour («optional», «bei Bedarf», «nach Absprache»).
+    optional: bool = False
+    # Whether the cost goes into the price: an option only when the customer's request asks for it.
+    counted: bool = True
+    # A one-off cost the offer names once for all its articles together (e.g. one setup line below two articles): it counts in the
+    # first of these articles only.
+    shared: bool = False
 
 
 class SupplierArticleData(BaseModel):
@@ -46,6 +53,10 @@ class SupplierArticleData(BaseModel):
     # Packing unit, for costs per carton.
     pieces_per_carton: float | None = None
     delivery_time: str = ""
+    # Food (sweets, snacks, drinks): the P-Konfig then gets the customs row, as for food from the online shop.
+    food: bool = False
+    # Customs tariff number when the offer gives it, e.g. «1234.5678».
+    customs_tariff: str = ""
     # What the model could not read or is unsure about, shown to the salesperson.
     notes: str = ""
     # Files it was read from (screenshots, offer), stored with the run.

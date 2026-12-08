@@ -117,6 +117,12 @@ export interface SupplierCost {
     per_carton: boolean;
     // false when the offer excludes the cost from its reseller discount (e.g. freight).
     discountable: boolean;
+    // The offer names the cost as an option, an alternative or a charge by the hour.
+    optional: boolean;
+    // Whether the cost goes into the price (options only when the customer asked for them).
+    counted: boolean;
+    // A one-off cost for all articles of the offer together: counted with the first of them only.
+    shared: boolean;
 }
 
 // An article read by the model from a supplier's page and screenshots or from a supplier's offer. Its prices are purchase prices (EK):
@@ -144,6 +150,9 @@ export interface SupplierArticleData {
     discount_percent: number;
     pieces_per_carton: number | null;
     delivery_time: string;
+    // Food: the P-Konfig then gets the customs row.
+    food: boolean;
+    customs_tariff: string;
     notes: string;
     source_files: string[];
 }

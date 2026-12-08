@@ -17,7 +17,8 @@ from auto_quote.controllers.supplier_directory import SupplierDirectory
 from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType
 from auto_quote.errors import NotFoundError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
-from auto_quote.mail.attachments import read_attachment_text, safe_file_name
+from auto_quote.mail.attachments import is_image, read_attachment_text, safe_file_name
+from auto_quote.mail.reader import MAIL_EXTENSIONS, MailReadError, read_mail
 from auto_quote.models.extraction import ExtractionDatabase
 from auto_quote.models.quote_calculation import (
     CARTON_SUFFIX,
@@ -65,7 +66,15 @@ READ_SYSTEM_PROMPT = (
     "setup, film, cliché, screen or digitising (per_piece false, from_quantity 0). Use the supplier's wording, in German. A cost per "
     "carton or box (e.g. labels per carton) has per_carton true and per_piece false; then give pieces_per_carton from the packing unit. "
     "discountable false when the offer excludes the cost from its discount (e.g. «nicht rabattierbar»). Freight «auf Anfrage» is no "
-    "cost: say so in notes.\n"
+    "cost: say so in notes. Freight or shipping per piece or per 1000 pieces is a cost per piece; give its label as written (e.g. "
+    "«Transportkosten»).\n"
+    "- optional true for a cost the offer names as an option or alternative («optional», «wahlweise», «alternativ», «bei Bedarf», "
+    "«nach Absprache», «auf Wunsch»), for samples and for charges by time (per hour, per quarter hour). counted: true for every cost "
+    "that is not optional; for an optional cost true only when the customer's request (given below the offer) asks for it, and of "
+    "alternatives (e.g. two kinds of bag) only the one that fits the request best. shared true for a one-off cost the offer names "
+    "once for several articles together (one setup line below all articles) instead of per article; give it with each article.\n"
+    "- food true for food and drinks (sweets, chocolate, snacks, bars, drinks). customs_tariff: the customs tariff number when the "
+    "offer gives one (e.g. «Zolltarifnummer 1234 5678» is «1234.5678»), else empty.\n"
     "- discount_percent: a reseller discount the offer grants on its prices (e.g. «Wiederverkäuferrabatt 20 %» is 20), else 0. Keep "
     "all prices as shown, before the discount.\n"
     "- name: a short German article title without the brand's marketing words. description_lines: German, one attribute per line "
@@ -87,6 +96,9 @@ def _article_schema() -> dict:
             "from_quantity": {"type": "number"},
             "per_carton": {"type": "boolean"},
             "discountable": {"type": "boolean"},
+            "optional": {"type": "boolean"},
+            "counted": {"type": "boolean"},
+            "shared": {"type": "boolean"},
         }
     )
     article = build_strict_object(
@@ -103,6 +115,8 @@ def _article_schema() -> dict:
             "discount_percent": {"type": "number"},
             "pieces_per_carton": {"type": ["number", "null"]},
             "delivery_time": {"type": "string"},
+            "food": {"type": "boolean"},
+            "customs_tariff": {"type": "string"},
             "notes": {"type": "string"},
         }
     )
@@ -179,6 +193,13 @@ class SupplierArticleController:
         supplier = article.supplier_name or article.supplier_number or "Lieferant"
         discount = f" − {article.discount_percent:g} % Rabatt" if article.discount_percent else ""
         note = f"{source_label}: {supplier}, EK {currency}{discount}{rate_text} × LF {factor:g}{provisional}"
+        left_out = [cost for cost in article.costs if not cost.counted and cost.label.strip()]
+        options = list(dict.fromkeys(cost.label.strip() for cost in left_out if not cost.shared))
+        shared = list(dict.fromkeys(cost.label.strip() for cost in left_out if cost.shared))
+        if options:
+            note += f". Nicht eingerechnet (Option): {', '.join(options)}"
+        if shared:
+            note += f". Schon beim ersten Artikel der Offerte eingerechnet: {', '.join(shared)}"
         return SupplierPrice(price, components, note)
 
     def _components(
@@ -214,8 +235,10 @@ class SupplierArticleController:
 
         tier = _reached(article.price_tiers, quantity)
         components = [_priced(ARTICLE_POSITION, article.name or "Artikel", ComponentGroup.ARTICLE, tier.price, article.discount_percent)]
+        # Options the customer did not ask for and shared costs counted with another article stay out of the price.
+        costs = [cost for cost in article.costs if cost.counted]
         per_piece: dict[str, list[SupplierCost]] = {}
-        for cost in article.costs:
+        for cost in costs:
             if cost.per_piece and not cost.per_carton:
                 per_piece.setdefault(cost.label.strip() or "Veredelung", []).append(cost)
         position = ARTICLE_POSITION
@@ -223,8 +246,14 @@ class SupplierArticleController:
             reached = _reached([SupplierPriceTier(from_quantity=cost.from_quantity, price=cost.price) for cost in tiers], quantity)
             discount = article.discount_percent if all(cost.discountable for cost in tiers) else 0.0
             position += 10
+            if _is_transport(label):
+                # Freight per piece is transport, a flat row for the whole quantity as the P-Konfig's «Transport vom Lieferanten».
+                amount = reached.price * quantity
+                text = f"{label} ({quantity:g} × {reached.price:g})"
+                components.append(_priced(position, text, ComponentGroup.TRANSPORT, amount, discount, flat=True, suffix=TRANSPORT_SUFFIX))
+                continue
             components.append(_priced(position, label, ComponentGroup.FINISHING, reached.price, discount, suffix=FINISHING_SUFFIX))
-        for cost in article.costs:
+        for cost in costs:
             if cost.per_piece and not cost.per_carton:
                 continue
             label = cost.label.strip() or "Einmalkosten"
@@ -251,7 +280,7 @@ class SupplierArticleController:
     async def read_from_url(
         self, extraction_id: str, url: str, supplier_number: str, images: list[UploadedFile]
     ) -> SupplierArticleReadResult:
-        await self.extraction_database.get_extraction_by_id(extraction_id)
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         warnings: list[str] = []
         page_text, page_warning = await asyncio.to_thread(_page_text, url.strip()) if url.strip() else ("", None)
         if page_warning:
@@ -265,7 +294,7 @@ class SupplierArticleController:
         stored = [self._store(extraction_id, image) for image in pictures]
         content = f"Product page: {url.strip() or '(none)'}\n\n<page>\n{page_text or '(not readable)'}\n</page>\n\n"
         content += f"{len(pictures)} screenshot(s) of the prices follow." if pictures else "No screenshots."
-        content += self._currency_hint(supplier_number)
+        content += self._currency_hint(supplier_number) + _request_hint(extraction.message)
         message = LLMMessage(role=LLMRole.USER, content=content, images=[_data_url(image) for image in pictures])
         articles = await self._ask_model(message)
         for article in articles:
@@ -281,8 +310,8 @@ class SupplierArticleController:
     async def read_from_offer(
         self, extraction_id: str, supplier_number: str, attachment_id: str | None, upload: UploadedFile | None
     ) -> SupplierArticleReadResult:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         if upload is not None:
-            await self.extraction_database.get_extraction_by_id(extraction_id)
             file = upload
             stored = [self._store(extraction_id, upload)]
         elif attachment_id:
@@ -291,11 +320,15 @@ class SupplierArticleController:
         else:
             return SupplierArticleReadResult(articles=[], warnings=["Keine Datei gewählt"])
         warnings: list[str] = []
-        hint = self._currency_hint(supplier_number)
+        hint = self._currency_hint(supplier_number) + _request_hint(extraction.message)
         if _image_type(file) is not None:
             message = LLMMessage(role=LLMRole.USER, content=f"A supplier's offer as a picture follows.{hint}", images=[_data_url(file)])
         else:
-            text = await asyncio.to_thread(read_attachment_text, file.file_name, file.data, self.document_readers)
+            # The supplier's mail itself (.msg from Outlook or .eml): its text and the text of its attachments (Tim, 07.12.2026).
+            if PurePath(file.file_name).suffix.lower() in MAIL_EXTENSIONS:
+                text = await asyncio.to_thread(self._mail_text, file)
+            else:
+                text = await asyncio.to_thread(read_attachment_text, file.file_name, file.data, self.document_readers)
             if not text:
                 return SupplierArticleReadResult(articles=[], warnings=[f"«{file.file_name}» ist nicht lesbar (kein Text gefunden)"])
             if len(text) > MAX_OFFER_CHARS:
@@ -307,10 +340,27 @@ class SupplierArticleController:
         for article in articles:
             article.supplier_number = supplier_number.strip()
             article.source_files = stored
+        _count_shared_once(articles)
         warnings += self._check_supplier(supplier_number, articles)
         if not articles:
             warnings.append("Kein Artikel erkannt")
         return SupplierArticleReadResult(articles=articles, warnings=warnings)
+
+    # The text of a supplier's mail and of its attachments, each under its file name; signature pictures are left out.
+    def _mail_text(self, file: UploadedFile) -> str:
+        try:
+            mail = read_mail(file.file_name, file.data)
+        except MailReadError as e:
+            logger.info(f"Supplier mail {file.file_name} not readable: {e}")
+            return ""
+        parts = [f"Mail «{mail.subject}» from {mail.sender_name or mail.sender_email}:\n{mail.body.strip()}"]
+        for attachment in mail.attachments:
+            if attachment.inline or is_image(attachment.file_name):
+                continue
+            text = read_attachment_text(attachment.file_name, attachment.data, self.document_readers)
+            if text:
+                parts.append(f"Attachment «{attachment.file_name}»:\n{text.strip()}")
+        return "\n\n".join(parts)
 
     # The currency bb buys in from the supplier, as a hint for the model when the document does not say it clearly.
     def _currency_hint(self, supplier_number: str) -> str:
@@ -374,11 +424,39 @@ class SupplierArticleController:
 
 
 TRANSPORT_WORDS = ("fracht", "transport", "versand", "porto", "lieferkosten", "shipping", "freight", "delivery")
+# Work on cartons and labels is packing, also for the shipping carton («Etiketten Versandkarton»).
+PACKING_WORDS = ("karton", "etikett", "label", "carton")
 
 
 def _is_transport(label: str) -> bool:
     text = label.casefold()
-    return any(word in text for word in TRANSPORT_WORDS)
+    return any(word in text for word in TRANSPORT_WORDS) and not any(word in text for word in PACKING_WORDS)
+
+
+MAX_REQUEST_CHARS = 4_000
+
+
+# The customer's request, so the model can tell which options of the offer the customer asked for.
+def _request_hint(message: str) -> str:
+    text = (message or "").strip()
+    if not text:
+        return ""
+    return f"\n\nThe customer's request:\n<request>\n{text[:MAX_REQUEST_CHARS]}\n</request>"
+
+
+# A one-off cost the offer names once for several articles (the same label and price on each) counts in the first article only;
+# on the others it stays visible as «not counted».
+def _count_shared_once(articles: list[SupplierArticleData]) -> None:
+    seen: set[tuple[str, float]] = set()
+    for article in articles:
+        for cost in article.costs:
+            if not cost.shared or cost.per_piece or not cost.counted:
+                continue
+            key = (cost.label.strip().casefold(), round(cost.price, 4))
+            if key in seen:
+                cost.counted = False
+            else:
+                seen.add(key)
 
 
 def _reached(tiers: list[SupplierPriceTier], quantity: float) -> SupplierPriceTier:

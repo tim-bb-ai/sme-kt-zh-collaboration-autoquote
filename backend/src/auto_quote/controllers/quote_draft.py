@@ -1,3 +1,4 @@
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -68,6 +69,13 @@ QUESTION_FIELD_KEYS = ("fragen", "questions")
 MAX_SUGGESTIONS = 3
 REVIEW_MISSING_PRODUCT = "Kein Shopartikel gefunden für «{description}»"
 REVIEW_CUSTOMER_QUESTION = "{question}"
+REVIEW_EMPTY_LINE = "Leere Zeile «{description}» ohne Artikel und ohne Preis weggelassen; bitte prüfen, ob sie in die Offerte gehört"
+# Free lines the model sometimes makes from a rule or a word of the request instead of an article: an article number alone
+# (e.g. «123_ABC_000») or customs, which the calculation adds itself.
+_REFERENCE_ONLY = re.compile(r"^\d{3,}_\w+$")
+CUSTOMS_WORDS = ("zoll", "verzollung", "einfuhr")
+# Short is a name, not a described service («Zoll und Einfuhrabgaben», «Verzollung»).
+MAX_EMPTY_LINE_CHARS = 40
 SALUTATION_FORMAT = "Guten Tag {title} {last_name}"
 # Changing one of these prices the position again.
 PRICE_FIELDS = {
@@ -516,9 +524,16 @@ class QuoteDraftController:
         ]
         if quote is None:
             return QuoteDraft(customer=from_request, review_items=review_items)
+        empty = [line for line in quote.lines if _is_empty_line(line)]
         review_items = [
             *[ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=question) for question in quote.questions_for_sales],
             *[await self._missing_product_item(product.description, product.quantity) for product in quote.missing_products],
+            *[
+                ReviewItem(
+                    id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=REVIEW_EMPTY_LINE.format(description=line.description)
+                )
+                for line in empty
+            ],
             *review_items,
         ]
         customer = _customer_from_quote(quote)
@@ -532,7 +547,7 @@ class QuoteDraftController:
             scope_of_work=quote.scope_of_work,
             terms=quote.terms,
             language=quote.language,
-            positions=[await self._position_from_line(line, _first(values, SIZE_FIELD_KEYS)) for line in quote.lines],
+            positions=[await self._position_from_line(line, _first(values, SIZE_FIELD_KEYS)) for line in quote.lines if line not in empty],
         )
 
     async def _missing_product_item(self, description: str, quantity: float) -> ReviewItem:
@@ -712,6 +727,16 @@ class QuoteDraftController:
 
     def _is_closing_reference(self, reference: str | None) -> bool:
         return any((reference or "").startswith(prefix) for prefix in self.closing_line_prefixes)
+
+
+# A free line without article and price that names only an article number or a cost word: it is left out of the draft and shown to
+# sales as a question (test case 08.12.2026: two empty lines from one mail).
+def _is_empty_line(line: QuoteLine) -> bool:
+    if line.type != QuoteLineType.EXTRA or line.product_reference or line.unit_price:
+        return False
+    text = line.description.strip()
+    customs = len(text) <= MAX_EMPTY_LINE_CHARS and any(word in text.casefold() for word in CUSTOMS_WORDS)
+    return bool(_REFERENCE_ONLY.match(text)) or customs
 
 
 def _is_colour_line(line: str) -> bool:

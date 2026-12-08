@@ -132,7 +132,7 @@ class QuoteCalculationController:
     ) -> LineCalculation:
         settings = self._pkonfig_articles()
         rows = self._erp_references(list(components), line.quantity, settings) or _own_row(line)
-        rows += self._automatic_rows(line, rows, settings)
+        rows += self._automatic_rows(line, rows, settings, position)
         rows = self.extensions.adjust_rows(PositionContext(line=line, position=position), rows)
         rows = apply_component_edits(rows, edits, line.quantity)
         if without_ancillary:
@@ -142,12 +142,18 @@ class QuoteCalculationController:
             cost_complete = False
         return line_calculation(line, rows, note, cost_complete)
 
-    def _automatic_rows(self, line: QuoteLine, rows: list[CalculatedComponent], settings: PkonfigArticles) -> list[CalculatedComponent]:
+    def _automatic_rows(
+        self, line: QuoteLine, rows: list[CalculatedComponent], settings: PkonfigArticles, position: DraftPosition | None = None
+    ) -> list[CalculatedComponent]:
         wanted = [article for article in settings.articles if article.automatic != PkonfigAutomatic.NEVER]
         if not wanted:
             return []
         reference = (line.product_reference or "").strip()
-        is_food = any(article.automatic == PkonfigAutomatic.FOOD for article in wanted) and self._is_food(reference, settings)
+        # Food from the online shop by its category; food from a supplier's offer or page as the model read it.
+        supplier_food = position is not None and position.supplier_article is not None and position.supplier_article.food
+        is_food = any(article.automatic == PkonfigAutomatic.FOOD for article in wanted) and (
+            supplier_food or self._is_food(reference, settings)
+        )
         present = {row.reference.removesuffix("_P") for row in rows}
         added = []
         for index, article in enumerate(wanted):
