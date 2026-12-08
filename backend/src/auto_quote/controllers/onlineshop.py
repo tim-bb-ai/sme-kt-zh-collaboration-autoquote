@@ -35,7 +35,17 @@ PRODUCT_EXPORT_PATTERN = "export_RPA_Produkt_Export*.json"
 TECHNIQUES_PATTERN = "Drucktechniken*.csv"
 FINISHING_SEPARATOR = "+"
 FINISHING_TEXT_PREFIX = "Veredelung: "
+_FINISHING_PART = re.compile(r"veredelung\s*\d*\s*:", re.IGNORECASE)
 _ARTICLE_NUMBER = re.compile(r"[^0-9a-z]")
+# Supplier article numbers in a text («Art.-Nr. AB1234-05», «1234.5678.00»): words without spaces and brackets; compared without
+# separators, with at least one digit and five characters, so a postcode, a quantity or a size does not count.
+_NUMBER_TOKEN = re.compile(r"[^\s,;()\[\]«»\"'<>|/]+")
+# The order number of a variant up to its colour or size: «AB1234-05», «1234.5678 Herren Hose ... - Grün / 114» -> «1234.5678».
+_ORDER_NUMBER_END = re.compile(r"\s+/\s+|\s+-\s+|:\s|\s")
+_SUPPLIER_PREFIX = re.compile(r"^\d+_")
+MIN_NUMBER_KEY_LENGTH = 5
+MAX_NUMBERED_ARTICLES = 5
+SUPPLIER_NUMBER_REASON = "Lieferanten-Artikelnummer"
 _WORD = re.compile(r"[\wäöüÄÖÜ]+")
 _SIZE_LINE = re.compile(r"grösse:\s*((?:(?!grösse:)[^\n])+)", re.IGNORECASE)
 _SIZE_PART = re.compile(r"(?:^|,)\s*(?:\d+\s*[x×]\s*)?([0-9A-Za-z]{1,5})\s*(?=,|$)")
@@ -75,6 +85,8 @@ class OnlineshopController:
         self._index: ShopIndex | None = None
         self._index_mtime: float | None = None
         self._covered: set[str] = set()
+        # Supplier article numbers (without separators) -> (shop article, variant or "" for the article number alone).
+        self._numbers: dict[str, list[tuple[str, str]]] = {}
         self._live: LiveShopPrices | None = None
         self._search: ShopSearch | None = None
         self._supplier_name_index: ShopIndex | None = None
@@ -133,11 +145,22 @@ class OnlineshopController:
             self._index = ShopIndex.model_validate_json(self.data_file.read_bytes())
             self._index_mtime = mtime
             self._covered = {key for article in self._index.articles.values() if (key := _supplier_article_key(article.supplier_id))}
+            self._numbers = _supplier_numbers(self._index)
         return self._index
 
     # Search by words for the salesperson and for alternatives; the words are built once per shop index (about a second).
     async def search(self, query: str, quantity: float, limit: int, exclude: set[str] | None = None) -> list[ShopSearchResult]:
-        return (await self._get_search()).search(query, quantity, limit, exclude)
+        search = await self._get_search()
+        # Articles the query names by their supplier article number come first.
+        numbered = [reference for reference, _ in self.articles_by_supplier_number(query) if not exclude or reference not in exclude]
+        found = [
+            result.model_copy(update={"reason": SUPPLIER_NUMBER_REASON})
+            for reference in numbered
+            for result in search.search(reference, quantity, 1)
+        ][:limit]
+        if len(found) == limit:
+            return found
+        return found + search.search(query, quantity, limit - len(found), {*(exclude or set()), *numbered})
 
     async def similar(self, product_reference: str, quantity: float, limit: int) -> list[ShopSearchResult]:
         return (await self._get_search()).similar(product_reference.strip(), quantity, limit)
@@ -195,6 +218,37 @@ class OnlineshopController:
     def article_options(self, product_reference: str) -> ShopArticleOptions | None:
         article = self.find_article(product_reference)
         return article_options(article, self.get_index()) if article is not None else None
+
+    # Shop articles whose supplier article number the text names («AB1234-05» or «AB1234»), in the order of the text: the article
+    # is in the shop although the request does not use its shop name (Tim's test 08.12.2026: a mug named by its supplier number was
+    # quoted as an article to be bought in). Each with the variant the number names, "" for the article number alone.
+    def articles_by_supplier_number(self, text: str) -> list[tuple[str, str]]:
+        self.get_index()
+        found: dict[str, str] = {}
+        for token in _NUMBER_TOKEN.findall(text):
+            for article, variant in self._numbers.get(_number_key(token), []):
+                if variant or article not in found:
+                    found[article] = found.get(article) or variant
+        return list(found.items())[:MAX_NUMBERED_ARTICLES]
+
+    # The colour of the variant whose supplier article number the text names, "" if it names none of this article.
+    def numbered_colour(self, product_reference: str, text: str) -> str:
+        article = self.find_article(product_reference)
+        variant_sku = dict(self.articles_by_supplier_number(text)).get(product_reference.strip(), "") if article is not None else ""
+        variant = next((variant for variant in article.variants if variant.sku == variant_sku), None) if article is not None else None
+        return variant.colour if variant is not None else ""
+
+    # The supplier article numbers of the variants the text names, with their colour, for the quote prompt: «AB1234-05 (Grau)».
+    def named_supplier_numbers(self, product_reference: str, text: str) -> str:
+        article = self.find_article(product_reference)
+        variant_sku = dict(self.articles_by_supplier_number(text)).get(product_reference.strip()) if article is not None else None
+        if article is None or variant_sku is None:
+            return ""
+        if not variant_sku:
+            return _SUPPLIER_PREFIX.sub("", article.supplier_id)
+        variant = next(variant for variant in article.variants if variant.sku == variant_sku)
+        number = _variant_numbers(variant)[0]
+        return f"{number} ({variant.colour})" if variant.colour else number
 
     # The article colour a text names for a shop article (one of its variant colours), "" if it names none.
     def named_colour(self, product_reference: str, text: str) -> str:
@@ -264,8 +318,9 @@ class OnlineshopController:
         variant = _choose_variant(article, details)
         config = self.get_config()
         live = self._live_prices(config).get(article, variant, config.live_cache_minutes) if config.live_prices else None
+        codes = _technique_codes(finishing, finishing_sides)
         return price_configuration(
-            self.get_index(), config, article, variant, quantity, _technique_codes(finishing, finishing_sides), live=live
+            self.get_index(), config, article, variant, quantity, codes, live=live, position_texts=_finishing_texts(details, len(codes))
         )
 
     def _live_prices(self, config: ShopConfig) -> LiveShopPrices:
@@ -286,6 +341,13 @@ class OnlineshopController:
         temporary = self.data_file.with_suffix(".tmp")
         temporary.write_text(index.model_dump_json(), encoding="utf-8")
         temporary.replace(self.data_file)
+
+
+# The text of each finishing in the details («Veredelung: Siebdruck, Brust links ... / Veredelung: Siebdruck, auf Rücken ...»); when the
+# details do not have one part per finishing, each finishing gets the whole details.
+def _finishing_texts(details: str, count: int) -> list[str]:
+    parts = [part for part in _FINISHING_PART.split(details)[1:] if part.strip()]
+    return parts if len(parts) == count else [details] * count
 
 
 # "1238_tampondruck_r2_1" with 2 sides is the same technique on two positions; "a+b" are two positions with different techniques.
@@ -344,6 +406,33 @@ def _supplier_label(name: str) -> str:
 
 def _colour_phrase(colour: str) -> str:
     return " ".join(_WORD.findall(colour.casefold()))
+
+
+def _number_key(token: str) -> str:
+    key = _ARTICLE_NUMBER.sub("", token.casefold())
+    return key if len(key) >= MIN_NUMBER_KEY_LENGTH and any(character.isdigit() for character in key) else ""
+
+
+def _order_number_head(order_number: str) -> str:
+    return _ORDER_NUMBER_END.split(order_number.strip(), maxsplit=1)[0]
+
+
+# A variant's supplier article numbers: its own supplier number («AB1234-05») and the start of its order number, without the supplier.
+def _variant_numbers(variant: ShopVariant) -> list[str]:
+    numbers = [_SUPPLIER_PREFIX.sub("", variant.supplier_id), _order_number_head(variant.order_number)]
+    return [number for number in numbers if number] or [""]
+
+
+# The supplier article numbers of the shop: those of each variant and the article's supplier number, without the supplier.
+def _supplier_numbers(index: ShopIndex) -> dict[str, list[tuple[str, str]]]:
+    numbers: dict[str, list[tuple[str, str]]] = {}
+    for article in index.articles.values():
+        keys = [(_number_key(_SUPPLIER_PREFIX.sub("", article.supplier_id)), "")]
+        keys += [(_number_key(number), variant.sku) for variant in article.variants for number in _variant_numbers(variant)]
+        for key, variant in keys:
+            if key and (article.sku, variant) not in numbers.setdefault(key, []):
+                numbers[key].append((article.sku, variant))
+    return numbers
 
 
 # Supplier and article number compared without separators and trailing zeros: shop "1238_1_3703_00" and list "1238", "1.3703".

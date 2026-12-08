@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { FunctionComponent, ReactNode } from "react";
+import type { FunctionComponent, InputHTMLAttributes, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, ListPlus, LoaderCircle, RefreshCw, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { cn } from "cn";
@@ -43,7 +43,6 @@ const NAMED_FACTORS = [RATE_FACTOR, SUPPLIER_FACTOR, ARTICLE_FACTOR, IMPORT_QUOT
 const pkonfigArticle = (reference: string): string => (reference.endsWith("_P") ? reference : `${reference}_P`);
 const GROUP_ORDER: ComponentGroup[] = [ComponentGroups.ARTICLE, ComponentGroups.FINISHING, ComponentGroups.ANCILLARY, ComponentGroups.CUSTOMS, ComponentGroups.TRANSPORT];
 // Groups without values in Schritt 1: the table shows them with what will follow.
-const PENDING_GROUPS: ComponentGroup[] = [ComponentGroups.CUSTOMS, ComponentGroups.TRANSPORT];
 const BAR_HEADROOM = 1.12;
 const MIN_BAR_PERCENT = 0.8;
 const RATE_FORMAT = new Intl.NumberFormat("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -626,7 +625,6 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                             </div>
                                             <ComponentTable
                                                 calculation={calculation}
-                                                article={configuration.article}
                                                 context={rowContext}
                                                 costScale={cost !== null && shownCost !== null && cost > 0 ? shownCost / cost : 1}
                                                 onChange={changeRow}
@@ -811,7 +809,9 @@ const CostBars: FunctionComponent<CostBarsProps> = ({ calculation, cost, scale, 
     const sums = costByGroup(calculation);
     const bars: Bar[] = [];
     let start = 0;
-    GROUP_ORDER.forEach((group, index) => {
+    // Zoll only for a position with a customs row: food, where the P-Konfig brings it, or a row the salesperson added (Tim, 08.12.2026).
+    const shownGroups = GROUP_ORDER.filter((group) => group !== ComponentGroups.CUSTOMS || calculation.components.some((component) => component.group === ComponentGroups.CUSTOMS));
+    shownGroups.forEach((group, index) => {
         const value = sums[group] * scale;
         bars.push({
             key: group,
@@ -819,7 +819,7 @@ const CostBars: FunctionComponent<CostBarsProps> = ({ calculation, cost, scale, 
             start,
             value,
             text: index === 0 ? formatChf(value) : `${value > 0 ? "+" : ""}${formatChf(value)}`,
-            className: index === 0 ? "bg-bb-grau-dunkel" : PENDING_GROUPS.includes(group) && value === 0 ? "bg-bb-grau-hell" : "bg-bb-grau-dunkel/70",
+            className: index === 0 ? "bg-bb-grau-dunkel" : value === 0 ? "bg-bb-grau-hell" : "bg-bb-grau-dunkel/70",
         });
         start += value;
     });
@@ -873,6 +873,26 @@ const CostBars: FunctionComponent<CostBarsProps> = ({ calculation, cost, scale, 
 };
 
 const CELL_CLASS_NAME = "w-full min-w-0 rounded border border-transparent bg-transparent px-1 py-0.5 hover:border-input focus:border-ink focus:bg-white focus:outline-none";
+// A one-line cell is as wide as its text, so the table column cannot squeeze it and cut the value (a factor cut to one decimal, Tim 08.12.2026).
+// An invisible copy of the text sets the width; a width in «ch» was too narrow for capitals such as 12_AB1234-05. The copy itself
+// has no min-width, else the table may shrink it to that minimum.
+const LineInput: FunctionComponent<InputHTMLAttributes<HTMLInputElement> & { value: string; minChars: number }> = ({ value, minChars, className, ...props }) => (
+    <span className="inline-grid align-middle" style={{ minWidth: `${minChars}ch` }}>
+        {/* A field with a list gets room for the arrow Chrome draws for it. */}
+        <span aria-hidden className={cn("invisible col-start-1 row-start-1 border border-transparent px-1 py-0.5 whitespace-pre", props.list ? "pr-5" : "pr-1.5", className)}>
+            {value}
+        </span>
+        <input
+            {...props}
+            value={value}
+            size={1}
+            className={cn(
+                "col-start-1 row-start-1 w-full min-w-0 rounded border border-transparent bg-transparent px-1 py-0.5 hover:border-input focus:border-ink focus:bg-white focus:outline-none",
+                className,
+            )}
+        />
+    </span>
+);
 
 // "1.2345" for a typed value: up to maxDecimals, at least minDecimals, without thousands separators so it can be typed again.
 const inputText = (value: number, minDecimals: number, maxDecimals: number): string =>
@@ -910,12 +930,12 @@ const NumberCell: FunctionComponent<{
         }
     };
     return (
-        <input
+        <LineInput
             inputMode="decimal"
             value={text}
+            minChars={3}
             title={title}
             readOnly={isReadOnly}
-            size={Math.max(text.length, 4)}
             onChange={(event) => setText(event.target.value)}
             onBlur={commit}
             onKeyDown={(event) => {
@@ -925,7 +945,7 @@ const NumberCell: FunctionComponent<{
                     setText(shown);
                 }
             }}
-            className={cn(CELL_CLASS_NAME, "text-right tabular-nums", className)}
+            className={cn("text-right tabular-nums", className)}
         />
     );
 };
@@ -953,10 +973,10 @@ const TextCell: FunctionComponent<{ value: string; onCommit: (value: string) => 
         );
     }
     return (
-        <input
+        <LineInput
             value={text}
+            minChars={4}
             list={list}
-            size={Math.max(text.length, 4)}
             onChange={(event) => setText(event.target.value)}
             onBlur={commit}
             onKeyDown={(event) => {
@@ -966,14 +986,13 @@ const TextCell: FunctionComponent<{ value: string; onCommit: (value: string) => 
                     setText(value);
                 }
             }}
-            className={cn(CELL_CLASS_NAME, className)}
+            className={className}
         />
     );
 };
 
 interface ComponentTableProps {
     calculation: LineCalculation;
-    article: ShopArticleInfo | null;
     context: RowContext;
     // Factor on the EK shown (1 outside the Vorzeigemodus): EK and Einstand go up by it and the LF down, so EK × Kurs × LF still
     // gives the VP brutto while the margin shown is the made-up one.
@@ -982,14 +1001,15 @@ interface ComponentTableProps {
     onDrop: (key: string) => void;
 }
 
-const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, article, context, costScale, onChange, onDrop }) => {
+const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, context, costScale, onChange, onDrop }) => {
     const { t } = useTranslation();
     const isDemo = useDemoMode();
     const listId = useId();
     const components = [...calculation.components].sort(
         (first, second) => GROUP_ORDER.indexOf(first.group) - GROUP_ORDER.indexOf(second.group) || first.position - second.position,
     );
-    const pending = PENDING_GROUPS.filter((group) => !components.some((component) => component.group === group));
+    // No «folgt» rows for Zoll or Transport: transport is part of every article position, closing lines have none, and customs
+    // only food (Tim, 08.12.2026).
     // The columns of the P-Konfig in enventa (Tim, 01.12.2026): Pos in steps of 10; Artikel is the enventa number with «_P» (only in the
     // P-Konfig); a flat row (Pauschal) has the EK for all pieces, so EK and VP brutto are totals and VP netto is per piece; VP brutto =
     // EK × Kurs × LF × AF × IQ; Menge mostly 1; AF (Artikelfaktor) and IQ (Importquote) come from the shop export; VK fix keeps the price.
@@ -1178,28 +1198,6 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, a
                             </tr>
                         );
                     })}
-                    {pending.map((group) => (
-                        <tr key={group} className="border-b border-border text-muted-foreground">
-                            <td className="px-2 py-2 font-semibold whitespace-nowrap text-ink">{t(`offer.configurator.groups.${group}`)}</td>
-                            <td className="px-2 py-2" colSpan={10}>
-                                {group === ComponentGroups.CUSTOMS
-                                    ? [
-                                          article !== null && article.customs_tariff !== "" ? t("offer.configurator.customsLine", { tariff: article.customs_tariff }) : "",
-                                          article !== null && article.origin !== "" ? t("offer.configurator.originLine", { origin: article.origin }) : "",
-                                          t("offer.configurator.pendingCustoms"),
-                                      ]
-                                          .filter((part) => part !== "")
-                                          .join(" · ")
-                                    : t("offer.configurator.pendingTransport")}
-                            </td>
-                            <td className="px-2 py-2 text-right">{formatChf(0)}</td>
-                            <td className="px-2 py-2 text-right" colSpan={5}>
-                                –
-                            </td>
-                            <td className="px-2 py-2">{t("offer.configurator.pending")}</td>
-                            <td />
-                        </tr>
-                    ))}
                     <tr className="bg-[#fafafa] font-semibold">
                         <td className="px-2 py-2" colSpan={11}>
                             {t("offer.configurator.total")}

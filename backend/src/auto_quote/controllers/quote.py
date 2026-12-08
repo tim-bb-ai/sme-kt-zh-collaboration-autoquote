@@ -21,6 +21,7 @@ from auto_quote.onlineshop.catalogue import is_shop_product
 from auto_quote.utils.product_selection import select_products
 from auto_quote.utils.quote_prompt import (
     QUOTE_SYSTEM_PROMPT,
+    SUPPLIER_NUMBER_SPEC_KEY,
     build_quote_prompt,
     build_quote_tool,
     format_product_catalogue,
@@ -119,8 +120,13 @@ class QuoteController:
         )
         # A price list article that is also in the shop is quoted as the shop article, so the price list product is left out.
         offered_products = [product for product in products if not self._is_covered_by_shop(product)]
+        selected = select_products(offered_products, selection_text, self._is_bulk_product)
+        # A shop article named by its supplier article number always goes along, with that number, also when the request does not
+        # use its shop name.
+        numbered = self._shop_products_by_supplier_number(offered_products, selection_text)
         prompt_products = [
-            self._with_shop_finishings(product) for product in select_products(offered_products, selection_text, self._is_bulk_product)
+            self._with_shop_finishings(product, selection_text)
+            for product in [*numbered, *(product for product in selected if product not in numbered)]
         ]
         adjustment = (
             format_quote_adjustment(quote=quote, feedback=feedback, extra_margin_percentage=quote_configuration.extra_margin_percentage)
@@ -160,12 +166,27 @@ class QuoteController:
     def _is_covered_by_shop(self, product: Product) -> bool:
         return self.onlineshop_controller is not None and self.onlineshop_controller.covers_price_list_product(product)
 
-    # The finishings of a shop article are added for the prompt only; the catalogue keeps the product as imported.
-    def _with_shop_finishings(self, product: Product) -> Product:
+    def _shop_products_by_supplier_number(self, products: list[Product], text: str) -> list[Product]:
+        if self.onlineshop_controller is None:
+            return []
+        by_reference = {product.product_reference: product for product in products}
+        return [
+            by_reference[reference]
+            for reference, _ in self.onlineshop_controller.articles_by_supplier_number(text)
+            if reference in by_reference
+        ]
+
+    # The finishings of a shop article, and the supplier article number the request names, are added for the prompt only; the
+    # catalogue keeps the product as imported.
+    def _with_shop_finishings(self, product: Product, request: str = "") -> Product:
         if self.onlineshop_controller is None:
             return product
-        options = self.onlineshop_controller.finishing_options(product.product_reference)
-        return product.model_copy(update={"spec": {**product.spec, "Veredelungen": options}}) if options else product
+        added = {
+            "Veredelungen": self.onlineshop_controller.finishing_options(product.product_reference),
+            SUPPLIER_NUMBER_SPEC_KEY: self.onlineshop_controller.named_supplier_numbers(product.product_reference, request),
+        }
+        added = {key: value for key, value in added.items() if value}
+        return product.model_copy(update={"spec": {**product.spec, **added}}) if added else product
 
     def _price_line(self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str) -> float | None:
         if self.onlineshop_controller is not None and self.onlineshop_controller.is_shop_article(product):

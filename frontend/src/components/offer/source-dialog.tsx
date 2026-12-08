@@ -601,6 +601,16 @@ const referenceOf = (article: SupplierArticleData): string => {
     return supplier !== "" && number !== "" ? `${supplier}_${number}` : number || supplier;
 };
 
+// Piece weights are often a few grams: three decimals of a kg.
+const WEIGHT_FORMAT = new Intl.NumberFormat("de-CH", { maximumFractionDigits: 3 });
+
+// Outer size of the shipping carton, «60 × 40 × 30», when the offer gives all three.
+const cartonSize = (article: SupplierArticleData): string => {
+    const sides = [article.carton_length_cm, article.carton_width_cm, article.carton_height_cm];
+    if (!sides.every((side): side is number => side != null)) return "";
+    return sides.map((side) => formatQuantity(side)).join(" × ");
+};
+
 const SupplierArticleCard: FunctionComponent<{ article: SupplierArticleData; onPick: () => void }> = ({ article, onPick }) => {
     const { t } = useTranslation();
     const reference = referenceOf(article);
@@ -661,6 +671,9 @@ const SupplierArticleCard: FunctionComponent<{ article: SupplierArticleData; onP
             )}
             {(article.min_quantity !== null ||
                 article.pieces_per_carton !== null ||
+                cartonSize(article) !== "" ||
+                (article.carton_weight_kg ?? null) !== null ||
+                (article.piece_weight_kg ?? null) !== null ||
                 article.delivery_time !== "" ||
                 article.colours.length > 0 ||
                 article.food ||
@@ -670,6 +683,9 @@ const SupplierArticleCard: FunctionComponent<{ article: SupplierArticleData; onP
                         article.colours.join(", "),
                         article.min_quantity !== null ? t("offer.source.minQuantity", { quantity: formatQuantity(article.min_quantity) }) : "",
                         article.pieces_per_carton !== null ? t("offer.source.piecesPerCarton", { quantity: formatQuantity(article.pieces_per_carton) }) : "",
+                        cartonSize(article) !== "" ? t("offer.source.carton", { size: cartonSize(article) }) : "",
+                        article.carton_weight_kg != null ? t("offer.source.cartonWeight", { weight: WEIGHT_FORMAT.format(article.carton_weight_kg) }) : "",
+                        article.piece_weight_kg != null ? t("offer.source.pieceWeight", { weight: WEIGHT_FORMAT.format(article.piece_weight_kg) }) : "",
                         article.delivery_time !== "" ? t("offer.source.delivery", { time: article.delivery_time }) : "",
                         article.food ? t("offer.source.food") : "",
                         article.customs_tariff !== "" ? t("offer.source.customsTariff", { tariff: article.customs_tariff }) : "",

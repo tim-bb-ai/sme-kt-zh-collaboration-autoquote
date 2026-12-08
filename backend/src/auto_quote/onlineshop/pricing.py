@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
@@ -26,6 +27,30 @@ EXPORT_SOURCE = "Shop-Export"
 # prices to the cent. 2 Rappen keep fixed CHF setup prices fixed; checked on 49 articles (27.11.2026).
 DERIVED_TOLERANCE = 0.02
 _ROUNDING = {RoundingMode.DOWN: ROUND_FLOOR, RoundingMode.HALF_UP: ROUND_HALF_UP, RoundingMode.UP: ROUND_CEILING}
+# Words of a print position and of the finishing text, so the position the text names is chosen («auf Rücken» -> «Hinten», «5. Segment»
+# -> «Auf 5. Segment»; test cases 08.12.2026). A place (back, chest, ...) counts twice as much as a side (left, top, ...).
+_PLACE_WORDS = {
+    "back": ("rueckseite", "ruecken", "hinten", "back", "rear"),
+    "front": ("vorderseite", "vorne", "vorn", "front"),
+    "chest": ("brust", "chest"),
+    "sleeve": ("aermel", "arm", "sleeve"),
+    "neck": ("nacken", "neck"),
+    "lid": ("deckel", "lid"),
+    "shaft": ("schaft", "barrel"),
+    "clip": ("clip",),
+}
+_SIDE_WORDS = {
+    "left": ("links", "linke", "linken", "linkem", "left"),
+    "right": ("rechts", "rechte", "rechten", "rechtem", "right"),
+    "top": ("oben", "obere", "oberen", "top"),
+    "bottom": ("unten", "untere", "unteren", "bottom"),
+    "middle": ("mittig", "mitte", "center", "centre"),
+}
+_PLACE = {word: place for place, words in _PLACE_WORDS.items() for word in words}
+_SIDE = {word: side for side, words in _SIDE_WORDS.items() for word in words}
+_SEGMENT = re.compile(r"(\d+)\s*\.?\s*segment|segment[\s_]*(\d+)")
+_UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+_PLACE_WORD = re.compile(r"[a-z]+")
 
 
 @dataclass
@@ -49,6 +74,8 @@ def price_configuration(
     quantity: float,
     technique_codes: list[str],
     live: LivePrices | None = None,
+    # The text of each finishing in order (e.g. «Siebdruck auf Rücken»): picks the print position it names.
+    position_texts: list[str] | None = None,
 ) -> ShopPricing:
     quantity_decimal = decimal(quantity) if quantity > 0 else Decimal(1)
     notes: list[str] = []
@@ -95,7 +122,8 @@ def price_configuration(
     used: set[int] = set()
     for number, code in enumerate(technique_codes, start=1):
         technique = index.techniques.get(code)
-        position_index = _find_position(positions, code, used)
+        position_text = position_texts[number - 1] if position_texts and len(position_texts) >= number else ""
+        position_index = _find_position(positions, code, used, position_text)
         if technique is None or position_index is None:
             notes.append(f"Veredelung {code} gibt es für diesen Artikel im Shop nicht; nicht eingerechnet")
             warnings.append(f"Veredelung {number} ({code}) gibt es für diesen Artikel im Shop nicht")
@@ -255,10 +283,33 @@ def _rounding_text(config: ShopConfig) -> str:
     return f"{mode} auf {config.rounding_step:.2f}"
 
 
-# The same technique on two positions (e.g. front and back) needs two different positions offering it.
-def _find_position(positions: list[PrintPosition], code: str, used: set[int]) -> int | None:
+# The same technique on two positions (e.g. front and back) needs two different positions offering it. Of the free positions the one
+# the finishing text names wins; without a named place the first free one (the shop's order).
+def _find_position(positions: list[PrintPosition], code: str, used: set[int], text: str = "") -> int | None:
     candidates = [i for i, position in enumerate(positions) if position.technique == code]
-    return next((i for i in candidates if i not in used), candidates[0] if candidates else None)
+    free = [i for i in candidates if i not in used]
+    wanted = _place_words(text) if text and free else {}
+    if wanted:
+        scores = [
+            (sum(weight for word, weight in _place_words(positions[i].position).items() if word in wanted), -order, i)
+            for order, i in enumerate(free)
+        ]
+        best = max(scores)
+        if best[0] > 0:
+            return best[2]
+    return free[0] if free else (candidates[0] if candidates else None)
+
+
+# The places and sides a text names, with their weight: {"back": 2, "left": 1, "segment5": 2}.
+def _place_words(text: str) -> dict[str, int]:
+    text = text.casefold().translate(_UMLAUTS)
+    words = {f"segment{first or second}": 2 for first, second in _SEGMENT.findall(text)}
+    for word in _PLACE_WORD.findall(text):
+        if word in _PLACE:
+            words[_PLACE[word]] = 2
+        elif word in _SIDE:
+            words[_SIDE[word]] = 1
+    return words
 
 
 def _purchase_currency(tiers: list[PriceTier]) -> str:

@@ -14,6 +14,8 @@ from auto_quote.utils.product_reference import normalize_product_reference
 
 BUILD_QUOTE_TOOL_NAME = "build_quote"
 PRICE_DECIMALS = 2
+# Spec of a shop product whose supplier article number the request names (added for the prompt only, see QuoteController).
+SUPPLIER_NUMBER_SPEC_KEY = "Lieferanten-Artikelnummer laut Anfrage"
 
 QUOTE_SYSTEM_PROMPT = (
     "You prepare quotes for a small company from customer requests. You choose the products and the work the request needs, "
@@ -155,6 +157,8 @@ def build_quote_prompt(
         f"Online shop products (spec Quelle: Onlineshop) list their finishings as Veredelungen (code: label [print positions]): give "
         f"the code as finishing and the number of positions as finishing sides; the tool prices them as the shop does, with setup and "
         f"handling included. Without a finishing in the request, leave finishing empty. "
+        f"A shop product with «{SUPPLIER_NUMBER_SPEC_KEY}» is the article the request names by the supplier's article number, also "
+        f"when the request calls it by another name: quote it in the colour of that number, not as a missing product. "
         f"The colours of a product are one product: name the chosen colours in details.\n"
         f"- Extra lines: everything else the request needs (work rated by the business rules, catalogue products without a price), "
         f"with a description, quantity and unit. Give no price: the salesperson sets it.\n"

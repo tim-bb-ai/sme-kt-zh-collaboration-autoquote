@@ -96,6 +96,7 @@ SUPPLIER_SOURCES = {PositionSource.URL: SOURCE_URL, PositionSource.SUPPLIER_OFFE
 SIZE_FIELD_KEYS = ("groessen", "sizes")
 # Values of the request that give the colour of the article (keys of the extraction configuration).
 COLOUR_FIELD_KEYS = ("artikelfarbe", "farbe", "colour")
+ARTICLE_NUMBER_FIELD_KEYS = ("artikelnummer", "article_number")
 COLOUR_LINE_PREFIX = "Farben:"
 # The colour line once one colour is chosen: the quote names only that colour (Tim, 01.12.2026).
 CHOSEN_COLOUR_LINE_PREFIX = "Farbe:"
@@ -550,7 +551,9 @@ class QuoteDraftController:
             terms=quote.terms,
             language=quote.language,
             positions=[
-                await self._position_from_line(line, _first(values, SIZE_FIELD_KEYS), _first(values, COLOUR_FIELD_KEYS))
+                await self._position_from_line(
+                    line, _first(values, SIZE_FIELD_KEYS), _first(values, COLOUR_FIELD_KEYS), _first(values, ARTICLE_NUMBER_FIELD_KEYS)
+                )
                 for line in quote.lines
                 if line not in empty
             ],
@@ -567,12 +570,14 @@ class QuoteDraftController:
         )
 
     # The position keeps the line's price as its formula price, so the draft prints exactly the quote it was made from.
-    async def _position_from_line(self, line: QuoteLine, sizes: str = "", colour: str = "") -> DraftPosition:
+    async def _position_from_line(self, line: QuoteLine, sizes: str = "", colour: str = "", article_number: str = "") -> DraftPosition:
         product = await self.quote_controller.find_product(line.product_reference) if line.product_reference else None
         # A shop article in the colour the line or the request names: that variant, and the text names only that colour (test case
-        # 08.12.2026: the text listed all twelve colours of the pen).
+        # 08.12.2026: the text listed all twelve colours of the pen). The variant of a supplier article number the request names
+        # comes first; its colour may have another name in the request.
         chosen = (
-            self.onlineshop_controller.named_colour(product.product_reference, line.details)
+            self.onlineshop_controller.numbered_colour(product.product_reference, f"{article_number} {line.details}")
+            or self.onlineshop_controller.named_colour(product.product_reference, line.details)
             or self.onlineshop_controller.named_colour(product.product_reference, colour)
             if product is not None and self.onlineshop_controller is not None
             else ""

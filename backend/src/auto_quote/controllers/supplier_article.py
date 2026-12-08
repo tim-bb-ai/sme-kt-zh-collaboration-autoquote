@@ -68,6 +68,11 @@ READ_SYSTEM_PROMPT = (
     "discountable false when the offer excludes the cost from its discount (e.g. «nicht rabattierbar»). Freight «auf Anfrage» is no "
     "cost: say so in notes. Freight or shipping per piece or per 1000 pieces is a cost per piece; give its label as written (e.g. "
     "«Transportkosten»).\n"
+    "- A price calculator on the page (one quantity, amounts for that quantity, e.g. for 100 pieces «Druckposition 170.00» made of "
+    "«Vorkosten 50.00» and «Druckkosten 120.00», «Handling 10.00», «Produktpreis 200.00», «Total 380.00»): take the parts, never a "
+    "line that adds up others (a print position, a subtotal, the total). Divide amounts that grow with the quantity by that quantity: "
+    "the product price into price_tiers (from that quantity), print costs into costs per piece. Setup, «Vorkosten» and handling are "
+    "one-off costs (per_piece false). Say in notes that the prices come from a calculator for that quantity.\n"
     "- optional true for a cost the offer names as an option or alternative («optional», «wahlweise», «alternativ», «bei Bedarf», "
     "«nach Absprache», «auf Wunsch»), for samples and for charges by time (per hour, per quarter hour). counted: true for every cost "
     "that is not optional; for an optional cost true only when the customer's request (given below the offer) asks for it, and of "
@@ -82,6 +87,10 @@ READ_SYSTEM_PROMPT = (
     "- colours: the colours offered, in German. article_number: the supplier's article number. supplier_name: the supplier "
     "(company), not the brand, when it can be told.\n"
     "- min_quantity: the minimum order quantity when given, else null. delivery_time: as written, else empty.\n"
+    "- Packing, only when the offer or page gives it (else null, never guess): pieces_per_carton from the packing unit («VE 50», "
+    "«Karton à 100 Stk.»); the shipping carton's outer size in cm (carton_length_cm, carton_width_cm, carton_height_cm; convert mm "
+    "and m) and its gross weight in kg (carton_weight_kg); piece_weight_kg, the weight of one piece in kg (convert g). An inner box "
+    "or a gift box is not the shipping carton.\n"
     "- notes: short German remarks on what was unclear or missing (e.g. «Druckpreise nicht sichtbar»). Empty when all is clear."
 )
 
@@ -114,6 +123,11 @@ def _article_schema() -> dict:
             "min_quantity": {"type": ["number", "null"]},
             "discount_percent": {"type": "number"},
             "pieces_per_carton": {"type": ["number", "null"]},
+            "carton_length_cm": {"type": ["number", "null"]},
+            "carton_width_cm": {"type": ["number", "null"]},
+            "carton_height_cm": {"type": ["number", "null"]},
+            "carton_weight_kg": {"type": ["number", "null"]},
+            "piece_weight_kg": {"type": ["number", "null"]},
             "delivery_time": {"type": "string"},
             "food": {"type": "boolean"},
             "customs_tariff": {"type": "string"},

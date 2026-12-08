@@ -48,7 +48,10 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
     const firstMail = extraction?.mails?.[0];
     const customerLine = [draft?.customer.company, draft?.customer.contact].filter((part) => part !== undefined && part.trim() !== "").join(" · ");
     const hasQuote = draft !== null && draft.positions.length > 0;
-    const quantityHint = positions[0]?.quantity ?? 100;
+    // A new position starts with the quantity of the first product position, else the quantity the request asks for (test 08.12.2026:
+    // a supplier article got 100 although the customer asked for 250).
+    const requestedQuantity = Number(extraction?.fields.find((field) => field.key === "menge")?.value);
+    const quantityHint = positions[0]?.quantity ?? (requestedQuantity > 0 ? requestedQuantity : 100);
     const lastHandover = draft?.erp_handovers.at(-1);
 
     return (

@@ -52,6 +52,13 @@ class SupplierArticleData(BaseModel):
     discount_percent: float = Field(default=0, ge=0, lt=100)
     # Packing unit, for costs per carton.
     pieces_per_carton: float | None = None
+    # Shipping carton as the offer gives it: outer size in cm and gross weight in kg (with pieces_per_carton: volume and weight per piece).
+    carton_length_cm: float | None = None
+    carton_width_cm: float | None = None
+    carton_height_cm: float | None = None
+    carton_weight_kg: float | None = None
+    # Weight of one piece in kg when the offer gives it.
+    piece_weight_kg: float | None = None
     delivery_time: str = ""
     # Food (sweets, snacks, drinks): the P-Konfig then gets the customs row, as for food from the online shop.
     food: bool = False

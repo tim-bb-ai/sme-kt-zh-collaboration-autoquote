@@ -149,6 +149,12 @@ export interface SupplierArticleData {
     // Reseller discount of the offer on its prices (e.g. 29), the prices stay as shown.
     discount_percent: number;
     pieces_per_carton: number | null;
+    // Shipping carton as the offer gives it (cm, kg) and the weight of one piece.
+    carton_length_cm?: number | null;
+    carton_width_cm?: number | null;
+    carton_height_cm?: number | null;
+    carton_weight_kg?: number | null;
+    piece_weight_kg?: number | null;
     delivery_time: string;
     // Food: the P-Konfig then gets the customs row.
     food: boolean;
