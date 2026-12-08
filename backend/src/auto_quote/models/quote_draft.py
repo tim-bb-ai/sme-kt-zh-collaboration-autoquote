@@ -177,6 +177,9 @@ class PkonfigArticles(BaseModel):
     # The ERP article of a supplier article's costs per carton (e.g. labels per carton), as packing work (Tim, 07.12.2026). Empty: the
     # row keeps the supplier's article number.
     carton_article: str = ""
+    # The ERP's supplier number for a supplier it does not know yet, by the currency of the purchase price (bb's guide: the main
+    # article always needs a supplier number). Empty: the row keeps no supplier. Only in the local file.
+    unregistered_suppliers: dict[str, str] = {}
 
 
 class DraftPosition(BaseModel):
@@ -250,6 +253,7 @@ class DraftPosition(BaseModel):
             details=self.details,
             finishing=self.finishing,
             finishing_sides=self.finishing_sides,
+            colour=self.color,
         )
 
 

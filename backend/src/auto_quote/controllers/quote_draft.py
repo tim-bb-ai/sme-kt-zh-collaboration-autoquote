@@ -39,6 +39,7 @@ from auto_quote.models.quote_draft import (
 from auto_quote.onlineshop.search import ShopSearchResult
 from auto_quote.price_lists.calculation import apply_component_edits
 from auto_quote.utils.ids import generate_id
+from auto_quote.utils.offer_text import offer_text
 
 
 NOTE_SHOP = "Onlineshop"
@@ -97,9 +98,10 @@ SIZE_FIELD_KEYS = ("groessen", "sizes")
 # Values of the request that give the colour of the article (keys of the extraction configuration).
 COLOUR_FIELD_KEYS = ("artikelfarbe", "farbe", "colour")
 ARTICLE_NUMBER_FIELD_KEYS = ("artikelnummer", "article_number")
+# The colour line; once one colour is chosen the quote names only that colour (Tim, 01.12.2026), with the label the guide uses for one
+# colour too («Farben: Weiss»). Drafts made before 08.12.2026 may still have «Farbe:».
 COLOUR_LINE_PREFIX = "Farben:"
-# The colour line once one colour is chosen: the quote names only that colour (Tim, 01.12.2026).
-CHOSEN_COLOUR_LINE_PREFIX = "Farbe:"
+OLD_CHOSEN_COLOUR_LINE_PREFIX = "Farbe:"
 
 
 class QuoteDraftController:
@@ -336,7 +338,7 @@ class QuoteDraftController:
         shop = self.onlineshop_controller
         article = shop.article_info(reference, tried.variant_text) if shop is not None else None
         product = await self.quote_controller.find_product(reference)
-        description = _with_colour(product.description, tried.color) if product is not None else tried.description
+        description = _with_colour(offer_text(product.description), tried.color) if product is not None else tried.description
         details = tried.details
         if article is not None and shop is not None and (finishing_text := shop.finishing_text(tried.finishing, tried.finishing_sides)):
             kept = [line for line in tried.details.splitlines() if line.strip() and not line.startswith(FINISHING_TEXT_PREFIX)]
@@ -575,12 +577,16 @@ class QuoteDraftController:
         # A shop article in the colour the line or the request names: that variant, and the text names only that colour (test case
         # 08.12.2026: the text listed all twelve colours of the pen). The variant of a supplier article number the request names
         # comes first; its colour may have another name in the request.
+        shop = self.onlineshop_controller
+        is_shop = product is not None and shop is not None and shop.find_article(product.product_reference) is not None
         chosen = (
-            self.onlineshop_controller.numbered_colour(product.product_reference, f"{article_number} {line.details}")
-            or self.onlineshop_controller.named_colour(product.product_reference, line.details)
-            or self.onlineshop_controller.named_colour(product.product_reference, colour)
-            if product is not None and self.onlineshop_controller is not None
-            else ""
+            shop.numbered_colour(product.product_reference, f"{article_number} {line.details}")
+            or shop.named_colour(product.product_reference, line.colour)
+            or shop.named_colour(product.product_reference, line.details)
+            or shop.named_colour(product.product_reference, colour)
+            if is_shop and product is not None and shop is not None
+            # Other articles take the colour the model read for the line as it is (guide: «Farben: Weiss» instead of the list).
+            else line.colour.strip()
         )
         # The sizes of the request go to the shop articles that come in sizes (textiles).
         options = (
@@ -597,7 +603,7 @@ class QuoteDraftController:
             source=self._source(product),
             type=line.type,
             product_reference=line.product_reference,
-            description=_with_colour(line.description, chosen),
+            description=_with_colour(offer_text(line.description), chosen),
             details=line.details,
             color=chosen,
             quantity=line.quantity,
@@ -696,7 +702,7 @@ class QuoteDraftController:
         if reference_changed:
             changes["unit"] = position.unit or product.unit
             if not description_given:
-                changes["description"] = product.description
+                changes["description"] = offer_text(product.description)
         return position.model_copy(update=changes)
 
     def _price_supplier_article(self, position: DraftPosition) -> DraftPosition:
@@ -721,7 +727,7 @@ class QuoteDraftController:
             return _with_colour(position.description, colour)
         reference = (position.product_reference or "").strip()
         product = await self.quote_controller.find_product(reference) if reference else None
-        article_lines = product.description.splitlines() if product is not None else []
+        article_lines = offer_text(product.description).splitlines() if product is not None else []
         return _without_colour(position.description, next((line for line in article_lines if line.startswith(COLOUR_LINE_PREFIX)), None))
 
     def _source_note(self, product: Product, source: PositionSource) -> str:
@@ -760,16 +766,16 @@ def _is_empty_line(line: QuoteLine) -> bool:
 
 
 def _is_colour_line(line: str) -> bool:
-    return line.startswith((COLOUR_LINE_PREFIX, CHOSEN_COLOUR_LINE_PREFIX))
+    return line.startswith((COLOUR_LINE_PREFIX, OLD_CHOSEN_COLOUR_LINE_PREFIX))
 
 
-# The article text with only the chosen colour in its colour line ("Farben: Rot, Blau" -> "Farbe: Blau"); without a colour the text
+# The article text with only the chosen colour in its colour line ("Farben: Rot, Blau" -> "Farben: Blau"); without a colour the text
 # stays as it is.
 def _with_colour(description: str, colour: str) -> str:
     if not colour.strip():
         return description
     lines = description.splitlines()
-    colour_line = f"{CHOSEN_COLOUR_LINE_PREFIX} {colour.strip()}"
+    colour_line = f"{COLOUR_LINE_PREFIX} {colour.strip()[:1].upper()}{colour.strip()[1:]}"
     for index, line in enumerate(lines):
         if _is_colour_line(line):
             lines[index] = colour_line
@@ -784,7 +790,7 @@ def _with_colour(description: str, colour: str) -> str:
 def _without_colour(description: str, colours: str | None) -> str:
     lines = description.splitlines()
     for index, line in enumerate(lines):
-        if line.startswith(CHOSEN_COLOUR_LINE_PREFIX):
+        if _is_colour_line(line):
             if colours is not None:
                 lines[index] = colours
             else:

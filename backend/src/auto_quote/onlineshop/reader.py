@@ -17,6 +17,47 @@ ARTICLE_FAMILY_PREFIX = "article_"
 TECHNIQUE_LABEL_PREFIX = "Veredelung:"
 CSV_DELIMITER = ";"
 LANGUAGE_SUFFIX = "-de_CH"
+# Product-related attributes the shop's RPA robot writes into the article text when the PIM has a value (bb's guide, «Block 7»), in its
+# order: label, PIM field, kind of value («flag»: 1 = Ja; «number»: decimal comma; otherwise the text, «~» separating several values).
+PRODUCT_ATTRIBUTES = (
+    ("Recyclebar", "recyclable", "flag"),
+    ("Minenfarbe", "penInkColor", ""),
+    ("BT-Version", f"btversion{LANGUAGE_SUFFIX}", ""),
+    ("Minentyp", f"penrefilltype{LANGUAGE_SUFFIX}", ""),
+    ("Grösse Textilien", f"size_textiles{LANGUAGE_SUFFIX}", "sizes"),
+    ("Geschlecht", f"gender{LANGUAGE_SUFFIX}", ""),
+    ("Grammatur/Gewicht", f"grammatur{LANGUAGE_SUFFIX}", ""),
+    ("Oeko Tex Zertifizierungsnummer", "oekotex", ""),
+    ("Recycelter Inhalt in Prozent", "recycled_content_percent", "number"),
+    ("Verschlussart der Mütze", f"hatclosuretype{LANGUAGE_SUFFIX}", ""),
+    ("Umfang der Mütze (cm)", f"circumferencecm{LANGUAGE_SUFFIX}", "number"),
+    ("Wasserdichtigkeitsniveau", f"waterprooflevel{LANGUAGE_SUFFIX}", ""),
+    ("Ladestecker", f"chargingconnectortype{LANGUAGE_SUFFIX}", ""),
+    ("Kabellänge in cm", f"chargingcablelengthcm{LANGUAGE_SUFFIX}", "number"),
+    ("Betriebszeit in Stunden", f"operatingtimehours{LANGUAGE_SUFFIX}", "number"),
+    ("Input", f"input{LANGUAGE_SUFFIX}", ""),
+    ("Output", f"output{LANGUAGE_SUFFIX}", ""),
+    ("Nachfüllung", "refill", ""),
+    ("Batterie inkludiert", f"battery_included{LANGUAGE_SUFFIX}", ""),
+    ("Kapazität mAh", f"kapazitaet_mah{LANGUAGE_SUFFIX}", ""),
+    ("Anzahl Batterien", "amount_batteries", "number"),
+    ("Mikrowellenfest", "ismicrowavesafe", "flag"),
+    ("Batterie", f"battery{LANGUAGE_SUFFIX}", ""),
+    ("Spülmaschinenfest", "isdishwashersafe", "flag"),
+    ("Hält warm (h)", "hours_hot", "number"),
+    ("Hält kühl (h)", "hours_cold", "number"),
+    ("Auslaufsicherheit", f"leak_prevention{LANGUAGE_SUFFIX}", ""),
+    ("Materialdicke (cm)", f"thickness{LANGUAGE_SUFFIX}", "number"),
+    ("UV 400-Filter", "hasuv400filter", "flag"),
+    ("Format", f"format{LANGUAGE_SUFFIX}", ""),
+    ("Windproof", "windproof", "flag"),
+    ("Geschmack", f"geschmack{LANGUAGE_SUFFIX}", ""),
+    ("Mindesthaltbarkeit", f"mindesthaltbarkeit{LANGUAGE_SUFFIX}", ""),
+    ("Anzahl Segmente", "amount_panels", "number"),
+)
+# Values the PIM writes for «no value», e.g. a gender of «None».
+EMPTY_ATTRIBUTE_VALUES = ("", "none", "null", "-", "n/a")
+TEXTILE_SIZE_ORDER = ("XXS", "XS", "S", "M", "L", "XL", "XXL", "2XL", "XXXL", "3XL", "4XL", "5XL", "6XL")
 
 
 @dataclass
@@ -29,6 +70,8 @@ class ArticleText:
     colours: list[str] = field(default_factory=list)
     materials: list[str] = field(default_factory=list)
     size: str = ""
+    # Product-related attributes (PRODUCT_ATTRIBUTES) with a value: label and value.
+    attributes: list[tuple[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -116,6 +159,7 @@ def read_shop_export(product_file: Path, techniques_file: Path) -> ShopExport:
             colours=list(dict.fromkeys(v["colour"] for v in members if v["colour"])),
             materials=list(dict.fromkeys(v["material"] for v in members if v["material"])),
             size=next((v["size"] for v in members if v["size"]), ""),
+            attributes=_article_attributes([head, *members]),
         )
     if missing_techniques:
         warnings.append(
@@ -184,6 +228,7 @@ def _slim_head(record: dict[str, Any]) -> dict[str, Any]:
         "origin": _text(record.get(f"countryOfOrigin{LANGUAGE_SUFFIX}")),
         "supplier_note": _text(record.get("memo_pkonf")),
         "article_note": _text(record.get("memo_artikelnotiz")),
+        "attributes": _attribute_values(record),
     }
 
 
@@ -217,6 +262,7 @@ def _slim_variant(record: dict[str, Any]) -> dict[str, Any]:
         "fixed_sales_price": _number(record.get("prices_sales_manual")) > 0,
         "discount_group": _text(record.get("vkrabattgruppe_code")),
         "purchase_discount": _number(record.get("custom_product_einkaufsabschlag") or record.get("einkaufsabschlag")),
+        "attributes": _attribute_values(record),
     }
 
 
@@ -240,6 +286,50 @@ def _size(record: dict[str, Any]) -> str:
     if (diameter := centimetres("diameter")) is not None:
         return f"Ø {format_cm(diameter)} cm"
     return ""
+
+
+# The values of the product-related attributes a record has, by label; several values of one field («~») stay apart.
+def _attribute_values(record: dict[str, Any]) -> dict[str, list[str]]:
+    values: dict[str, list[str]] = {}
+    for label, key, kind in PRODUCT_ATTRIBUTES:
+        raw = _text(record.get(key)).strip('"').strip()
+        if raw.casefold() in EMPTY_ATTRIBUTE_VALUES:
+            continue
+        if kind == "flag":
+            found = ["Ja"] if raw in ("1", "1.0", "true", "True") else []
+        elif kind == "number":
+            found = [_decimal(raw)]
+        else:
+            found = [part.strip() for part in raw.split("~") if part.strip().casefold() not in EMPTY_ATTRIBUTE_VALUES]
+        if found:
+            values[label] = found
+    return values
+
+
+# The attribute lines of an article from its head and variants: the values of all of them, textile sizes as a span («XS – 2XL»).
+def _article_attributes(records: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    lines = []
+    for label, _, kind in PRODUCT_ATTRIBUTES:
+        values = list(dict.fromkeys(value for record in records for value in record.get("attributes", {}).get(label, [])))
+        if not values:
+            continue
+        if kind == "sizes":
+            known = sorted(
+                (value for value in values if value.upper() in TEXTILE_SIZE_ORDER), key=lambda v: TEXTILE_SIZE_ORDER.index(v.upper())
+            )
+            if len(known) == len(values) and len(known) > 1:
+                values = [f"{known[0].upper()} – {known[-1].upper()}"]
+        lines.append((label, " / ".join(values)))
+    return lines
+
+
+# "3.0000" -> "3", "0.65" -> "0,65", "0.22 cm" -> "0,22"; other text stays.
+def _decimal(text: str) -> str:
+    number = text.removesuffix("cm").strip()
+    try:
+        return f"{float(number.replace(',', '.')):g}".replace(".", ",")
+    except ValueError:
+        return text
 
 
 def _tiers_key(tiers: list[PriceTier]) -> tuple:

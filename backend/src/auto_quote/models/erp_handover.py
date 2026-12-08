@@ -123,6 +123,9 @@ class HandoverPosition(BaseModel):
     # Article text in German, one attribute per line as the RPA text rules want it; details is the customer-specific addition.
     description: str
     details: str
+    # Line number of the position above whose text this one refers to («Ausführung wie oben, jedoch: …», or no text for another
+    # quantity); its description then holds only the differences. None for a position with its own full text.
+    variant_of: int | None = None
     quantity: float
     unit: str
     colour: str

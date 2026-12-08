@@ -7,8 +7,10 @@ from auto_quote.models.extraction import ExtractedField
 from auto_quote.models.product import Product
 from auto_quote.models.quote import CURRENCY, MissingProduct, Quote, QuoteLanguage, QuoteLine, QuoteLineType
 from auto_quote.models.quote_configuration import QuoteConfigurationInput
+from auto_quote.onlineshop.reader import PRODUCT_ATTRIBUTES
 from auto_quote.utils.extraction_prompt import format_understood_fields
 from auto_quote.utils.json_schema import build_strict_object
+from auto_quote.utils.offer_text import grouped_versions, offer_text, with_chosen_attributes
 from auto_quote.utils.product_reference import normalize_product_reference
 
 
@@ -29,6 +31,7 @@ class _LLMProductLine(BaseModel):
     details: str
     finishing: str
     finishing_sides: int
+    colour: str
 
 
 # Prices a product line from the online shop or the supplier price lists (product, quantity, finishing id, printed sides, details with
@@ -77,6 +80,11 @@ def build_quote_tool() -> dict[str, Any]:
                 "type": "integer",
                 "description": "Number of printed sides or positions for the finishing, e.g. 1 for one-sided printing, 2 for front and "
                 "back with the same technique; 0 without finishing.",
+            },
+            "colour": {
+                "type": "string",
+                "description": "Article colour the request asks for in this line, as one of the product's colours (e.g. «Blau»); the "
+                "print colour does not count. Empty if the request names none. The tool writes it into the colour line of the text.",
             },
         }
     )
@@ -188,7 +196,8 @@ def format_quote_adjustment(quote: Quote, feedback: str, extra_margin_percentage
     margin_factor = _get_margin_factor(extra_margin_percentage)
     product_lines = [
         f"- {line.product_reference} × {line.quantity:g}"
-        + (f" | details: {line.details}" if line.details else "")
+        + (f" | colour: {line.colour}" if line.colour else "")
+        + (f" | details: {details}" if (details := _details_with_attributes(line)) else "")
         + (f" | finishing: {line.finishing}, {line.finishing_sides} sides" if line.finishing else "")
         for line in quote.lines
         if line.type == QuoteLineType.PRODUCT
@@ -218,6 +227,14 @@ def format_quote_adjustment(quote: Quote, feedback: str, extra_margin_percentage
     )
 
 
+# The attributes chosen for a line stand in its article text (see with_chosen_attributes); the model sees them in the details again,
+# so an adjustment keeps them.
+def _details_with_attributes(line: QuoteLine) -> str:
+    labels = {label.casefold() for label, _, _ in PRODUCT_ATTRIBUTES}
+    attributes = [text.strip() for text in line.description.splitlines()[1:] if text.split(":", 1)[0].strip().casefold() in labels]
+    return "\n".join([*attributes, line.details.strip()]).strip()
+
+
 def format_product_catalogue(products: list[Product]) -> str:
     return "\n".join(_describe_product(product) for product in products) or "- No products yet"
 
@@ -230,20 +247,22 @@ def parse_quote_result(
     products_by_reference = {normalize_product_reference(product.product_reference): product for product in products}
     margin_factor = _get_margin_factor(extra_margin_percentage)
 
-    lines = [
-        _to_product_line(
-            product_line=product_line,
-            product=products_by_reference.get(normalize_product_reference(product_line.product_reference)),
-            margin_factor=margin_factor,
-            line_pricer=line_pricer,
-        )
-        for product_line in llm_quote.product_lines
-    ]
+    lines = grouped_versions(
+        [
+            _to_product_line(
+                product_line=product_line,
+                product=products_by_reference.get(normalize_product_reference(product_line.product_reference)),
+                margin_factor=margin_factor,
+                line_pricer=line_pricer,
+            )
+            for product_line in llm_quote.product_lines
+        ]
+    )
     lines += [
         _build_line(
             line_type=QuoteLineType.EXTRA,
             product_reference=None,
-            description=extra_line.description,
+            description=offer_text(extra_line.description),
             quantity=extra_line.quantity,
             unit=extra_line.unit,
             base_unit_price=0,
@@ -297,21 +316,29 @@ def _to_product_line(
         )
     finishing = product_line.finishing.strip()
     finishing_sides = max(product_line.finishing_sides, 0) if finishing else 0
+    colour = product_line.colour.strip()
+    # The colour named as the article's colour picks the shop variant before colour words in the details (e.g. a print colour).
+    variant_text = f"Artikelfarbe {colour}\n{product_line.details}" if colour else product_line.details
     calculated_price = (
-        line_pricer(product, product_line.quantity, finishing, finishing_sides, product_line.details) if line_pricer is not None else None
+        line_pricer(product, product_line.quantity, finishing, finishing_sides, variant_text) if line_pricer is not None else None
     )
     unit_price = calculated_price if calculated_price is not None else product.unit_price
+    # A product attribute the request chooses (e.g. «Minenfarbe: Schwarz») goes into the article text, before the packaging.
+    description, details = with_chosen_attributes(
+        offer_text(product.description), product_line.details.strip(), (label for label, _, _ in PRODUCT_ATTRIBUTES)
+    )
     return _build_line(
         line_type=QuoteLineType.PRODUCT if unit_price is not None else QuoteLineType.EXTRA,
         product_reference=product.product_reference,
-        description=product.description,
+        description=description,
         quantity=product_line.quantity,
         unit=product.unit,
         base_unit_price=unit_price or 0,
         margin_factor=margin_factor,
-        details=product_line.details.strip(),
+        details=details,
         finishing=finishing if calculated_price is not None else "",
         finishing_sides=finishing_sides if calculated_price is not None else 0,
+        colour=colour,
     )
 
 
@@ -326,6 +353,7 @@ def _build_line(
     details: str = "",
     finishing: str = "",
     finishing_sides: int = 0,
+    colour: str = "",
 ) -> QuoteLine:
     unit_price = round(base_unit_price * margin_factor, PRICE_DECIMALS)
     return QuoteLine(
@@ -339,4 +367,5 @@ def _build_line(
         details=details,
         finishing=finishing,
         finishing_sides=finishing_sides,
+        colour=colour,
     )

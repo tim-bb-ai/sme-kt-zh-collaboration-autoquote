@@ -37,6 +37,7 @@ OWN_ROW_NOTE = "Keine Kalkulation hinterlegt: EK in dieser Zeile erfassen"
 CLOSING_ROW_NOTE = "Schlusszeile ohne eigene Kosten"
 OWN_ROW_KEY = f"{ComponentGroup.ARTICLE}|own"
 AUTOMATIC_SOURCE = "P-Konfig"
+UNREGISTERED_SUPPLIER_NOTE = "Lieferant{name} nicht im ERP erfasst, Mailadresse notieren"
 AUTOMATIC_POSITION = 900
 ARTICLE_PLACEHOLDER = "{article}"
 # Endings of the rows the online shop and the price lists give a finishing's one-off costs and handling (e.g. "<technique>_setup").
@@ -211,6 +212,12 @@ class QuoteCalculationController:
                 changes = {"reference": settings.transport_article}
             elif row.reference.endswith(CARTON_SUFFIX) and settings.carton_article:
                 changes = {"reference": settings.carton_article}
+            placeholder = settings.unregistered_suppliers.get(row.purchase_currency.upper()) if not row.supplier.strip() else None
+            if placeholder and row.source != AUTOMATIC_SOURCE:
+                # A supplier the ERP does not know: its number by currency; the salesperson notes the supplier's mail address.
+                name = f" ({row.supplier_name})" if row.supplier_name.strip() else ""
+                changes["supplier"] = placeholder
+                changes["note"] = f"{UNREGISTERED_SUPPLIER_NOTE.format(name=name)}; {changes.get('note', row.note)}".strip("; ")
             mapped.append(row.model_copy(update=changes) if changes else row)
         return mapped
 

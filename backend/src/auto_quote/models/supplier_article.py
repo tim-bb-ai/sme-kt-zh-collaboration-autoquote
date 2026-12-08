@@ -1,5 +1,7 @@
 from pydantic import BaseModel, Field
 
+from auto_quote.utils.offer_text import offer_text
+
 
 # A supplier article that is neither in the online shop nor in a price list: read by the model from the supplier's product page and
 # screenshots of its prices (source «URL mit Screenshot»), or from a supplier's offer (PDF, Excel). Its prices are purchase prices (EK)
@@ -77,12 +79,15 @@ class SupplierArticleData(BaseModel):
             return f"{supplier}_{number}"
         return number or supplier
 
-    # The article text in bb's structure: title, blank line, one attribute per line in the order of bb's guide (colour, material, size,
-    # further description, packaging; «Artikelerfassung im Angebot»), whatever order the offer had.
+    # The article text in bb's structure: title, blank line, one attribute per line in the order and spelling of bb's guide (colour,
+    # material, size, details, further attributes, packaging), whatever order the offer had.
     def description(self) -> str:
         lines = [line.strip() for line in self.description_lines if line.strip()]
+        # The colours offered make the colour line (guide: «Farben:» always in the text) unless the offer's text already has one.
+        if self.colours and not any(_attribute_rank(line) == 0 for line in lines):
+            lines.append(f"Farben: {', '.join(colour.strip() for colour in self.colours if colour.strip())}")
         lines.sort(key=_attribute_rank)
-        return "\n".join([self.name.strip(), "", *lines]) if lines else self.name.strip()
+        return offer_text("\n".join([self.name.strip(), "", *lines])) if lines else self.name.strip()
 
 
 class SupplierArticleReadResult(BaseModel):

@@ -32,6 +32,7 @@ from auto_quote.models.quote_draft import DraftPosition, HandoverRecord, Positio
 from auto_quote.onlineshop.search import ShopArticleInfo
 from auto_quote.price_lists.catalogue import catalogue_key
 from auto_quote.price_lists.excerpt import price_list_excerpt_pdf
+from auto_quote.utils.offer_text import printed_lines, variant_of
 
 
 PACKAGE_FILE_NAME = "offerte.json"
@@ -103,6 +104,14 @@ class ErpHandoverController:
         customer = draft.customer
         documents = self._documents(extraction_id, draft, await self.extraction_database.get_extraction_by_id(extraction_id), created)
         positions = [self._position(index + 1, position, _line(calculation, index)) for index, position in enumerate(draft.positions)]
+        # A following position of the same article goes over with the text the PDF prints («Ausführung wie oben, jedoch: …») and the
+        # line it refers to, so the robot duplicates that position as the guide says («Pos. dupl.»).
+        lines = [position.to_quote_line() for position in draft.positions]
+        for index, (printed, main) in enumerate(zip(printed_lines(lines), variant_of(lines), strict=True)):
+            if main is not None:
+                positions[index] = positions[index].model_copy(
+                    update={"description": printed.description, "details": printed.details, "variant_of": main + 1}
+                )
         if self.text_line.strip() and self.extensions.shows_notice(draft):
             positions.append(_text_position(len(positions) + 1, self.text_line.strip()))
         package = HandoverPackage(

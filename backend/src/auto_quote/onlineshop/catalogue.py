@@ -1,6 +1,7 @@
 from auto_quote.models.product import ProductInput
 from auto_quote.onlineshop.models import ShopArticle, ShopIndex
-from auto_quote.onlineshop.reader import ArticleText
+from auto_quote.onlineshop.reader import ArticleText, country_name
+from auto_quote.utils.offer_text import origin_detail
 
 
 # Catalogue products made from the shop export carry this spec value, so a new import can tell them from products entered by hand
@@ -10,8 +11,6 @@ SOURCE_PREFIX = "Onlineshop"
 UNIT = "Stk"
 MAX_TIERS_IN_SPEC = 8
 MAX_COLOURS = 30
-
-_ORIGIN_NAMES = {"CH": "der Schweiz", "CHE": "der Schweiz", "Schweiz": "der Schweiz", "DE": "Deutschland", "DEU": "Deutschland"}
 
 
 def is_shop_product(spec: dict[str, str]) -> bool:
@@ -29,19 +28,22 @@ def build_shop_product(article: ShopArticle, text: ArticleText, source_file: str
     )
 
 
-# Article text in the structure of bb's guide (title without shop name, then one attribute per line). The RPA builds it the same way
-# from the PIM for shop articles.
+# Article text in the structure of bb's guide (title without shop name, then one attribute per line, the product-related attributes
+# before the packaging), as the RPA builds it from the PIM. The colours are all listed here (up to MAX_COLOURS) so the model can pick
+# one; the quote's text writes them as the guide says (see utils.offer_text).
 def describe(article: ShopArticle, text: ArticleText) -> str:
     lines = []
     if text.colours:
         colours = text.colours[:MAX_COLOURS]
-        lines.append(f"Farben: {', '.join(colours)}" + (" und weitere" if len(text.colours) > MAX_COLOURS else ""))
+        more = len(text.colours) - len(colours)
+        lines.append(f"Farben: {', '.join(colours)}" + (f" und {more} weitere" if more else ""))
     if text.materials:
         lines.append(f"Material: {', '.join(text.materials[:3])}")
     if text.size:
         lines.append(f"Grösse: {text.size}")
-    if origin := _ORIGIN_NAMES.get(text.origin):
-        lines.append(f"Details: Hergestellt in {origin}")
+    if origin := origin_detail(country_name(text.origin)) if text.origin else "":
+        lines.append(f"Details: {origin}")
+    lines.extend(f"{label}: {value}" for label, value in text.attributes)
     if text.packaging:
         lines.append(f"Verpackung: {text.packaging}")
     title = text.title or text.name or article.sku

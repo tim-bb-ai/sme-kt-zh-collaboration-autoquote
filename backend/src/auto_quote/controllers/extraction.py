@@ -39,6 +39,7 @@ from auto_quote.utils.extraction_prompt import (
 )
 from auto_quote.utils.follow_up_prompt import build_follow_up_prompt, remove_placeholder_lines
 from auto_quote.utils.ids import generate_id
+from auto_quote.utils.offer_text import printed_quote
 
 
 EXTRACTION_RESULT_NAME = "extraction"
@@ -178,7 +179,8 @@ class ExtractionController:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         # bb's quote always carries the day it is printed (Tim, 30.11.2026), also when the quote itself was made earlier.
         issue_date = date.today()
-        quote = _get_latest_quote(extraction)
+        # Following positions of the same article print only what differs (see printed_lines).
+        quote = printed_quote(_get_latest_quote(extraction)) or _get_latest_quote(extraction)
         if self.translation_controller is not None:
             quote = await self.translation_controller.quote_for_output(extraction) or quote
         draft = get_current_draft(extraction)

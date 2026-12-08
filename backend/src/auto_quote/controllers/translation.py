@@ -7,6 +7,7 @@ from auto_quote.models.extraction import Extraction, ExtractionDatabase, ReplyLa
 from auto_quote.models.quote import Quote, QuoteLanguage
 from auto_quote.models.quote_draft import QuoteTranslation, TranslatedText
 from auto_quote.utils.json_schema import build_strict_object
+from auto_quote.utils.offer_text import printed_quote
 
 
 LANGUAGE_NAMES = {
@@ -53,7 +54,7 @@ class TranslationController:
 
     # The quote as it is printed: the latest quote with its title, salutation and positions in the language of the quote.
     async def quote_for_output(self, extraction: Extraction) -> Quote | None:
-        quote = get_latest_quote(extraction)
+        quote = printed_quote(get_latest_quote(extraction))
         if quote is None or quote.language == QuoteLanguage.GERMAN:
             return quote
         function = self._sales_function(quote)
@@ -91,7 +92,7 @@ class TranslationController:
     # The texts of the quote in its language, translated where still missing, for the salesperson to check.
     async def quote_translation(self, extraction_id: str) -> QuoteTranslation:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
-        quote = get_latest_quote(extraction)
+        quote = printed_quote(get_latest_quote(extraction))
         if quote is None or quote.language == QuoteLanguage.GERMAN:
             return QuoteTranslation(language=QuoteLanguage.GERMAN, texts=[])
         texts = list(dict.fromkeys(text for text in [*_quote_texts(quote), self._sales_function(quote)] if text.strip()))

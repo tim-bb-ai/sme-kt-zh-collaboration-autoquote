@@ -41,6 +41,8 @@ class QuoteLine(BaseModel):
     # kept so the calculation of the line can be shown again. Empty for other lines.
     finishing: str = ""
     finishing_sides: int = 0
+    # Article colour the request asks for in this line (e.g. «Blau»); the text then names only that colour («Farben: Blau»).
+    colour: str = ""
 
 
 # A product the customer asks for that is not in the catalogue; the salesperson looks for it (see QuoteDraft.review_items).
