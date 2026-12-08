@@ -94,6 +94,8 @@ PRICE_FIELDS = {
 SUPPLIER_SOURCES = {PositionSource.URL: SOURCE_URL, PositionSource.SUPPLIER_OFFER: SOURCE_OFFER}
 # Value of the request that gives the sizes of a textile (key of the extraction configuration).
 SIZE_FIELD_KEYS = ("groessen", "sizes")
+# Values of the request that give the colour of the article (keys of the extraction configuration).
+COLOUR_FIELD_KEYS = ("artikelfarbe", "farbe", "colour")
 COLOUR_LINE_PREFIX = "Farben:"
 # The colour line once one colour is chosen: the quote names only that colour (Tim, 01.12.2026).
 CHOSEN_COLOUR_LINE_PREFIX = "Farbe:"
@@ -547,7 +549,11 @@ class QuoteDraftController:
             scope_of_work=quote.scope_of_work,
             terms=quote.terms,
             language=quote.language,
-            positions=[await self._position_from_line(line, _first(values, SIZE_FIELD_KEYS)) for line in quote.lines if line not in empty],
+            positions=[
+                await self._position_from_line(line, _first(values, SIZE_FIELD_KEYS), _first(values, COLOUR_FIELD_KEYS))
+                for line in quote.lines
+                if line not in empty
+            ],
         )
 
     async def _missing_product_item(self, description: str, quantity: float) -> ReviewItem:
@@ -561,8 +567,16 @@ class QuoteDraftController:
         )
 
     # The position keeps the line's price as its formula price, so the draft prints exactly the quote it was made from.
-    async def _position_from_line(self, line: QuoteLine, sizes: str = "") -> DraftPosition:
+    async def _position_from_line(self, line: QuoteLine, sizes: str = "", colour: str = "") -> DraftPosition:
         product = await self.quote_controller.find_product(line.product_reference) if line.product_reference else None
+        # A shop article in the colour the line or the request names: that variant, and the text names only that colour (test case
+        # 08.12.2026: the text listed all twelve colours of the pen).
+        chosen = (
+            self.onlineshop_controller.named_colour(product.product_reference, line.details)
+            or self.onlineshop_controller.named_colour(product.product_reference, colour)
+            if product is not None and self.onlineshop_controller is not None
+            else ""
+        )
         # The sizes of the request go to the shop articles that come in sizes (textiles).
         options = (
             self.onlineshop_controller.article_options(product.product_reference)
@@ -578,8 +592,9 @@ class QuoteDraftController:
             source=self._source(product),
             type=line.type,
             product_reference=line.product_reference,
-            description=line.description,
+            description=_with_colour(line.description, chosen),
             details=line.details,
+            color=chosen,
             quantity=line.quantity,
             unit=line.unit,
             finishing=line.finishing,

@@ -39,6 +39,18 @@ _ARTICLE_NUMBER = re.compile(r"[^0-9a-z]")
 _WORD = re.compile(r"[\wäöüÄÖÜ]+")
 _SIZE_LINE = re.compile(r"grösse:\s*((?:(?!grösse:)[^\n])+)", re.IGNORECASE)
 _SIZE_PART = re.compile(r"(?:^|,)\s*(?:\d+\s*[x×]\s*)?([0-9A-Za-z]{1,5})\s*(?=,|$)")
+# The colour of the print («Druckfarbe Schwarz», «1-farbig schwarz», «1 colour black», «Pantone 286»), not of the article: it must not
+# pick the variant (test case 08.12.2026: a white pen with black print became the black pen).
+_PRINT_COLOUR = re.compile(
+    r"(?:druck|print|logo)[-\s]?(?:farben?|colou?rs?)\s*:?[^\n,;.]*"
+    r"|\b\d+\s*-?\s*(?:farbig|colou?rs?|c)\b[^\n,;.]*"
+    r"|\b(?:pantone|pms|hks)\b[^\n,;.]*",
+    re.IGNORECASE,
+)
+# The colour of the article named as such («Artikelfarbe Weiss», «Farbe: Rot»): it counts before other colour words in the text.
+_ARTICLE_COLOUR = re.compile(
+    r"(?:artikel|produkt|article|product)[-\s]?(?:farbe|colou?r)\s*:?([^\n,;.]*)|\bfarbe\s*:([^\n,;.]*)", re.IGNORECASE
+)
 
 
 @dataclass
@@ -184,6 +196,12 @@ class OnlineshopController:
         article = self.find_article(product_reference)
         return article_options(article, self.get_index()) if article is not None else None
 
+    # The article colour a text names for a shop article (one of its variant colours), "" if it names none.
+    def named_colour(self, product_reference: str, text: str) -> str:
+        article = self.find_article(product_reference)
+        variant = _named_variant(article, text) if article is not None and text.strip() else None
+        return variant.colour if variant is not None else ""
+
     # Master data and variants for the P-Konfig, with the variant the details and colour of the position choose.
     def article_info(self, product_reference: str, variant_text: str) -> ShopArticleInfo | None:
         article = self.find_article(product_reference)
@@ -281,15 +299,8 @@ def _technique_codes(finishing: str, finishing_sides: int) -> list[str]:
 # The variant whose colour the line names (e.g. "Farben: Rot" in the details), else the variant with the most common prices. Colours
 # of several words ("Navy blau", "Dusty Rose") must appear as a whole; the longest named colour wins ("Dunkelblau" over "Blau").
 def _choose_variant(article: ShopArticle, text: str) -> ShopVariant:
-    words = f" {' '.join(_WORD.findall(text.casefold()))} "
     main = next(variant for variant in article.variants if variant.sku == article.main_variant)
-    named = [variant for variant in article.variants if _colour_phrase(variant.colour) and f" {_colour_phrase(variant.colour)} " in words]
-    if named:
-        longest = max(len(_colour_phrase(variant.colour)) for variant in named)
-        named = [variant for variant in named if len(_colour_phrase(variant.colour)) == longest]
-        chosen = main if main in named else named[0]
-    else:
-        chosen = main
+    chosen = _named_variant(article, text) or main
     # A textile: the first size named after «Grösse:» picks the variant of that size in the chosen colour (Tim, 30.11.2026).
     same_colour = [variant for variant in article.variants if variant.colour == chosen.colour]
     for wanted in _sizes_in_text(text):
@@ -297,6 +308,24 @@ def _choose_variant(article: ShopArticle, text: str) -> ShopVariant:
         if sized:
             return sized[0]
     return chosen
+
+
+# The variant whose colour the text names, None if it names none. Print colours do not count; a colour named as the article's colour
+# («Artikelfarbe Weiss») goes before colour words elsewhere in the text.
+def _named_variant(article: ShopArticle, text: str) -> ShopVariant | None:
+    text = _PRINT_COLOUR.sub(" ", text)
+    explicit = " ".join(part for match in _ARTICLE_COLOUR.findall(text) for part in match)
+    main = next((variant for variant in article.variants if variant.sku == article.main_variant), None)
+    for candidate in (explicit, text):
+        words = f" {' '.join(_WORD.findall(candidate.casefold()))} "
+        named = [
+            variant for variant in article.variants if _colour_phrase(variant.colour) and f" {_colour_phrase(variant.colour)} " in words
+        ]
+        if named:
+            longest = max(len(_colour_phrase(variant.colour)) for variant in named)
+            named = [variant for variant in named if len(_colour_phrase(variant.colour)) == longest]
+            return main if main in named else named[0]
+    return None
 
 
 # The sizes named in a position text: «Grösse: M» or «Grösse: 20× M, 30× L» (see DraftPosition.variant_text), in order. The last

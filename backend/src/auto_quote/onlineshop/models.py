@@ -57,6 +57,9 @@ class ShopVariant(BaseModel):
     fixed_sales_price: bool = False
     # Sales discount group of enventa (vkrabattgruppe_code), e.g. "RG_A".
     discount_group: str = ""
+    # The shop's «Einkaufsabschlag» in percent (custom_product_einkaufsabschlag, if the export has it): the supplier's discount on the
+    # purchase price of the export, which is often the list price. 0: see ShopConfig.purchase_discounts.
+    purchase_discount: float = 0.0
 
 
 class ShopArticle(BaseModel):
@@ -141,6 +144,10 @@ class ShopConfig(BaseModel):
     # export price does not follow it are fixed CHF prices and are not converted. bb's value is internal and lives only in the local
     # data/onlineshop/konfiguration.json (git-ignored).
     finishing_markup: float = 1.0
+    # The shop's «Einkaufsabschlag» in percent by supplier number, for articles whose export has none: the shop takes it off the
+    # article's purchase price (price − price / 100 × percent), not off print and setup. bb's values are internal and live only in the
+    # local data/onlineshop/konfiguration.json (git-ignored).
+    purchase_discounts: dict[str, float] = {}
     # Price shop articles from today's prices on the shop (see onlineshop/live.py); the export is the fallback. Kept for cache_minutes.
     live_prices: bool = True
     shop_url: str = "https://bbtrading.ch"

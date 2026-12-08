@@ -66,7 +66,11 @@ def price_configuration(
     if quantity < minimum:
         notes.append(f"Mindestmenge im Shop {minimum:g} Stk., Preis der ersten Staffel")
         warnings.append(f"Artikel im Shop erst ab {minimum:g} Stk. bestellbar")
-    purchase, complete = _purchase_in_chf(article_purchase, config)
+    # The cost price as the shop's «eNVenta Offerte» computes it: the export's purchase price less the Einkaufsabschlag (test cases
+    # 08.12.2026: for some suppliers the export price is the list price, the real cost price lower). Only the cost, not the sales price.
+    discount = purchase_discount(article, variant, config)
+    cost_tier = _discounted(article_purchase, discount)
+    purchase, complete = _purchase_in_chf(cost_tier, config)
     cost_complete &= complete
     components = [
         CalculationComponent(
@@ -81,8 +85,8 @@ def price_configuration(
             factors={"AF": variant.article_factor, "IQ": variant.import_quota},
             fixed_price=variant.fixed_sales_price,
             source=LIVE_SOURCE if live_article else EXPORT_SOURCE,
-            note=_tier_note(article_tier, variant.colour),
-            **_purchase_display(article_purchase, config),
+            note=_tier_note(article_tier, variant.colour, discount),
+            **_purchase_display(cost_tier, config),
         )
     ]
     total = quantity_decimal * decimal(article_tier.price if article_tier else 0.0)
@@ -321,11 +325,29 @@ def _purchase_display(tier: PriceTier | None, config: ShopConfig) -> dict:
     return {"purchase_currency": tier.currency, "purchase_price_in_currency": tier.price, "exchange_rate": rate}
 
 
-def _tier_note(tier: PriceTier | None, colour: str) -> str:
+def _tier_note(tier: PriceTier | None, colour: str, discount: float = 0.0) -> str:
     parts = [f"Shop-Staffel ab {tier.from_quantity:g} Stk." if tier else "keine Shop-Staffel"]
     if colour:
         parts.append(f"Variante {colour}")
+    if discount:
+        parts.append(f"EK abzüglich Einkaufsabschlag {discount:g} % wie im Shop")
     return ", ".join(parts)
+
+
+# The Einkaufsabschlag of a variant in percent: from the export, else the configured one of its supplier, else 0.
+def purchase_discount(article: ShopArticle, variant: ShopVariant, config: ShopConfig) -> float:
+    if variant.purchase_discount:
+        return variant.purchase_discount
+    supplier = article.supplier_id.split("_")[0] if "_" in article.supplier_id else article.supplier_id
+    return config.purchase_discounts.get(supplier, 0.0)
+
+
+# The shop rounds the tier to the cent and takes the percent off without rounding again (nextag-product.js, 08.12.2026).
+def _discounted(tier: PriceTier | None, percent: float) -> PriceTier | None:
+    if tier is None or not percent:
+        return tier
+    price = round_cent(decimal(tier.price))
+    return tier.model_copy(update={"price": float(price - price / 100 * decimal(percent))})
 
 
 # "vorderseite_oben" -> "Vorderseite oben"; positions of bb's own articles are already written out ("Vorderseite").
