@@ -424,6 +424,15 @@ export interface DraftPositionUpdate {
     margin_confirmed?: boolean;
 }
 
+// «Anweisung an das Tool»: what the instruction did. The draft is saved already; changes lists what changed, rejected what the tool does
+// not do because it does not concern the positions.
+export interface InstructionResult {
+    draft: QuoteDraft;
+    changes: string[];
+    questions: string[];
+    rejected: string[];
+}
+
 const EXTRACTIONS_PATH = "/extractions";
 const SHOP_PATH = "/onlineshop";
 const PRICE_LISTS_PATH = "/price-lists";
@@ -512,6 +521,11 @@ class QuoteDraftService extends ApiClient {
 
     deletePosition(extractionId: string, positionId: string): Promise<QuoteDraft> {
         return this.delete<QuoteDraft>(`${draftPath(extractionId)}/positions/${positionId}`);
+    }
+
+    // Reads the instruction with the model and does it at once, so it can take a few seconds.
+    runInstruction(extractionId: string, text: string): Promise<InstructionResult> {
+        return this.post<InstructionResult>(`${draftPath(extractionId)}/instruction`, { text });
     }
 
     orderPositions(extractionId: string, positionIds: string[]): Promise<QuoteDraft> {

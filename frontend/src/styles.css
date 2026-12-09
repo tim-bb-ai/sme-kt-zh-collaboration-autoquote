@@ -60,6 +60,8 @@ body {
 /* bb CI brand colours (design system «bb CI»), used by the one-screen quote view. Text on them is always black. */
 @theme {
     --color-bb-blau: #6ec4c6;
+    /* Blau 50 % is not in the CI set; derived from Blau 25 % the way the other 50 % tints relate to their 25 % tints. */
+    --color-bb-blau-50: #c3e3e5;
     --color-bb-blau-25: #e1f1f2;
     --color-bb-gruen: #b8e582;
     --color-bb-gruen-50: #ddeac4;

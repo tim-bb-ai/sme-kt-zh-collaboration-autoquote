@@ -7,6 +7,7 @@ import { ActionButton, PanelLabel, formatChf } from "@/components/offer/fields";
 import { ClosingSection } from "@/components/offer/closing-section";
 import { CustomerBlock } from "@/components/offer/customer-block";
 import { InboxPanel } from "@/components/offer/inbox-panel";
+import { InstructionPanel } from "@/components/offer/instruction-panel";
 import { PipelinePanel } from "@/components/offer/pipeline-panel";
 import { PositionCard } from "@/components/offer/position-card";
 import { ReviewPanel, openReviewItems, positionsWithMissingLines, positionsWithoutMargin } from "@/components/offer/review-panel";
@@ -179,6 +180,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                     ) : (
                         <>
                             <CustomerBlock workspace={workspace} />
+                            {hasQuote && <InstructionPanel workspace={workspace} />}
                             <div className="flex items-center justify-between gap-3 pt-3">
                                 <PanelLabel>{t("offer.positions.label")}</PanelLabel>
                                 <div className="flex gap-2">

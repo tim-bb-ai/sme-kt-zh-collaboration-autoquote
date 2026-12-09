@@ -50,9 +50,10 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
     const saveFinishings = (codes: string[]) => update(finishingValues(codes));
 
     return (
-        // Positions 1, 3, 5 … light blue, the others white, so the positions stand apart (Tim, 01.12.2026).
+        // Positions 2, 4, 6 … light blue, the others white, so the positions stand apart (Tim, 01.12.2026); the first is white below the
+        // instruction field in Blau 50 % (Tim, 09.12.2026).
         // A position without a price is red until sales sets one (Tim, 02.12.2026).
-        <article className={cn("rounded-lg border", hasNoPrice ? "border-bb-rot bg-bb-rot-25" : cn("border-border", number % 2 === 1 ? "bg-bb-blau-25" : "bg-white"))}>
+        <article className={cn("rounded-lg border", hasNoPrice ? "border-bb-rot bg-bb-rot-25" : cn("border-border", number % 2 === 0 ? "bg-bb-blau-25" : "bg-white"))}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-5 py-2.5">
                 <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-ink px-1.5 text-xs font-bold text-white tabular-nums">{number}</span>
                 {position.product_reference !== null && <span className="text-sm font-semibold tabular-nums">{position.product_reference}</span>}

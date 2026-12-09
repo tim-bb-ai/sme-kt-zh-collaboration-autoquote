@@ -451,3 +451,55 @@ class ReviewItemUpdate(BaseModel):
 
 class DraftPositionOrder(BaseModel):
     position_ids: list[str]
+
+
+# «Anweisung an das Tool»: the salesperson changes the positions by free text (e.g. «Mach aus Pos. 1 fünf Positionen mit den Grössen
+# S, M, L, XL, 2XL»). The model only turns the text into these actions; the code does them and prices the positions as always.
+class InstructionActionKind(StrEnum):
+    # A new position: an article by its number, the closest shop article to a search text, or a free line.
+    ADD = "add"
+    # A new position right below the position (and its earlier copies), with the values given changed.
+    COPY = "copy"
+    # The position itself with the values given changed.
+    UPDATE = "update"
+    # The position goes below another one.
+    MOVE = "move"
+    REMOVE = "remove"
+
+
+class InstructionAction(BaseModel):
+    kind: InstructionActionKind
+    # The position the action is on; "" for a new position.
+    position_id: str = ""
+    # The id of the position an add or a copy makes, until it exists (the number the instruction may name it by).
+    new_id: str = ""
+    # The number the position had in the view when the instruction was read, for the message what changed.
+    position_number: int = 0
+    # A new or moved position goes below this position; "" is the top, None (new position) before the closing lines.
+    after_id: str | None = None
+    after_number: int = 0
+    # None keeps the value of the position.
+    product_reference: str | None = None
+    search: str | None = None
+    title: str | None = None
+    details: str | None = None
+    unit: str | None = None
+    quantity: float | None = Field(default=None, gt=0)
+    color: str | None = None
+    size: str | None = None
+    # One finishing code of the shop per print position; [] for no finishing.
+    finishing_codes: list[str] | None = None
+    # «Label: value» lines of the article text, e.g. «Verpackung: Einzelbeutel»; each replaces the line of its label or is added.
+    text_lines: list[str] = []
+
+
+class DraftInstruction(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+# What the instruction did: the saved draft, a line per change, and what the tool asks or did not do (not about the positions).
+class InstructionResult(BaseModel):
+    draft: QuoteDraft
+    changes: list[str] = []
+    questions: list[str] = []
+    rejected: list[str] = []

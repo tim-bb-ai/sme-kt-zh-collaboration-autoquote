@@ -1,8 +1,11 @@
+import json
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from auto_quote.controllers.onlineshop import FINISHING_TEXT_PREFIX, OnlineshopController
+from loguru import logger
+
+from auto_quote.controllers.onlineshop import FINISHING_SEPARATOR, FINISHING_TEXT_PREFIX, OnlineshopController
 from auto_quote.controllers.quote import QuoteController
 from auto_quote.controllers.quote_calculation import (
     OWN_ROW_KEY,
@@ -15,6 +18,7 @@ from auto_quote.controllers.staff_directory import StaffDirectory
 from auto_quote.controllers.supplier_article import SOURCE_OFFER, SOURCE_URL, SupplierArticleController
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.errors import ConflictError, NotFoundError
+from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
 from auto_quote.mail.addresses import is_own_address
 from auto_quote.models.extraction import Extraction, ExtractionDatabase
 from auto_quote.models.product import Product
@@ -22,11 +26,15 @@ from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
 from auto_quote.models.quote_calculation import CalculatedComponent, CalculationComponent, ComponentGroup, LineCalculation
 from auto_quote.models.quote_draft import (
     DraftCustomer,
+    DraftInstruction,
     DraftPosition,
     DraftPositionInput,
     DraftPositionOrder,
     DraftPositionUpdate,
     ErpHeaderOptions,
+    InstructionAction,
+    InstructionActionKind,
+    InstructionResult,
     PkonfigArticles,
     PositionConfiguration,
     PositionConfigurationRequest,
@@ -36,10 +44,11 @@ from auto_quote.models.quote_draft import (
     ReviewItem,
     ReviewKind,
 )
-from auto_quote.onlineshop.search import ShopSearchResult
+from auto_quote.onlineshop.search import ShopArticleOptions, ShopSearchResult
 from auto_quote.price_lists.calculation import apply_component_edits
 from auto_quote.utils.ids import generate_id
-from auto_quote.utils.offer_text import offer_text
+from auto_quote.utils.json_schema import build_strict_object
+from auto_quote.utils.offer_text import TEXTILE_SIZE_LABEL, capitalised_line, offer_text
 
 
 NOTE_SHOP = "Onlineshop"
@@ -113,6 +122,57 @@ ARTICLE_NUMBER_FIELD_KEYS = ("artikelnummer", "article_number")
 # colour too («Farben: Weiss»). Drafts made before 08.12.2026 may still have «Farbe:».
 COLOUR_LINE_PREFIX = "Farben:"
 OLD_CHOSEN_COLOUR_LINE_PREFIX = "Farbe:"
+# «Anweisung an das Tool» (see run_instruction): a line of the article text the instruction sets, «Label: value».
+_TEXT_LINE = re.compile(r"^[^\W\d][^:]{0,40}:\s*\S")
+QUESTION_UNKNOWN_POSITION = "Pos. {number} gibt es nicht; welche Position ist gemeint?"
+QUESTION_COPY_ANCILLARY = "Pos. {number} sind Nebenkosten einer anderen Position und werden nicht kopiert."
+NEW_POSITION_PREFIX = "new:"
+QUESTION_MOVE_WHERE = "Wohin soll Pos. {number}?"
+QUESTION_ADD_WHAT = "Welcher Artikel soll als neue Position dazukommen?"
+NOTE_UNKNOWN_FINISHING = "Veredelung «{codes}» nicht gesetzt, die gibt es für diesen Artikel nicht"
+INSTRUCTION_SYSTEM_PROMPT = (
+    "You help a salesperson of bb trading werbeartikel ag, a Swiss supplier of promotional products, change the positions of a quote "
+    "draft. The input is the salesperson's instruction (German, free text) and the positions as JSON: number as shown in the view, "
+    "article number, text (title, then one «Label: value» line per attribute), details, quantity, unit, colour, size, the finishing "
+    "codes it has, and ancillary true for a line of one-off costs. Online shop articles also list their colours, sizes and "
+    "finishing_options (code and label). Carry out every part of the instruction that concerns the positions; the tool does the "
+    "actions in the order given and saves them at once. Never price anything: the tool prices every position itself.\n"
+    "Actions:\n"
+    "- add: a new position. article_number when the instruction or a listed position names one, else search with a short German "
+    "search text for the online shop (e.g. «Kaffeetasse Keramik»), else title for a free line. after_position: the number of the "
+    "position it goes below, 0 for the top, null for the end. Set the other values the instruction gives.\n"
+    "- copy: a new position made from position with the values given changed; the tool puts it right below the position. Use it when "
+    "the instruction wants the article once more, e.g. in another quantity («Pos. 2 zusätzlich in 500 Stück»), colour or size.\n"
+    "- update: position itself with the values given changed. article_number changes the article (the text of the new article "
+    "follows).\n"
+    "- move: position goes below after_position (0 for the top).\n"
+    "- remove: position goes.\n"
+    "- Every new position, made by add or copy, gets the next number after the listed positions and the new ones before it, in the "
+    "order of the actions (with 3 listed positions the first new one is number 4, the second 5); later actions can use that number, "
+    "e.g. to copy or change it.\n"
+    "- Splitting a position into several (e.g. «mach aus Pos. 1 fünf Positionen mit den Grössen S, M, L, XL, 2XL»): update the "
+    "position with the first value and copy it once for each further value, in the order given.\n"
+    "Values (null keeps the position's value):\n"
+    "- quantity, colour, unit. size: the size of a textile (e.g. «M»). Keep the quantity unless the instruction "
+    "gives one; when it splits a quantity over sizes or colours, give each position its quantity. When the article lists colours "
+    "or sizes, use its names (e.g. «XXL» when it lists XXL and the instruction says 2XL).\n"
+    "- title: the new first line of the article text. text_lines: lines of the article text as «Label: value» with a capital letter "
+    "after the colon, e.g. «Verpackung: Einzelbeutel», «Material: Baumwolle», «Details: Logo einfarbig»; each replaces the line of "
+    "its label. A size or colour goes into size or colour, never into text_lines. details: the whole new details text (the "
+    "customer-specific addition below the text), only when the instruction changes it; keep the lines of it the instruction does "
+    "not touch.\n"
+    "- finishing_codes: the finishing of an online shop article as codes from its finishing_options, one entry per print position "
+    "(the same code twice for two positions of that technique), [] for no finishing, null to keep. For other articles write the "
+    "finishing into text_lines («Veredelung: …»).\n"
+    "Rules:\n"
+    "- «alle Positionen» means every listed position except the lines with ancillary true.\n"
+    "- rejected: a short German message for each part of the instruction that does not concern the positions (customer, address, "
+    "header fields, terms, delivery time of the quote, reply mail, language, currency), e.g. «Kopfdaten ändert das Anweisungsfeld "
+    "nicht, nur Positionen.» Prices and margins are set by the tool and the P-Konfig, never here: reject them too, e.g. «Preise "
+    "rechnet das Tool selbst; bitte im P-Konfig anpassen.» Return no action for a rejected part.\n"
+    "- questions: short German questions when a part is unclear or names a position that is not listed; return no action for it. "
+    "Empty when all is clear."
+)
 
 
 class QuoteDraftController:
@@ -145,6 +205,8 @@ class QuoteDraftController:
         staff_directory: StaffDirectory | None = None,
         # The cost articles of the P-Konfig (see PkonfigArticle); None or a missing file: an empty list.
         pkonfig_articles_file: Path | None = None,
+        # Reads the salesperson's «Anweisung an das Tool» (see plan_instruction); None: no instructions.
+        llm: LLM | None = None,
     ):
         self.extraction_database = extraction_database
         self.quote_controller = quote_controller
@@ -159,6 +221,7 @@ class QuoteDraftController:
         self.header_options_file = header_options_file
         self.staff_directory = staff_directory
         self.pkonfig_articles_file = pkonfig_articles_file
+        self.llm = llm
 
     def get_pkonfig_articles(self) -> PkonfigArticles:
         if self.pkonfig_articles_file is None or not self.pkonfig_articles_file.is_file():
@@ -430,6 +493,240 @@ class QuoteDraftController:
             raise ConflictError("The new order must name every position of the draft exactly once")
         positions = [positions_by_id[position_id] for position_id in order.position_ids]
         return await self._save(extraction_id, draft.model_copy(update={"positions": positions}), positions_changed=False)
+
+    # «Anweisung an das Tool» (Tim, 09.12.2026: «alles beliebig mögliche schreiben … aber nur positionsbezogene Anweisungen», «und das
+    # dann auch so passiert»): the model turns the salesperson's free text into actions on the positions (add, copy, change, move,
+    # remove) and the tool does them at once, through the same steps as a change by hand, so the P-Konfig and the price formula price
+    # the positions as always; the model sees no price. What does not concern the positions is rejected with a short message. When a
+    # step fails, the draft stays as it was.
+    async def run_instruction(self, extraction_id: str, instruction: DraftInstruction) -> InstructionResult:
+        if self.llm is None:
+            raise ConflictError("No model is set up for instructions")
+        draft = await self.get_draft(extraction_id)
+        shown = [position for position in draft.positions if not position.closing]
+        content = json.dumps(
+            {
+                "instruction": instruction.text.strip(),
+                "positions": [self._instruction_position(number, position) for number, position in enumerate(shown, start=1)],
+            },
+            ensure_ascii=False,
+        )
+        result = await self.llm.generate_json(
+            messages=[LLMMessage(role=LLMRole.SYSTEM, content=INSTRUCTION_SYSTEM_PROMPT), LLMMessage(role=LLMRole.USER, content=content)],
+            json_schema=_instruction_schema(),
+            schema_name="draft_instruction",
+        )
+        questions = _texts(result.get("questions"))
+        rejected = _texts(result.get("rejected"))
+        actions = []
+        for raw in result.get("actions") or []:
+            added = sum(bool(action.new_id) for action in actions)
+            action, question = _instruction_action(raw, shown, added)
+            if question:
+                questions.append(question)
+            if action is not None:
+                actions.append(action)
+        if not actions:
+            return InstructionResult(draft=draft, questions=questions, rejected=rejected)
+        original = draft
+        changes: list[str] = []
+        try:
+            last_copy: dict[str, str] = {}
+            created: dict[str, str] = {}
+            for planned in actions:
+                # A new position named by its number: the id it got when it was added.
+                action = planned.model_copy(
+                    update={
+                        "position_id": created.get(planned.position_id, planned.position_id),
+                        "after_id": created.get(planned.after_id or "", planned.after_id),
+                    }
+                )
+                if action.kind == InstructionActionKind.REMOVE:
+                    continue
+                if action.position_id.startswith(NEW_POSITION_PREFIX):
+                    continue
+                if action.kind == InstructionActionKind.UPDATE:
+                    draft, done = await self._apply_changes(extraction_id, action.position_id, action)
+                    if done:
+                        changes.append(f"Pos. {action.position_number} geändert: {', '.join(done)}")
+                elif action.kind == InstructionActionKind.COPY:
+                    draft, copy_id = await self._copy_position(extraction_id, action.position_id, last_copy.get(action.position_id))
+                    last_copy[action.position_id] = copy_id
+                    created[planned.new_id] = copy_id
+                    draft, done = await self._apply_changes(extraction_id, copy_id, action)
+                    changes.append(f"Pos. {action.position_number} kopiert" + (f": {', '.join(done)}" if done else ""))
+                elif action.kind == InstructionActionKind.ADD:
+                    draft, new_id = await self._add_from_instruction(extraction_id, action)
+                    created[planned.new_id] = new_id
+                    follow = action.model_copy(update={"quantity": None, "product_reference": None})
+                    draft, done = await self._apply_changes(extraction_id, new_id, follow)
+                    added = draft.positions[_find_index(draft, new_id)]
+                    label = _first_line(added.description) + (f" ({added.product_reference})" if added.product_reference else "")
+                    changes.append(f"Neue Position: {label}, Menge {added.quantity:g}" + (f"; {', '.join(done)}" if done else ""))
+                elif action.kind == InstructionActionKind.MOVE:
+                    draft = await self._move_position(extraction_id, action.position_id, action.after_id or "")
+                    place = "an den Anfang" if not action.after_id else f"unter Pos. {action.after_number}"
+                    changes.append(f"Pos. {action.position_number} verschoben {place}")
+            for planned in actions:
+                action = planned.model_copy(update={"position_id": created.get(planned.position_id, planned.position_id)})
+                if action.kind == InstructionActionKind.REMOVE and any(position.id == action.position_id for position in draft.positions):
+                    draft = await self.delete_position(extraction_id, action.position_id)
+                    changes.append(f"Pos. {action.position_number} entfernt")
+        except Exception:
+            await self.extraction_database.save_draft(extraction_id, original)
+            raise
+        return InstructionResult(draft=draft, changes=changes, questions=questions, rejected=rejected)
+
+    # What the model sees of a position: no price, no purchase price; a shop article also with its colours, sizes and finishings.
+    def _instruction_position(self, number: int, position: DraftPosition) -> dict:
+        listed: dict = {
+            "number": number,
+            "article_number": position.product_reference or "",
+            "text": position.description,
+            "details": position.details,
+            "quantity": position.quantity,
+            "unit": position.unit,
+            "colour": position.color,
+            "size": position.size,
+            "finishing_codes": _finishing_codes(position.finishing, position.finishing_sides),
+            "ancillary": bool(position.ancillary_for),
+        }
+        options = self._shop_options(position.product_reference)
+        if options is not None:
+            listed["colours"] = options.colours
+            listed["sizes"] = options.sizes
+            listed["finishing_options"] = [{"code": finishing.code, "label": finishing.label} for finishing in options.finishings]
+        return listed
+
+    def _shop_options(self, reference: str | None) -> ShopArticleOptions | None:
+        if self.onlineshop_controller is None or not (reference or "").strip():
+            return None
+        return self.onlineshop_controller.article_options((reference or "").strip())
+
+    # A new position from an instruction: the article named, else the closest shop article to the search text, else a free line.
+    async def _add_from_instruction(self, extraction_id: str, action: InstructionAction) -> tuple[QuoteDraft, str]:
+        draft = await self.get_draft(extraction_id)
+        reference = action.product_reference
+        quantity = action.quantity or next((position.quantity for position in draft.positions if not position.closing), 1)
+        if not reference and action.search and self.shop_search is not None:
+            found = await self.shop_search(action.search, quantity, 1)
+            reference = found[0].product_reference if found else None
+        description = "" if reference else action.title or action.search or ""
+        index = None if action.after_id is None else self._index_below(draft.positions, action.after_id)
+        before = {position.id for position in draft.positions}
+        draft = await self.add_position(
+            extraction_id, DraftPositionInput(product_reference=reference, description=description, quantity=quantity, index=index)
+        )
+        new_id = next(position.id for position in draft.positions if position.id not in before and not position.closing)
+        return draft, new_id
+
+    # The index right below a position and the position of its one-off costs; "" is the top.
+    def _index_below(self, positions: list[DraftPosition], position_id: str) -> int:
+        index = next((index for index, position in enumerate(positions) if position.id == position_id), None)
+        if index is None:
+            return 0
+        index += 1
+        while index < len(positions) and positions[index].ancillary_for == position_id:
+            index += 1
+        return index
+
+    # Moves the position, with the position of its one-off costs, below another one ("" for the top).
+    async def _move_position(self, extraction_id: str, position_id: str, after_id: str) -> QuoteDraft:
+        draft = await self.get_draft(extraction_id)
+        block = [position for position in draft.positions if position.id == position_id or position.ancillary_for == position_id]
+        if after_id in {position.id for position in block}:
+            return draft
+        rest = [position for position in draft.positions if position not in block]
+        index = self._index_below(rest, after_id) if after_id else 0
+        order = [position.id for position in [*rest[:index], *block, *rest[index:]]]
+        return await self.order_positions(extraction_id, DraftPositionOrder(position_ids=order))
+
+    # A copy of the position (its P-Konfig too) right below it, below the copies made of it before and below the position of its
+    # one-off costs; the copy carries its one-off costs in its own price.
+    async def _copy_position(self, extraction_id: str, position_id: str, after_id: str | None) -> tuple[QuoteDraft, str]:
+        draft = await self.get_draft(extraction_id)
+        positions = list(draft.positions)
+        source = positions[_find_index(draft, position_id)]
+        anchor = after_id if after_id is not None and any(position.id == after_id for position in positions) else position_id
+        copy = source.model_copy(
+            update={
+                "id": generate_id(),
+                "ancillary_shown": False,
+                "ancillary_for": "",
+                "ancillary_purchase": None,
+                "margin_confirmed": False,
+            },
+            deep=True,
+        )
+        if source.ancillary_shown:
+            copy = await self._price(copy, reference_changed=False, description_given=True)
+        positions.insert(self._index_below(positions, anchor), copy)
+        return await self._save(extraction_id, draft.model_copy(update={"positions": positions})), copy.id
+
+    # The values of an instruction action on one position; returns the draft and what changed, for the message in the view. A size also
+    # goes into the article text as «Grösse Textilien: M» (Tim, 09.12.2026), so the positions of a split print apart («Ausführung wie
+    # oben, jedoch: …»). Another article comes first, as when the source is switched by hand, then the other values.
+    async def _apply_changes(self, extraction_id: str, position_id: str, action: InstructionAction) -> tuple[QuoteDraft, list[str]]:
+        draft = await self.get_draft(extraction_id)
+        position = draft.positions[_find_index(draft, position_id)]
+        done: list[str] = []
+        reference = (action.product_reference or "").strip()
+        if reference and reference != (position.product_reference or ""):
+            switch = DraftPositionUpdate(product_reference=reference, color="", size="", finishing="", finishing_sides=0)
+            draft = await self.update_position(extraction_id, position_id, switch)
+            position = draft.positions[_find_index(draft, position_id)]
+            done.append(f"Artikel {reference}")
+        update = DraftPositionUpdate()
+        if action.quantity is not None and action.quantity != position.quantity:
+            update.quantity = action.quantity
+            done.append(f"Menge {action.quantity:g}")
+        if action.unit is not None and action.unit != position.unit:
+            update.unit = action.unit
+            done.append(f"Einheit {action.unit}")
+        if action.color is not None and action.color != position.color:
+            update.color = action.color
+            done.append(f"Farbe {action.color}")
+        if action.size is not None and action.size != position.size:
+            update.size = action.size
+            done.append(f"Grösse {action.size}")
+        description = position.description
+        if update.color is not None:
+            description = await self._description_with_colour(position, update.color)
+        if action.title is not None and action.title != _first_line(description):
+            lines = description.splitlines() or [""]
+            description = "\n".join([action.title, *lines[1:]])
+            done.append(f"Titel «{action.title}»")
+        lines = list(action.text_lines)
+        done.extend(lines)
+        if update.size is not None:
+            lines.append(f"{TEXTILE_SIZE_LABEL}: {update.size}")
+        if lines:
+            description = _with_text_lines(description, lines)
+        if description != position.description:
+            update.description = description
+        details = action.details if action.details is not None and action.details.strip() != position.details.strip() else None
+        if details is not None:
+            done.append("Details")
+        if action.finishing_codes is not None:
+            options = self._shop_options(position.product_reference)
+            known = {finishing.code: finishing.label for finishing in options.finishings} if options is not None else {}
+            unknown = [code for code in action.finishing_codes if code not in known]
+            if unknown:
+                done.append(NOTE_UNKNOWN_FINISHING.format(codes=", ".join(unknown)))
+            elif _finishing_codes(position.finishing, position.finishing_sides) != action.finishing_codes:
+                update.finishing, update.finishing_sides = _finishing_values(action.finishing_codes)
+                shop = self.onlineshop_controller
+                text = shop.finishing_text(update.finishing, update.finishing_sides) if shop is not None else ""
+                base = details if details is not None else position.details
+                kept = [line for line in base.splitlines() if line.strip() and not line.startswith(FINISHING_TEXT_PREFIX)]
+                details = "\n".join([*kept, text] if text else kept)
+                labels = [known[code] for code in action.finishing_codes]
+                done.append(f"Veredelung {' + '.join(labels)}" if labels else "ohne Veredelung")
+        if details is not None:
+            update.details = details
+        if not update.model_dump(exclude_none=True, exclude={"clear_manual_price"}):
+            return draft, done
+        return await self.update_position(extraction_id, position_id, update), done
 
     # After a change of the positions the one-off costs are brought in line (see _ancillary_lines).
     async def _save(self, extraction_id: str, draft: QuoteDraft, positions_changed: bool = True) -> QuoteDraft:
@@ -897,6 +1194,127 @@ def _find_index(draft: QuoteDraft, position_id: str) -> int:
     if index is None:
         raise NotFoundError("Position", position_id)
     return index
+
+
+def _instruction_schema() -> dict:
+    nullable_text = {"type": ["string", "null"]}
+    action = build_strict_object(
+        {
+            "kind": {"type": "string", "enum": [kind.value for kind in InstructionActionKind]},
+            "position": {"type": ["integer", "null"]},
+            "after_position": {"type": ["integer", "null"]},
+            "article_number": nullable_text,
+            "search": nullable_text,
+            "title": nullable_text,
+            "details": nullable_text,
+            "unit": nullable_text,
+            "quantity": {"type": ["number", "null"]},
+            "colour": nullable_text,
+            "size": nullable_text,
+            "finishing_codes": {"type": ["array", "null"], "items": {"type": "string"}},
+            "text_lines": {"type": "array", "items": {"type": "string"}},
+        }
+    )
+    texts = {"type": "array", "items": {"type": "string"}}
+    return build_strict_object({"actions": {"type": "array", "items": action}, "questions": texts, "rejected": texts})
+
+
+# One action of the model on the positions shown, with the numbers turned into the positions' ids; or a question when it names a
+# position that is not there.
+# A new position (add or copy) gets the number after the listed ones and the new ones before it, so later actions can name it; until it
+# exists its id is NEW_POSITION_PREFIX with that number (see run_instruction).
+def _instruction_action(raw: dict, shown: list[DraftPosition], added: int) -> tuple[InstructionAction | None, str | None]:
+    try:
+        kind = InstructionActionKind(raw.get("kind"))
+    except ValueError:
+        logger.warning(f"The model returned an unknown instruction action: {raw.get('kind')}")
+        return None, None
+
+    def id_of(number: object) -> str | None:
+        if not isinstance(number, int) or number < 1:
+            return None
+        if number <= len(shown):
+            return shown[number - 1].id
+        return f"{NEW_POSITION_PREFIX}{number}" if number <= len(shown) + added else None
+
+    new_number = len(shown) + added + 1
+    new_id = f"{NEW_POSITION_PREFIX}{new_number}" if kind in (InstructionActionKind.ADD, InstructionActionKind.COPY) else ""
+    number = new_number if kind == InstructionActionKind.ADD else raw.get("position")
+    position_id = id_of(number) if kind != InstructionActionKind.ADD else ""
+    if position_id is None:
+        return None, QUESTION_UNKNOWN_POSITION.format(number=number)
+    if kind == InstructionActionKind.COPY and any(position.id == position_id and position.ancillary_for for position in shown):
+        return None, QUESTION_COPY_ANCILLARY.format(number=number)
+    after_number = raw.get("after_position")
+    after_id = None
+    if kind in (InstructionActionKind.ADD, InstructionActionKind.MOVE) and after_number is not None:
+        after_id = id_of(after_number) if after_number != 0 else ""
+        if after_id is None:
+            return None, QUESTION_UNKNOWN_POSITION.format(number=after_number)
+    if kind == InstructionActionKind.MOVE and after_id is None:
+        return None, QUESTION_MOVE_WHERE.format(number=number)
+    quantity = raw.get("quantity")
+    codes = raw.get("finishing_codes")
+    action = InstructionAction(
+        kind=kind,
+        position_id=position_id,
+        position_number=number if isinstance(number, int) else 0,
+        new_id=new_id,
+        after_id=after_id,
+        after_number=after_number if isinstance(after_number, int) else 0,
+        product_reference=_given(raw.get("article_number")),
+        search=_given(raw.get("search")),
+        title=_given(raw.get("title")),
+        details=raw.get("details") if isinstance(raw.get("details"), str) else None,
+        unit=_given(raw.get("unit")),
+        quantity=quantity if isinstance(quantity, int | float) and quantity > 0 else None,
+        color=_given(raw.get("colour")),
+        size=_given(raw.get("size")),
+        finishing_codes=[str(code).strip() for code in codes if str(code).strip()] if isinstance(codes, list) else None,
+        text_lines=[capitalised_line(line.strip()) for line in raw.get("text_lines") or [] if _TEXT_LINE.match(line.strip())],
+    )
+    if kind == InstructionActionKind.ADD and not (action.product_reference or action.search or action.title):
+        return None, QUESTION_ADD_WHAT
+    return action, None
+
+
+# The finishing of a position as one code per print position, and back (as the finishing fields of the position card do).
+def _finishing_codes(finishing: str, finishing_sides: int) -> list[str]:
+    codes = [code.strip() for code in finishing.split(FINISHING_SEPARATOR) if code.strip()]
+    return codes * finishing_sides if len(codes) == 1 and finishing_sides > 1 else codes
+
+
+def _finishing_values(codes: list[str]) -> tuple[str, int]:
+    if not codes:
+        return "", 0
+    return (codes[0] if len(set(codes)) == 1 else FINISHING_SEPARATOR.join(codes)), len(codes)
+
+
+# The article text with «Label: value» lines set: a line of the same label is replaced where it stands, another is added, and the text
+# gets the guide's order (offer_text).
+def _with_text_lines(description: str, lines: list[str]) -> str:
+    text = description.splitlines() or [""]
+    for line in lines:
+        label = line.split(":", 1)[0].strip().casefold()
+        index = next((index for index, kept in enumerate(text[1:], start=1) if kept.split(":", 1)[0].strip().casefold() == label), None)
+        if index is None:
+            text.append(line)
+        else:
+            text[index] = line
+    return offer_text("\n".join(text))
+
+
+def _first_line(text: str) -> str:
+    return next((line.strip() for line in text.splitlines() if line.strip()), "")
+
+
+# A value the model gives for a field; None or an empty text keeps the position's value.
+def _given(value: object) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _texts(values: object) -> list[str]:
+    return [str(value).strip() for value in values if str(value).strip()] if isinstance(values, list) else []
 
 
 # The quote's address is company, contact, street and postal code with city, each left out when empty (see QuoteTemplateController).

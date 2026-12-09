@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { QuoteLanguages, ReplyLanguages } from "@/services/extraction";
 import type { Extraction, QuoteCalculation, QuoteLanguage, SalesAnswer } from "@/services/extraction";
 import { quoteDraftService } from "@/services/quote-draft";
-import type { AttachmentCategory, DraftPositionInput, DraftPositionUpdate, HandoverConfirmation, QuoteDraft, QuoteDraftUpdate } from "@/services/quote-draft";
+import type { AttachmentCategory, DraftPositionInput, DraftPositionUpdate, HandoverConfirmation, InstructionResult, QuoteDraft, QuoteDraftUpdate } from "@/services/quote-draft";
 import { downloadFile } from "@/lib/download";
 
 // What runs in the background right now; the left column shows it in the AI steps.
@@ -43,6 +43,8 @@ export interface QuoteWorkspace {
     // «Nebenkosten ausweisen»: the one-off costs of the position as a position of their own right below it.
     showAncillary: (positionId: string) => Promise<void>;
     movePosition: (positionId: string, offset: number) => Promise<void>;
+    // «Anweisung an das Tool»: does the instruction on the positions and shows the saved draft; null when it failed (the error shows).
+    runInstruction: (text: string) => Promise<Omit<InstructionResult, "draft"> | null>;
     setReviewItemResolved: (itemId: string, resolved: boolean) => Promise<void>;
     openPdf: () => Promise<void>;
     downloadReplyMail: () => Promise<void>;
@@ -277,6 +279,27 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         [extraction, showDraft],
     );
 
+    const runInstruction = useCallback(
+        async (text: string): Promise<Omit<InstructionResult, "draft"> | null> => {
+            if (extraction === null) {
+                return null;
+            }
+            setSavingCount((count) => count + 1);
+            setError(null);
+            try {
+                const { draft: nextDraft, ...result } = await quoteDraftService.runInstruction(extraction.id, text);
+                showDraft(extraction.id, nextDraft);
+                return result;
+            } catch (runError) {
+                setError(errorText(runError));
+                return null;
+            } finally {
+                setSavingCount((count) => count - 1);
+            }
+        },
+        [extraction, showDraft],
+    );
+
     return {
         extraction,
         draft,
@@ -298,6 +321,7 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         deletePosition: (positionId) => save((id) => quoteDraftService.deletePosition(id, positionId)),
         showAncillary: (positionId) => save((id) => quoteDraftService.showAncillary(id, positionId)),
         movePosition,
+        runInstruction,
         setReviewItemResolved: (itemId, resolved) => save((id) => quoteDraftService.updateReviewItem(id, itemId, resolved)),
         openPdf,
         downloadReplyMail,

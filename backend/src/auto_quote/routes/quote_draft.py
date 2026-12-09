@@ -5,10 +5,12 @@ from fastapi import APIRouter, Depends
 from auto_quote.auth.auth_provider import AuthProvider, User
 from auto_quote.controllers.quote_draft import QuoteDraftController
 from auto_quote.models.quote_draft import (
+    DraftInstruction,
     DraftPositionInput,
     DraftPositionOrder,
     DraftPositionUpdate,
     ErpHeaderOptions,
+    InstructionResult,
     PkonfigArticles,
     PositionConfiguration,
     PositionConfigurationRequest,
@@ -76,5 +78,10 @@ def create_quote_draft_router(quote_draft_controller: QuoteDraftController, auth
     @router.patch(ApiPaths.DRAFT_REVIEW_ITEM)
     async def update_review_item(extraction_id: str, item_id: str, item_update: ReviewItemUpdate, user: CurrentUser) -> QuoteDraft:
         return await quote_draft_controller.update_review_item(extraction_id, item_id, item_update.resolved)
+
+    # «Anweisung an das Tool»: does the salesperson's instruction on the positions at once and says what changed.
+    @router.post(ApiPaths.DRAFT_INSTRUCTION)
+    async def run_instruction(extraction_id: str, instruction: DraftInstruction, user: CurrentUser) -> InstructionResult:
+        return await quote_draft_controller.run_instruction(extraction_id, instruction)
 
     return router

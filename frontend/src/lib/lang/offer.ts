@@ -140,6 +140,16 @@ export const offerEn = {
             phone: "Phone",
         },
     },
+    instruction: {
+        label: "Instruction to the tool",
+        hint: "Enter carries it out, Shift+Enter starts a new line. Only instructions on positions; the tool prices them itself.",
+        send: "Carry out",
+        running: "The tool is carrying out the instruction…",
+        changed: "The tool changed:",
+        nothing: "The tool changed nothing.",
+        questions: "Questions of the tool:",
+        rejected: "Not carried out:",
+    },
     positions: {
         label: "Positions",
         add: "Position",
@@ -531,6 +541,16 @@ export const offerDe: typeof offerEn = {
             email: "E-Mail",
             phone: "Telefon",
         },
+    },
+    instruction: {
+        label: "Anweisung an das Tool",
+        hint: "Enter führt aus, Shift+Enter gibt eine neue Zeile. Nur Anweisungen zu Positionen; die Preise rechnet das Tool selbst.",
+        send: "Ausführen",
+        running: "Das Tool führt die Anweisung aus…",
+        changed: "Das Tool hat geändert:",
+        nothing: "Das Tool hat nichts geändert.",
+        questions: "Rückfragen des Tools:",
+        rejected: "Nicht ausgeführt:",
     },
     positions: {
         label: "Positionen",
