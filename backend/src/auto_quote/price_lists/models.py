@@ -17,13 +17,16 @@ class PriceKind(StrEnum):
 class PriceBasisSource(StrEnum):
     FILE_NAME = "file_name"
     DOCUMENT = "document"
+    # A list price whose discount neither the file name nor the document gives: the supplier's Grundrabatt from bb's list.
+    SUPPLIER_DISCOUNT = "supplier_discount"
 
 
 class PriceBasis(BaseModel):
-    """How the prices of one price list become our purchase price. The file name always wins over hints in the document."""
+    """How the prices of one price list become our purchase price. The file name always wins over hints in the document; when both
+    leave the discount on list prices open, the supplier's Grundrabatt counts."""
 
     kind: PriceKind
-    # Only for gross prices; None when neither the file name nor the document says it, then the purchase price is unknown.
+    # Only for gross prices; None when neither the file name, the document nor the Grundrabatt list says it: purchase price unknown.
     discount_percent: float | None = None
     source: PriceBasisSource
     # The words the basis was read from, e.g. "brutto -34%", to show where a purchase price comes from.

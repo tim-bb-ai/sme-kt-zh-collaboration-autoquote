@@ -14,6 +14,7 @@ from pathlib import Path, PurePath
 from loguru import logger
 
 from auto_quote.controllers.supplier_directory import SupplierDirectory
+from auto_quote.controllers.supplier_discounts import SupplierDiscounts
 from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType
 from auto_quote.errors import NotFoundError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
@@ -197,6 +198,8 @@ class SupplierArticleController:
         exchange_rates: Callable[[], dict[str, float]],
         # bb's supplier list: name and the currency bb buys in, per supplier number.
         supplier_directory: SupplierDirectory | None = None,
+        # bb's Grundrabatt per supplier (enventa export, local): taken off the article price read from a supplier's page.
+        supplier_discounts: SupplierDiscounts | None = None,
     ):
         self.llm = llm
         self.extraction_database = extraction_database
@@ -206,6 +209,7 @@ class SupplierArticleController:
         self.document_readers = document_readers
         self.exchange_rates = exchange_rates
         self.supplier_directory = supplier_directory
+        self.supplier_discounts = supplier_discounts
 
     def get_factors(self) -> SupplierFactors:
         if not self.factors_file.is_file():
@@ -227,13 +231,16 @@ class SupplierArticleController:
             return SupplierPrice(None, [], "Kein Einkaufspreis gelesen, Preis bitte von Hand setzen")
         if factor is None:
             return SupplierPrice(None, [], "Kein Lieferantenfaktor (LF) hinterlegt, Preis bitte von Hand setzen")
-        components = calculate_components(self._components(article, quantity, rate, factor, source_label), quantity)
+        base_discount = self._base_discount(article, source_label)
+        components = calculate_components(self._components(article, quantity, rate, factor, source_label, base_discount), quantity)
         price = sales_price(components)
         provisional = " (vorläufig)" if factors.provisional and not _has_own_factor(factors, article) else ""
         currency = article.currency.upper()
         rate_text = "" if currency == CHF else f" × Kurs {rate:g}"
         supplier = article.supplier_name or article.supplier_number or "Lieferant"
         discount = f" − {article.discount_percent:g} % Rabatt" if article.discount_percent else ""
+        if base_discount:
+            discount = f" − {base_discount:g} % Grundrabatt auf den Artikel"
         note = f"{source_label}: {supplier}, EK {currency}{discount}{rate_text} × LF {factor:g}{provisional}"
         left_out = [cost for cost in article.costs if not cost.counted and cost.label.strip()]
         options = list(dict.fromkeys(cost.label.strip() for cost in left_out if not cost.shared))
@@ -244,8 +251,21 @@ class SupplierArticleController:
             note += f". Schon beim ersten Artikel der Offerte eingerechnet: {', '.join(shared)}"
         return SupplierPrice(price, components, note)
 
+    # A supplier's page shows list prices: without a discount named on the page, the supplier's Grundrabatt comes off the article
+    # price only; print, setup and other costs stay net (Tim, 09.12.2026). A supplier's offer to bb keeps its prices as they are.
+    def _base_discount(self, article: SupplierArticleData, source_label: str) -> float:
+        if source_label != SOURCE_URL or article.discount_percent or self.supplier_discounts is None:
+            return 0.0
+        return self.supplier_discounts.for_supplier(article.supplier_number) or 0.0
+
     def _components(
-        self, article: SupplierArticleData, quantity: float, rate: float, factor: float, source_label: str
+        self,
+        article: SupplierArticleData,
+        quantity: float,
+        rate: float,
+        factor: float,
+        source_label: str,
+        base_discount: float = 0.0,
     ) -> list[CalculationComponent]:
         factors = {EXCHANGE_RATE_LABEL: rate, SUPPLIER_FACTOR_LABEL: factor}
         common = {
@@ -276,7 +296,8 @@ class SupplierArticleController:
             )
 
         tier = _reached(article.price_tiers, quantity)
-        components = [_priced(ARTICLE_POSITION, article.name or "Artikel", ComponentGroup.ARTICLE, tier.price, article.discount_percent)]
+        article_discount = article.discount_percent or base_discount
+        components = [_priced(ARTICLE_POSITION, article.name or "Artikel", ComponentGroup.ARTICLE, tier.price, article_discount)]
         # Options the customer did not ask for and shared costs counted with another article stay out of the price.
         costs = [cost for cost in article.costs if cost.counted]
         per_piece: dict[str, list[SupplierCost]] = {}

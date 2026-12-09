@@ -4,6 +4,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from auto_quote.controllers.supplier_discounts import SupplierDiscounts
 from auto_quote.errors import ConfigurationFileError
 from auto_quote.models.product import Product, ProductDatabase, ProductInput
 from auto_quote.models.quote_calculation import CalculatedComponent
@@ -18,6 +19,8 @@ from auto_quote.price_lists.catalogue import build_catalogue_products, catalogue
 from auto_quote.price_lists.models import (
     FinishingOption,
     ImportedFile,
+    PriceBasis,
+    PriceBasisSource,
     PriceKind,
     PriceListData,
     PriceListImportResult,
@@ -46,8 +49,8 @@ class PriceListController:
 
     The source folder has one folder per supplier, with its price lists (Excel or PDF) and a lieferant.json with what the lists do not
     say (supplier number, factors, finishing prices). Our purchase price (EK) of every article is the net price of the list, or its list
-    price less the discount named in the file name or, failing that, in the document. Purchase prices are kept in the data file only;
-    the catalogue gets the sales prices, so they never reach the model."""
+    price less the discount named in the file name or, failing that, in the document or, failing both, the supplier's Grundrabatt from
+    bb's list. Purchase prices are kept in the data file only; the catalogue gets the sales prices, so they never reach the model."""
 
     def __init__(
         self,
@@ -57,11 +60,14 @@ class PriceListController:
         # The CFO's rates (CHF per unit), kept in the online shop configuration and editable in the admin; they win over a rate in
         # the supplier's lieferant.json.
         exchange_rates: Callable[[], dict[str, float]] | None = None,
+        # bb's Grundrabatt per supplier (enventa export, local): the discount on list prices when a price list does not name it.
+        supplier_discounts: SupplierDiscounts | None = None,
     ):
         self.product_database = product_database
         self.source_folder = source_folder
         self.data_file = data_file
         self.exchange_rates = exchange_rates
+        self.supplier_discounts = supplier_discounts
         self._data: PriceListData | None = None
         self._data_mtime: float | None = None
 
@@ -184,6 +190,20 @@ class PriceListController:
         supplier = data.suppliers.get(entry.supplier_number) if entry is not None else None
         return supplier.provisional_note if supplier is not None else ""
 
+    # A price list of list prices that names no discount (file name and document) takes the supplier's Grundrabatt (Tim, 09.12.2026).
+    def _with_supplier_discount(self, basis: PriceBasis | None, supplier: SupplierConfig) -> PriceBasis | None:
+        if basis is None or basis.kind != PriceKind.GROSS or basis.discount_percent is not None or self.supplier_discounts is None:
+            return basis
+        discount = self.supplier_discounts.for_supplier(supplier.supplier_number)
+        if discount is None:
+            return basis
+        return PriceBasis(
+            kind=PriceKind.GROSS,
+            discount_percent=discount,
+            source=PriceBasisSource.SUPPLIER_DISCOUNT,
+            hint=f"{basis.hint}, Grundrabatt Lieferant {discount:g} %",
+        )
+
     def _read_supplier_articles(
         self, folder: Path, supplier: SupplierConfig, files: list[ImportedFile], warnings: list[str]
     ) -> list[SupplierArticle]:
@@ -199,7 +219,7 @@ class PriceListController:
                 continue
             if content is None:
                 continue
-            basis = detect_price_basis(path.name, content.document_text)
+            basis = self._with_supplier_discount(detect_price_basis(path.name, content.document_text), supplier)
             currency = detect_currency(path.name, content.document_text) or DEFAULT_CURRENCY
             files.append(
                 ImportedFile(supplier=folder.name, file_name=path.name, article_count=len(content.articles), basis=basis, currency=currency)
@@ -208,7 +228,8 @@ class PriceListController:
                 warnings.append(f"{folder.name}/{path.name}: keine Artikel gefunden")
             if basis is None or not basis.is_known:
                 warnings.append(
-                    f"{folder.name}/{path.name}: Einkaufspreis nicht bestimmbar (kein Rabatt oder «netto» im Dateinamen oder im Dokument)"
+                    f"{folder.name}/{path.name}: Einkaufspreis nicht bestimmbar (kein Rabatt oder «netto» im Dateinamen oder im Dokument, "
+                    "kein Grundrabatt des Lieferanten)"
                 )
             for raw in content.articles:
                 purchase_price = None

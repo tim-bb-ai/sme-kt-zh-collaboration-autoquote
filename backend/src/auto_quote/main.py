@@ -25,6 +25,7 @@ from auto_quote.controllers.retrieval import RetrievalController
 from auto_quote.controllers.staff_directory import StaffDirectory
 from auto_quote.controllers.supplier_article import SupplierArticleController
 from auto_quote.controllers.supplier_directory import SupplierDirectory
+from auto_quote.controllers.supplier_discounts import SupplierDiscounts
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.documents.reader.document_reader import DocumentType
 from auto_quote.documents.reader.docx import DOCXDocumentReader
@@ -98,6 +99,10 @@ quote_configuration_controller = QuoteConfigurationController(quote_configuratio
 
 product_database = JSONFileProductDatabase(json_file_path=DATA_FOLDER / "products.json")
 product_controller = ProductController(product_database=product_database)
+# bb's Grundrabatt per supplier (enventa export, local): replace the file with a new export, it is read again by itself.
+supplier_discounts = SupplierDiscounts(
+    Path(os.getenv("SUPPLIER_DISCOUNT_FILE") or DATA_FOLDER / "lieferanten" / "Grundrabatt_Offerttool.xlsx")
+)
 # Supplier price lists, one folder per supplier; outside the repository because they hold purchase prices.
 price_list_controller = PriceListController(
     product_database=product_database,
@@ -105,6 +110,7 @@ price_list_controller = PriceListController(
     data_file=PRICE_LIST_DATA_FILE,
     # The online shop controller is made below; the rates are read when a price is calculated.
     exchange_rates=lambda: onlineshop_controller.get_config().exchange_rates,
+    supplier_discounts=supplier_discounts,
 )
 # The online shop export (articles, variants, print techniques with prices); outside the repository because it holds purchase prices.
 onlineshop_export_folder = os.getenv("ONLINESHOP_EXPORT_FOLDER")
@@ -212,6 +218,7 @@ supplier_article_controller = SupplierArticleController(
     exchange_rates=lambda: onlineshop_controller.get_config().exchange_rates,
     # bb's supplier list (enventa export, local): replace the file with a new export, it is read again by itself.
     supplier_directory=SupplierDirectory(Path(os.getenv("SUPPLIER_LIST_FILE") or DATA_FOLDER / "lieferanten" / "bb_Lieferanten.xlsx")),
+    supplier_discounts=supplier_discounts,
 )
 app.include_router(create_supplier_article_router(supplier_article_controller=supplier_article_controller, auth_provider=auth_provider))
 # The bottom-up calculation of a quote (purchase prices, factors, margin), from a file next to the other data; see QuoteCalculationController.
