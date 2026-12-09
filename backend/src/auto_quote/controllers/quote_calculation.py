@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -57,7 +57,8 @@ ANCILLARY_LABEL = "Nebenkosten"
 # Margen-Obergrenze (Tim, 08.12.2026): it applies to articles entered new, from a URL or a supplier offer, only.
 MARGIN_CAP_SOURCES = (PositionSource.URL, PositionSource.SUPPLIER_OFFER)
 MARGIN_CAP_NOTE = "Margen-Obergrenze: LF {before:g} auf {after:g}"
-FACTOR_DECIMALS = Decimal("0.0001")
+# The lowered LF has two decimals as in enventa (Tim, 09.12.2026), cut down so the margin never goes above the limit.
+FACTOR_DECIMALS = Decimal("0.01")
 
 
 # The one-off costs of a position as a charge of their own (see QuoteCalculationController.ancillary_charge).
@@ -462,7 +463,7 @@ def _scalable(row: CalculatedComponent) -> bool:
 
 def _with_factor_share(row: CalculatedComponent, share: Decimal, quantity: Decimal) -> CalculatedComponent:
     before = row.factors[SUPPLIER_FACTOR_LABEL]
-    after = float((decimal(before) * share).quantize(FACTOR_DECIMALS, rounding=ROUND_HALF_UP))
+    after = float((decimal(before) * share).quantize(FACTOR_DECIMALS, rounding=ROUND_DOWN))
     component = CalculationComponent(**row.model_dump(include=set(CalculationComponent.model_fields)))
     note = "; ".join(part for part in (MARGIN_CAP_NOTE.format(before=before, after=after), row.note) if part)
     return calculate_component(

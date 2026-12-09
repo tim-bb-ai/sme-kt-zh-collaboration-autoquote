@@ -293,7 +293,7 @@ export const app: typeof englishApp = {
                 },
                 maxMargin: {
                     label: "Marge maximale (%)",
-                    help: "Uniquement pour les articles saisis à nouveau (URL avec capture, offre fournisseur) : si la marge calculée est plus élevée, l'outil baisse le LF dans le P-Konfig jusqu'à la marge maximale. Vide signifie sans limite.",
+                    help: "Uniquement pour les articles saisis à nouveau (URL avec capture, offre fournisseur) : si la marge calculée est plus élevée, l'outil baisse le LF dans le P-Konfig, arrondi vers le bas à deux décimales, pour que la marge soit égale ou juste inférieure à la marge maximale. Vide signifie sans limite.",
                 },
             },
             businessRules: {

@@ -290,7 +290,7 @@ export const app = {
                 },
                 maxMargin: {
                     label: "Margin cap (%)",
-                    help: "Only for articles entered new (URL with screenshot, supplier offer): when the calculated margin is higher, the tool lowers the LF in the P-Konfig until the margin matches the cap. Empty means no cap.",
+                    help: "Only for articles entered new (URL with screenshot, supplier offer): when the calculated margin is higher, the tool lowers the LF in the P-Konfig, cut to two decimals, so the margin is at or just below the cap. Empty means no cap.",
                 },
             },
             businessRules: {

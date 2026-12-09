@@ -293,7 +293,7 @@ export const app: typeof englishApp = {
                 },
                 maxMargin: {
                     label: "Margine massimo (%)",
-                    help: "Solo per articoli inseriti ex novo (URL con screenshot, offerta fornitore): se il margine calcolato è più alto, lo strumento abbassa il LF nel P-Konfig fino al margine massimo. Vuoto significa nessun limite.",
+                    help: "Solo per articoli inseriti ex novo (URL con screenshot, offerta fornitore): se il margine calcolato è più alto, lo strumento abbassa il LF nel P-Konfig, arrotondato per difetto a due decimali, così che il margine sia pari o appena sotto il margine massimo. Vuoto significa nessun limite.",
                 },
             },
             businessRules: {

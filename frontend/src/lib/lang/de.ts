@@ -292,7 +292,7 @@ export const app: typeof englishApp = {
                 },
                 maxMargin: {
                     label: "Margen-Obergrenze in %",
-                    help: "Nur für neu erfasste Artikel (URL mit Screenshot, Lieferantenofferte): Liegt die errechnete Marge darüber, senkt das Tool den LF in der P-Konfig, bis die Marge der Obergrenze entspricht. Leer heisst keine Obergrenze.",
+                    help: "Nur für neu erfasste Artikel (URL mit Screenshot, Lieferantenofferte): Liegt die errechnete Marge darüber, senkt das Tool den LF in der P-Konfig auf zwei Nachkommastellen abgerundet, sodass die Marge auf oder knapp unter der Obergrenze liegt. Leer heisst keine Obergrenze.",
                 },
             },
             businessRules: {
