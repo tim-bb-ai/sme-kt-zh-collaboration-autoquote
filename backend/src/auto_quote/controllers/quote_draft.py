@@ -81,6 +81,12 @@ MAX_SUGGESTIONS = 3
 REVIEW_MISSING_PRODUCT = "Kein Shopartikel gefunden für «{description}»"
 REVIEW_CUSTOMER_QUESTION = "{question}"
 REVIEW_EMPTY_LINE = "Leere Zeile «{description}» ohne Artikel und ohne Preis weggelassen; bitte prüfen, ob sie in die Offerte gehört"
+REVIEW_GRAPHIC_LINE = (
+    "Der Kunde wünscht Grafikvorschläge; sie sind kostenlos und stehen darum nicht als Position in der Offerte. "
+    "Die Anfrage an die Grafik bereitet der Knopf «Grafikvorschlag» oben vor, mit den Logos im Anhang."
+)
+# A free line for graphic or layout proposals: bb makes them free of charge, so they are no position (Tim, 10.12.2026, R01).
+_GRAPHIC_LINE = re.compile(r"grafik|graphic|layout|gestaltungsvorschl|visualisierung|druckvorschau|mockup|mock-up", re.IGNORECASE)
 # Free lines the model sometimes makes from a rule or a word of the request instead of an article: an article number alone
 # (e.g. «123_ABC_000») or customs, which the calculation adds itself.
 _REFERENCE_ONLY = re.compile(r"^\d{3,}_\w+$")
@@ -911,7 +917,7 @@ class QuoteDraftController:
         ]
         if quote is None:
             return QuoteDraft(customer=from_request, review_items=review_items)
-        empty = [line for line in quote.lines if _is_empty_line(line)]
+        empty = [line for line in quote.lines if _is_empty_line(line) or _is_graphic_line(line)]
         review_items = [
             *[ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=question) for question in quote.questions_for_sales],
             *[await self._missing_product_item(product.description, product.quantity) for product in quote.missing_products],
@@ -920,7 +926,13 @@ class QuoteDraftController:
                     id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=REVIEW_EMPTY_LINE.format(description=line.description)
                 )
                 for line in empty
+                if not _is_graphic_line(line)
             ],
+            *(
+                [ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=REVIEW_GRAPHIC_LINE)]
+                if any(_is_graphic_line(line) for line in empty)
+                else []
+            ),
             *review_items,
         ]
         customer = _customer_from_quote(quote)
@@ -1135,6 +1147,11 @@ class QuoteDraftController:
 
     def _is_closing_reference(self, reference: str | None) -> bool:
         return any((reference or "").startswith(prefix) for prefix in self.closing_line_prefixes)
+
+
+def _is_graphic_line(line: QuoteLine) -> bool:
+    title = line.description.strip().splitlines()[0] if line.description.strip() else ""
+    return line.type == QuoteLineType.EXTRA and not line.product_reference and bool(_GRAPHIC_LINE.search(title))
 
 
 # A free line without article and price that names only an article number or a cost word: it is left out of the draft and shown to

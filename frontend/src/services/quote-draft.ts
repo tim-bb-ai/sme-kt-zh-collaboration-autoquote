@@ -23,6 +23,11 @@ export const AttachmentCategories = {
 
 export type AttachmentCategory = (typeof AttachmentCategories)[keyof typeof AttachmentCategories];
 
+export interface GraphicDesigner {
+    code: string;
+    name: string;
+}
+
 export interface ReceivedAttachment {
     id: string;
     file_name: string;
@@ -476,6 +481,18 @@ class QuoteDraftService extends ApiClient {
 
     getFollowUpEml(extractionId: string): Promise<DownloadedFile> {
         return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/follow-up.eml`);
+    }
+
+    // The graphic designers a request for layout proposals can go to (Tim, 10.12.2026).
+    getGraphicDesigners(): Promise<GraphicDesigner[]> {
+        return this.get<GraphicDesigner[]>("/graphic-designers");
+    }
+
+    // The request for layout proposals as an Outlook draft to the chosen designer, with the logos of the request attached; standard
+    // asks for the usual proposals instead of quoting the customer's wishes.
+    getGraphicRequestEml(extractionId: string, designer: string, standard: boolean): Promise<DownloadedFile> {
+        const params = new URLSearchParams({ designer, standard: String(standard) });
+        return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/graphic-request.eml?${params.toString()}`);
     }
 
     getQuotePdf(extractionId: string): Promise<DownloadedFile> {

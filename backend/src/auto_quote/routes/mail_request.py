@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from pydantic import BaseModel
 
 from auto_quote.auth.auth_provider import AuthProvider, User
 from auto_quote.controllers.mail_request import EML_MEDIA_TYPE, MailRequestController
@@ -56,7 +57,22 @@ def create_mail_request_router(mail_request_controller: MailRequestController, a
         file_name, data = await mail_request_controller.build_follow_up_eml(extraction_id)
         return Response(content=data, media_type=EML_MEDIA_TYPE, headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
 
+    # The graphic designers a request for layout proposals can go to: short sign and name.
+    @router.get(ApiPaths.GRAPHIC_DESIGNERS)
+    async def get_graphic_designers(user: CurrentUser) -> list[GraphicDesigner]:
+        return [GraphicDesigner(code=member.code, name=member.name) for member in mail_request_controller.graphic_designers()]
+
+    @router.get(ApiPaths.EXTRACTION_GRAPHIC_REQUEST_EML)
+    async def get_graphic_request_eml(extraction_id: str, designer: str, user: CurrentUser, standard: bool = False) -> Response:
+        file_name, data = await mail_request_controller.build_graphic_request_eml(extraction_id, designer, standard)
+        return Response(content=data, media_type=EML_MEDIA_TYPE, headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
+
     return router
+
+
+class GraphicDesigner(BaseModel):
+    code: str
+    name: str
 
 
 def _quote(file_name: str) -> str:

@@ -1,3 +1,4 @@
+import json
 import mimetypes
 from datetime import date
 from pathlib import Path
@@ -5,6 +6,7 @@ from pathlib import Path
 from loguru import logger
 
 from auto_quote.controllers.extraction import ExtractionController
+from auto_quote.controllers.staff_directory import StaffDirectory, StaffMember
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType
 from auto_quote.errors import ConflictError, LLMResponseError, NotFoundError
@@ -23,7 +25,7 @@ from auto_quote.models.extraction import (
     get_latest_follow_up,
     get_latest_quote,
 )
-from auto_quote.models.quote import QuoteLanguage
+from auto_quote.models.quote import QuoteLanguage, QuoteLineType
 from auto_quote.models.received_mail import AttachmentCategory, CategorySource, ReceivedAttachment, ReceivedMail
 from auto_quote.utils.follow_up_prompt import remove_placeholder_lines
 from auto_quote.utils.ids import generate_id
@@ -50,6 +52,14 @@ CLASSIFICATION_SYSTEM_PROMPT = (
     "images, disclaimers, terms, old documents not about this request). Give a short German reason for each."
 )
 EML_MEDIA_TYPE = "message/rfc822"
+# The graphic designers of the staff list: area or function names graphics (Tim, 10.12.2026: the request for layout proposals goes to
+# one of them).
+GRAPHICS_WORDS = ("graphic", "grafik")
+GRAPHICS_FILE = "grafik.json"
+GRAPHIC_REQUEST_STANDARD = (
+    "Standardanfrage: bitte je Artikel einen Layoutvorschlag mit dem Logo aus dem Anhang, in der üblichen Platzierung und Grösse "
+    "für die genannte Veredelung."
+)
 PDF_MEDIA_TYPE = "application/pdf"
 # The reply mail in the language of the quote: name of the attached PDF, subject when the request had none, reply prefix.
 QUOTE_FILE_NAMES = {
@@ -89,6 +99,8 @@ class MailRequestController:
         own_mail_domains: list[str] | None = None,
         # Writes the reply in the language of the quote (see TranslationController); None leaves it as the model wrote it.
         translation_controller: TranslationController | None = None,
+        # bb's staff list: the graphic designers a request for layout proposals can go to; None: no such request.
+        staff_directory: StaffDirectory | None = None,
     ):
         self.extraction_controller = extraction_controller
         self.translation_controller = translation_controller
@@ -97,6 +109,7 @@ class MailRequestController:
         self.requests_folder = requests_folder
         self.document_readers = document_readers
         self.own_mail_domains = own_mail_domains or []
+        self.staff_directory = staff_directory
 
     async def create_from_mail(self, file_name: str, data: bytes, reply_language: ReplyLanguage) -> Extraction:
         mail = await self._receive(file_name, data)
@@ -200,6 +213,84 @@ class MailRequestController:
         kind = "Offerte" if follow_up.type == FollowUpType.QUOTE else "Rueckfrage"
         number = f"_{quote.number}" if quote is not None and quote.number else ""
         return f"{kind}{number}_{date.today():%Y-%m-%d}.eml", eml
+
+    # Everyone of the graphics team, or only the short signs a local file lists (staff folder, grafik.json: {"kuerzel": [...]}).
+    def graphic_designers(self) -> list[StaffMember]:
+        members = self.staff_directory.members() if self.staff_directory is not None else []
+        chosen = self._chosen_designers()
+        if chosen:
+            order = {code: index for index, code in enumerate(chosen)}
+            return sorted((member for member in members if member.code in order and member.email), key=lambda member: order[member.code])
+        return [
+            member
+            for member in members
+            if member.email and any(word in f"{member.area} {member.function}".casefold() for word in GRAPHICS_WORDS)
+        ]
+
+    # The request for layout proposals to a graphic designer as an Outlook draft (Tim, 10.12.2026): customer, quote number, the articles
+    # with quantity, colour and finishing, and either the customer's own words (the request mail) or the standard request; the logos of
+    # the run are attached.
+    async def build_graphic_request_eml(self, extraction_id: str, designer_code: str, standard: bool) -> tuple[str, bytes]:
+        designer = next((member for member in self.graphic_designers() if member.code == designer_code), None)
+        if designer is None:
+            raise NotFoundError("Graphic designer", designer_code)
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        draft = extraction.draft
+        customer = draft.customer if draft is not None else None
+        company = (customer.company if customer is not None else "") or (draft.customer_name if draft is not None else "")
+        number = draft.number if draft is not None else ""
+        lines = [f"Hallo {designer.name.split()[0]}", ""]
+        about = ", ".join(
+            part for part in (company, f"Kunde {customer.number}" if customer is not None and customer.number else "") if part
+        )
+        lines.append(f"Bitte erstelle Layoutvorschläge für {about or 'diese Anfrage'}" + (f", Offerte {number}." if number else "."))
+        articles = [
+            position
+            for position in (draft.positions if draft is not None else [])
+            if position.type == QuoteLineType.PRODUCT and not position.closing
+        ]
+        if articles:
+            lines += ["", "Artikel:"]
+            for position in articles:
+                title = position.description.strip().splitlines()[0] if position.description.strip() else ""
+                parts = [f"{position.quantity:g} {position.unit or 'Stk.'} {title}".strip()]
+                parts += [f"Art.-Nr. {position.product_reference}"] if position.product_reference else []
+                parts += [f"Farbe {position.color}"] if position.color else []
+                # The finishing as the quote names it («Veredelung: Tampondruck, auf Rückseite, …»), not the internal code.
+                finishing = next((line.strip() for line in position.details.splitlines() if line.strip().startswith("Veredelung")), "")
+                parts += [finishing] if finishing else []
+                lines.append("- " + ", ".join(parts))
+        customer_mail = next((mail for mail in extraction.mails if not self._is_own(mail.sender_email)), None)
+        if standard or customer_mail is None:
+            lines += ["", GRAPHIC_REQUEST_STANDARD]
+        else:
+            lines += ["", "Wünsche des Kunden aus der Anfrage:", ""]
+            lines += [f"> {line}" if line.strip() else ">" for line in customer_mail.body.strip().splitlines()]
+        logos = [
+            (mail, attachment)
+            for mail in extraction.mails
+            for attachment in mail.attachments
+            if attachment.category == AttachmentCategory.LOGO
+        ]
+        attachments = [
+            OutgoingAttachment(
+                file_name=attachment.file_name,
+                content_type=attachment.content_type or "application/octet-stream",
+                data=self._attachment_path(mail, attachment).read_bytes(),
+            )
+            for mail, attachment in logos
+            if self._attachment_path(mail, attachment).is_file()
+        ]
+        lines += [
+            "",
+            f"Logos im Anhang: {', '.join(item.file_name for item in attachments)}." if attachments else "Kein Logo in der Anfrage.",
+        ]
+        lines += ["", "Danke und Gruss"]
+        subject = "Layoutvorschlag " + " · ".join(part for part in (company, f"Offerte {number}" if number else "") if part)
+        eml = build_draft_eml(
+            to_name=designer.name, to_email=designer.email, subject=subject.strip(), body="\n".join(lines) + "\n", attachments=attachments
+        )
+        return f"Layoutvorschlag{f'_{number}' if number else ''}_{date.today():%Y-%m-%d}.eml", eml
 
     async def _receive(self, file_name: str, data: bytes) -> ReceivedMail:
         try:
@@ -327,6 +418,16 @@ class MailRequestController:
         if sales_answers:
             parts.append(_sales_answers_text(sales_answers))
         return "\n\n".join(parts)
+
+    def _chosen_designers(self) -> list[str]:
+        file = self.staff_directory.folder / GRAPHICS_FILE if self.staff_directory is not None else None
+        if file is None or not file.is_file():
+            return []
+        try:
+            return [str(code) for code in json.loads(file.read_text(encoding="utf-8")).get("kuerzel", [])]
+        except (ValueError, AttributeError) as e:
+            logger.warning(f"{file.name} could not be read: {e}")
+            return []
 
     def _is_own(self, email: str) -> bool:
         return is_own_address(email, self.own_mail_domains)

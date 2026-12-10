@@ -24,6 +24,8 @@ class ApiPaths:
     EXTRACTION_SALES_ANSWERS = f"{EXTRACTION}/sales-answers"
     EXTRACTION_ATTACHMENT = f"{EXTRACTION}/attachments/{{attachment_id}}"
     EXTRACTION_FOLLOW_UP_EML = f"{EXTRACTION}/follow-up.eml"
+    EXTRACTION_GRAPHIC_REQUEST_EML = f"{EXTRACTION}/graphic-request.eml"
+    GRAPHIC_DESIGNERS = f"{API}/graphic-designers"
     QUOTE_DRAFT = f"{EXTRACTION}/draft"
     QUOTE_HEADER_OPTIONS = f"{API}/quote-header-options"
     PKONFIG_ARTICLES = f"{API}/pkonfig-articles"
