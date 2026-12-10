@@ -5,6 +5,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from auto_quote.controllers.customer_directory import CustomerDirectory
 from auto_quote.controllers.onlineshop import FINISHING_SEPARATOR, FINISHING_TEXT_PREFIX, OnlineshopController
 from auto_quote.controllers.quote import QuoteController
 from auto_quote.controllers.quote_calculation import (
@@ -207,6 +208,8 @@ class QuoteDraftController:
         pkonfig_articles_file: Path | None = None,
         # Reads the salesperson's «Anweisung an das Tool» (see plan_instruction); None: no instructions.
         llm: LLM | None = None,
+        # bb's customer list: a new draft takes the customer whose e-mail, mail domain or company is the request's; None: typed in by hand.
+        customer_directory: CustomerDirectory | None = None,
     ):
         self.extraction_database = extraction_database
         self.quote_controller = quote_controller
@@ -222,6 +225,7 @@ class QuoteDraftController:
         self.staff_directory = staff_directory
         self.pkonfig_articles_file = pkonfig_articles_file
         self.llm = llm
+        self.customer_directory = customer_directory
 
     def get_pkonfig_articles(self) -> PkonfigArticles:
         if self.pkonfig_articles_file is None or not self.pkonfig_articles_file.is_file():
@@ -264,6 +268,42 @@ class QuoteDraftController:
         }
         return draft.model_copy(update={"header": header.model_copy(update=defaults)})
 
+    # A draft without customer number takes the customer of the list that fits the request (CustomerDirectory.match), as choosing it in
+    # the customer field does: number, company and address from the list; e-mail and phone of the request stay, they are the contact's.
+    # Header fields only where the draft has none yet; currency and language stay as the request has them.
+    def _with_known_customer(self, draft: QuoteDraft) -> QuoteDraft:
+        if self.customer_directory is None or draft.customer.number:
+            return draft
+        found = self.customer_directory.match(draft.customer.email, draft.customer.company or draft.customer_name)
+        if found is None:
+            return draft
+        customer = draft.customer.model_copy(
+            update={
+                key: value
+                for key, value in {
+                    "number": found.number,
+                    "company": found.company,
+                    "street": found.street,
+                    "postal_city": found.postal_city,
+                    "email": draft.customer.email or found.email,
+                    "phone": draft.customer.phone or found.phone or found.mobile,
+                }.items()
+                if value
+            }
+        )
+        handler = self.get_header_options().staff_codes.get(found.handler, "")
+        header = draft.header.model_copy(
+            update={
+                key: value
+                for key, value in {"payment_terms": found.payment_terms, "sales_rep": found.sales_rep, "handler": handler}.items()
+                if value and not getattr(draft.header, key)
+            }
+        )
+        logger.info(
+            f"Customer {found.number} taken from the customer list for the request of {draft.customer.email or draft.customer.company}"
+        )
+        return draft.model_copy(update={"customer": customer, "header": header})
+
     async def get_draft(self, extraction_id: str) -> QuoteDraft:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         if extraction.draft is not None and not extraction.draft.outdated:
@@ -288,7 +328,7 @@ class QuoteDraftController:
                     "header": extraction.draft.header,
                 }
             )
-        return await self._save(extraction_id, draft)
+        return await self._save(extraction_id, self._with_known_customer(draft))
 
     # Makes the draft again from the latest quote of the model; customer number, e-mail, phone and the ERP handovers stay.
     async def reset_draft(self, extraction_id: str) -> QuoteDraft:

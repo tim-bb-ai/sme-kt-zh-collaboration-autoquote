@@ -103,6 +103,19 @@ class CustomerDirectory:
         )
         return found[:limit]
 
+    # The customer of a request: the only one whose e-mail is the sender's, else the only one with the sender's mail domain (not for
+    # free-mail domains), else the only one whose company is the request's; None when none or several fit.
+    def match(self, email: str, company: str = "") -> Customer | None:
+        customers = list(self._load().values())
+        address = email.strip().casefold()
+        domain = address.rpartition("@")[2]
+        candidates = [
+            [customer for customer in customers if address and address in _addresses(customer)],
+            [customer for customer in customers if domain and domain not in FREE_MAIL_DOMAINS and domain in _domains(customer)],
+            [customer for customer in customers if company.strip() and company.strip().casefold() in _companies(customer)],
+        ]
+        return next((found[0] for found in candidates if len(found) == 1), None)
+
     def _load(self) -> dict[str, Customer]:
         files = sorted(self.folder.glob("*.xlsx"), key=lambda path: path.stat().st_mtime) if self.folder.is_dir() else []
         files = [file for file in files if not file.name.startswith("~$")]
@@ -115,6 +128,45 @@ class CustomerDirectory:
             self._read_key = key
             logger.info(f"Customer list read: {len(self._customers)} customers from {files[-1].name}")
         return self._customers
+
+
+# Mail domains of free-mail providers: many customers share them, so they do not tell which customer wrote.
+FREE_MAIL_DOMAINS = {
+    "gmail.com",
+    "googlemail.com",
+    "outlook.com",
+    "hotmail.com",
+    "hotmail.ch",
+    "live.com",
+    "msn.com",
+    "yahoo.com",
+    "yahoo.de",
+    "icloud.com",
+    "me.com",
+    "gmx.ch",
+    "gmx.net",
+    "gmx.de",
+    "bluewin.ch",
+    "sunrise.ch",
+    "hispeed.ch",
+    "web.de",
+    "t-online.de",
+    "proton.me",
+    "protonmail.com",
+}
+_ADDRESS = re.compile(r"[\w.+-]+@[\w.-]+")
+
+
+def _addresses(customer: Customer) -> set[str]:
+    return {address.casefold() for address in _ADDRESS.findall(customer.email)}
+
+
+def _domains(customer: Customer) -> set[str]:
+    return {address.rpartition("@")[2] for address in _addresses(customer)}
+
+
+def _companies(customer: Customer) -> set[str]:
+    return {name.strip().casefold() for name in (customer.company, customer.company_2) if name.strip()}
 
 
 def _haystack(customer: Customer) -> str:

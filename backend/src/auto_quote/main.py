@@ -264,6 +264,7 @@ quote_draft_controller = QuoteDraftController(
     pkonfig_articles_file=DATA_FOLDER / "pkonfig_artikel.json",
     staff_directory=staff_directory,
     llm=llm,
+    customer_directory=customer_directory,
 )
 app.include_router(create_quote_draft_router(quote_draft_controller=quote_draft_controller, auth_provider=auth_provider))
 app.include_router(create_customers_router(customer_directory=customer_directory, auth_provider=auth_provider))
