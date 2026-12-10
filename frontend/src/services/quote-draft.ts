@@ -281,6 +281,9 @@ export interface DraftPosition {
     ancillary_purchase: number | null;
     // The salesperson confirmed that a DB of 0 or below is meant; a new price or article asks again.
     margin_confirmed: boolean;
+    // Marked done under «Zu prüfen»: the article text lacks mandatory lines, the position has no price.
+    text_checked: boolean;
+    price_checked: boolean;
 }
 
 // The header fields of the enventa offer (Kopfdaten): Liefertext 1 and 2, Zahlung, VK (Vertreter), ABW (Zuständig), Status and Lieferung.
@@ -427,6 +430,8 @@ export interface DraftPositionUpdate {
     manual_price?: number;
     clear_manual_price?: boolean;
     margin_confirmed?: boolean;
+    text_checked?: boolean;
+    price_checked?: boolean;
 }
 
 // «Anweisung an das Tool»: what the instruction did. The draft is saved already; changes lists what changed, rejected what the tool does

@@ -19,6 +19,10 @@ PACKAGING_LABEL = "Verpackung"
 TEXTILE_SIZE_LABEL = "Grösse Textilien"
 FINISHING_LABEL = "Veredelung"
 NOTES_LABEL = "Hinweise"
+REFILL_LABEL = "Minenfarbe"
+REFILL_WORD = "Mine"
+# A value that names more than one thing: «Blau, Schwarz», «Blau/Rot», «Blau und Rot».
+_SEVERAL = re.compile(r"[,/;+&]|und|oder", re.IGNORECASE)
 DELIVERY_LABEL = "Liefertermin"
 # Up to this many colours are written out, more only as their number («Farben: 9 Farben»).
 MAX_COLOURS_WRITTEN = 6
@@ -98,7 +102,7 @@ def offer_text(text: str) -> str:
     lines = text.strip().splitlines()
     if len(lines) < 2:
         return text
-    body = [formatted for line in lines[1:] for formatted in _format_line(line.strip())]
+    body = _details_from_refill([formatted for line in lines[1:] for formatted in _format_line(line.strip())])
     if all(_LABEL_LINE.match(line) for line in body):
         body.sort(key=_rank)
     return "\n".join([lines[0].rstrip(), *body])
@@ -293,6 +297,20 @@ def _format_line(line: str) -> list[str]:
     elif label == TEXTILE_SIZE_LABEL and (textile := _TEXTILE_SIZE_RANGE.match(value)):
         value = f"{textile.group(1).upper()} – {textile.group(2).upper()}"
     return [capitalised_line(f"{label}: {value}")]
+
+
+# A writing instrument without a «Details:» line gets it from its refill colour when there is only one (Tim, 10.12.2026, as the ERP
+# writes it: «Minenfarbe: Blauschreibend» becomes «Details: Mine blauschreibend»). Several colours stay as they are.
+def _details_from_refill(body: list[str]) -> list[str]:
+    labels = [match.group(1).strip() if (match := _LABEL_LINE.match(line)) else "" for line in body]
+    refills = [index for index, label in enumerate(labels) if label.casefold() == REFILL_LABEL.casefold()]
+    if DETAILS_LABEL in labels or len(refills) != 1:
+        return body
+    value = body[refills[0]].split(":", 1)[1].strip()
+    if not value or _SEVERAL.search(value):
+        return body
+    details = f"{DETAILS_LABEL}: {REFILL_WORD} {value[0].lower()}{value[1:]}"
+    return [details if index == refills[0] else line for index, line in enumerate(body)]
 
 
 def _rank(line: str) -> int:

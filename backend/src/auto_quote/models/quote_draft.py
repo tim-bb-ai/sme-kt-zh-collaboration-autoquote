@@ -229,6 +229,10 @@ class DraftPosition(BaseModel):
     # The salesperson confirmed that a DB of 0 or below is meant for this position (Tim, 08.12.2026: «Zu prüfen» asks for it). A new
     # price or another article asks again.
     margin_confirmed: bool = False
+    # The salesperson marked an info under «Zu prüfen» as done (Tim, 10.12.2026: every info can be done): the article text lacks
+    # mandatory lines, the position has no price.
+    text_checked: bool = False
+    price_checked: bool = False
 
     @computed_field
     @property
@@ -421,6 +425,8 @@ class DraftPositionUpdate(BaseModel):
     component_edits: list[CalculationComponent] | None = None
     image: str | None = None
     margin_confirmed: bool | None = None
+    text_checked: bool | None = None
+    price_checked: bool | None = None
 
 
 # Values the P-Konfig tries out for a position without saving it; None keeps the value of the position.
