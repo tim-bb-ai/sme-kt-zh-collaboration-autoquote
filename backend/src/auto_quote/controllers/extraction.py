@@ -6,7 +6,9 @@ from decimal import ROUND_HALF_UP, Decimal
 from loguru import logger
 from pydantic import ValidationError
 
+from auto_quote.controllers.customer_directory import CustomerDirectory
 from auto_quote.controllers.quote import QuoteController
+from auto_quote.controllers.quote_draft import COMPANY_FIELD_KEYS, EMAIL_FIELD_KEYS, POSTAL_CITY_FIELD_KEYS, STREET_FIELD_KEYS
 from auto_quote.controllers.retrieval import RetrievalController
 from auto_quote.controllers.staff_directory import StaffDirectory
 from auto_quote.controllers.translation import TranslationController
@@ -47,6 +49,8 @@ MISSING_STATUSES = {FieldStatus.MISSING, FieldStatus.PARTIAL}
 # A textile needs its sizes: they come from the request or, at the latest, from the answer to the follow-up (Tim, 30.11.2026).
 SIZES_FIELD = "groessen"
 ARTICLE_FIELD = "artikel"
+# The sender of the customer's mail in the message («Von: Name <address>»).
+_SENDER = re.compile(r"^Von:.*?<?([\w.+-]+@[\w.-]+)>?\s*$", re.MULTILINE)
 TEXTILE_WORDS = re.compile(
     r"t-?shirt|polo|hoodie|pulli|pullover|sweat|jacke|weste|fleece|softshell|hemd|bluse|trikot|kapuzen|textil", re.IGNORECASE
 )
@@ -68,6 +72,8 @@ class ExtractionController:
         # Phone and email of the salesperson (VK) for «Kundenbetreuung» on the quote; None prints the name alone.
         staff_directory: StaffDirectory | None = None,
         extensions: Extensions | None = None,
+        # bb's customer list: company and address of a known customer count as found (see _with_known_customer); None: not used.
+        customer_directory: CustomerDirectory | None = None,
     ):
         self.extraction_database = extraction_database
         self.extraction_configuration_database = extraction_configuration_database
@@ -80,10 +86,12 @@ class ExtractionController:
         self.staff_directory = staff_directory
         # Local extensions may leave out the template's notice (see LocalExtension.shows_notice).
         self.extensions = extensions or Extensions()
+        self.customer_directory = customer_directory
 
     async def create_extraction(self, extraction_input: ExtractionInput) -> Extraction:
         extraction_configuration = await self.extraction_configuration_database.get_extraction_configuration()
         extracted_fields = await self._extract_fields(extraction_configuration=extraction_configuration, message=extraction_input.message)
+        extracted_fields = self._with_known_customer(extracted_fields, extraction_input.message)
         missing_fields = _missing_fields(extracted_fields)
 
         # A quote is only worth building once every required detail is known; until then the follow-up asks for them.
@@ -117,6 +125,7 @@ class ExtractionController:
     async def continue_extraction(self, extraction: Extraction, message: str) -> Extraction:
         extraction_configuration = await self.extraction_configuration_database.get_extraction_configuration()
         extracted_fields = await self._extract_fields(extraction_configuration=extraction_configuration, message=message)
+        extracted_fields = self._with_known_customer(extracted_fields, message)
         missing_fields = _missing_fields(extracted_fields)
         latest_quote = get_latest_quote(extraction)
         similar_documents = extraction.similar_documents
@@ -205,6 +214,31 @@ class ExtractionController:
                 raise ConflictError(f"Kein Kurs für {quote.currency}: bitte unter Wechselkurse erfassen")
             quote = _in_currency(quote, rate)
         return self.quote_controller.render_quote_pdf(quote=quote, issue_date=issue_date)
+
+    # A request from a customer of the list (CustomerDirectory.match: the sender's e-mail, mail domain or company) gets the company and
+    # address from there where the mail has none, so it is not held back as incomplete for them (Tim, 10.12.2026, R01).
+    def _with_known_customer(self, fields: list[ExtractedField], message: str) -> list[ExtractedField]:
+        if self.customer_directory is None:
+            return fields
+        values = {field.key: str(field.value).strip() for field in fields if field.value not in (None, "")}
+        sender = _SENDER.search(message)
+        email = next((values[key] for key in EMAIL_FIELD_KEYS if values.get(key)), "") or (sender.group(1) if sender else "")
+        company = next((values[key] for key in COMPANY_FIELD_KEYS if values.get(key)), "")
+        found = self.customer_directory.match(email, company)
+        if found is None:
+            return fields
+        known = {
+            **dict.fromkeys(COMPANY_FIELD_KEYS, found.company),
+            **dict.fromkeys(STREET_FIELD_KEYS, found.street),
+            **dict.fromkeys(POSTAL_CITY_FIELD_KEYS, found.postal_city),
+        }
+        evidence = f"Kundenliste, Kunde {found.number}"
+        return [
+            field.model_copy(update={"value": known[field.key], "status": FieldStatus.FOUND, "evidence": evidence})
+            if field.status in MISSING_STATUSES and known.get(field.key)
+            else field
+            for field in fields
+        ]
 
     async def _write_follow_up(
         self,

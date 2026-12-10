@@ -40,6 +40,8 @@ _ARTICLE_NUMBER = re.compile(r"[^0-9a-z]")
 # Supplier article numbers in a text («Art.-Nr. AB1234-05», «1234.5678.00»): words without spaces and brackets; compared without
 # separators, with at least one digit and five characters, so a postcode, a quantity or a size does not count.
 _NUMBER_TOKEN = re.compile(r"[^\s,;()\[\]«»\"'<>|/]+")
+# bb's own article numbers of the shop («100_02519»), also inside a shop link («…-100-02518?variant=100_02519»).
+_SHOP_NUMBER = re.compile(r"(?<!\d)\d{3,4}[_-]\d{5}(?!\d)")
 # The order number of a variant up to its colour or size: «AB1234-05», «1234.5678 Herren Hose ... - Grün / 114» -> «1234.5678».
 _ORDER_NUMBER_END = re.compile(r"\s+/\s+|\s+-\s+|:\s|\s")
 _SUPPLIER_PREFIX = re.compile(r"^\d+_")
@@ -221,11 +223,12 @@ class OnlineshopController:
 
     # Shop articles whose supplier article number the text names («AB1234-05» or «AB1234»), in the order of the text: the article
     # is in the shop although the request does not use its shop name (Tim's test 08.12.2026: a mug named by its supplier number was
-    # quoted as an article to be bought in). Each with the variant the number names, "" for the article number alone.
+    # quoted as an article to be bought in). bb's own numbers count too, also in a shop link (R01, 10.12.2026). Each with the variant
+    # the number names, "" for the article number alone.
     def articles_by_supplier_number(self, text: str) -> list[tuple[str, str]]:
         self.get_index()
         found: dict[str, str] = {}
-        for token in _NUMBER_TOKEN.findall(text):
+        for token in [*_NUMBER_TOKEN.findall(text), *_SHOP_NUMBER.findall(text)]:
             for article, variant in self._numbers.get(_number_key(token), []):
                 if variant or article not in found:
                     found[article] = found.get(article) or variant
@@ -423,11 +426,13 @@ def _variant_numbers(variant: ShopVariant) -> list[str]:
     return [number for number in numbers if number] or [""]
 
 
-# The supplier article numbers of the shop: those of each variant and the article's supplier number, without the supplier.
+# The article numbers of the shop: the supplier numbers of each variant and of the article, without the supplier, and bb's own numbers.
 def _supplier_numbers(index: ShopIndex) -> dict[str, list[tuple[str, str]]]:
     numbers: dict[str, list[tuple[str, str]]] = {}
     for article in index.articles.values():
         keys = [(_number_key(_SUPPLIER_PREFIX.sub("", article.supplier_id)), "")]
+        # bb's own numbers of the article and its variants, as a shop link or a customer names them (Tim, 10.12.2026, R01).
+        keys += [(_number_key(article.sku), ""), *((_number_key(variant.sku), variant.sku) for variant in article.variants)]
         keys += [(_number_key(number), variant.sku) for variant in article.variants for number in _variant_numbers(variant)]
         for key, variant in keys:
             if key and (article.sku, variant) not in numbers.setdefault(key, []):
