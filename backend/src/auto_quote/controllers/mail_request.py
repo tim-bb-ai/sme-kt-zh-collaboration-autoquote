@@ -13,6 +13,7 @@ from auto_quote.errors import ConflictError, LLMResponseError, NotFoundError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
 from auto_quote.mail.addresses import is_own_address
 from auto_quote.mail.attachments import classify_by_rule, read_attachment_text, safe_file_name
+from auto_quote.mail.logo_colours import count_logo_colours, logo_colours_line
 from auto_quote.mail.reader import IncomingMail, MailReadError, read_mail
 from auto_quote.mail.writer import OutgoingAttachment, build_draft_eml, reply_subject, split_subject
 from auto_quote.models.extraction import (
@@ -414,6 +415,17 @@ class MailRequestController:
                 if len(text) > MAX_ATTACHMENT_CHARS:
                     text = text[:MAX_ATTACHMENT_CHARS] + "\n[… gekürzt]"
                 lines += ["", f"--- Anhang «{attachment.file_name}» ({CATEGORY_LABELS[attachment.category]}) ---", text]
+            # The print colours of each logo picture, so the quote takes a print with that many colours (Tim, 10.12.2026).
+            logo_lines = []
+            for attachment in mail.attachments:
+                if attachment.category != AttachmentCategory.LOGO:
+                    continue
+                path = self._attachment_path(mail, attachment)
+                colours = count_logo_colours(attachment.file_name, path.read_bytes()) if path.is_file() else None
+                if colours is not None:
+                    logo_lines.append(logo_colours_line(attachment.file_name, colours))
+            if logo_lines:
+                lines += ["", "--- Logos im Anhang ---", *logo_lines]
             parts.append("\n".join(lines).strip())
         if sales_answers:
             parts.append(_sales_answers_text(sales_answers))

@@ -8,6 +8,7 @@ from loguru import logger
 
 from auto_quote.models.quote import Quote, QuoteLine
 from auto_quote.models.quote_template import QuoteTemplate
+from auto_quote.utils.line_order import arranged_lines
 
 
 class QuoteTemplateController:
@@ -43,15 +44,10 @@ class QuoteTemplateController:
             }
         )
 
-    # The articles come first, the closing lines (ancillary costs, postage) last, whatever order the model or the line type gave.
+    # The articles first with their cost lines, the other closing lines (sample, postage) last, whatever order the model or the
+    # line type gave (utils/line_order.py); separators are added only when the quote is printed or handed over.
     def _order_lines(self, lines: list[QuoteLine]) -> list[QuoteLine]:
-        prefixes = self.template.closing_line_prefixes
-
-        def rank(line: QuoteLine) -> int:
-            reference = line.product_reference or ""
-            return next((index + 1 for index, prefix in enumerate(prefixes) if prefix and reference.startswith(prefix)), 0)
-
-        return sorted(lines, key=rank)
+        return arranged_lines(lines, self.template.closing_line_prefixes, self.template.article_cost_prefixes)
 
     # Provisional bb scheme (Tim, 30.11.2026): YYMMDD followed by the three-digit count of the day, e.g. 261130001 for the first quote
     # on 30.11.2026 (a 1000th quote on one day would get four digits), behind the template's prefix: the tool's numbers stay apart

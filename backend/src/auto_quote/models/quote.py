@@ -25,6 +25,8 @@ class QuoteCurrency(StrEnum):
 class QuoteLineType(StrEnum):
     PRODUCT = "product"
     EXTRA = "extra"
+    # Text only, without article, quantity and price (e.g. a separator); made for the output, never by the model.
+    TEXT = "text"
 
 
 class QuoteLine(BaseModel):
@@ -81,3 +83,5 @@ class Quote(BaseModel):
     # Not printed: what the model could not put in the quote, for the salesperson.
     missing_products: list[MissingProduct] = []
     questions_for_sales: list[str] = []
+    # Not printed: what the reply mail tells the customer about the quote, e.g. that it is made for the shop's minimum quantity.
+    customer_notes: list[str] = []

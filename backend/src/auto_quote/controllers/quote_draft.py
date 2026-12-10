@@ -938,6 +938,7 @@ class QuoteDraftController:
         customer = _customer_from_quote(quote)
         filled = {key: value for key, value in from_request.model_dump().items() if value and not getattr(customer, key)}
         return QuoteDraft(
+            customer_notes=list(quote.customer_notes),
             number=quote.number,
             customer=customer.model_copy(update=filled),
             review_items=review_items,

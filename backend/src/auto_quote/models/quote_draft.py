@@ -290,6 +290,8 @@ class QuoteDraft(BaseModel):
     # Texts of the customer documents already translated by the model, per language: German text to translated text (TranslationController).
     translations: dict[QuoteLanguage, dict[str, str]] = {}
     review_items: list[ReviewItem] = []
+    # Where the quote differs from the request, for the reply mail (Quote.customer_notes).
+    customer_notes: list[str] = []
     # Handovers to the ERP (enventa), oldest first; each is a folder the RPA robot reads (see ErpHandoverController).
     erp_handovers: list[HandoverRecord] = []
     # Set when the model adjusted the quote after the draft was made: the draft is made again from the adjusted quote the next time it
@@ -321,6 +323,7 @@ class QuoteDraft(BaseModel):
             total=round(sum(line.total for line in lines), PRICE_DECIMALS),
             language=self.language,
             currency=self.currency,
+            customer_notes=self.customer_notes,
             company=customer.company,
             contact=customer.contact,
             salutation=customer.salutation,

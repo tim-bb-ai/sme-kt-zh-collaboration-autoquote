@@ -41,6 +41,7 @@ _ARTICLE_NUMBER = re.compile(r"[^0-9a-z]")
 # separators, with at least one digit and five characters, so a postcode, a quantity or a size does not count.
 _NUMBER_TOKEN = re.compile(r"[^\s,;()\[\]«»\"'<>|/]+")
 # bb's own article numbers of the shop («100_02519»), also inside a shop link («…-100-02518?variant=100_02519»).
+_COLOUR_COUNT = re.compile(r"(\d+)-farbig")
 _SHOP_NUMBER = re.compile(r"(?<!\d)\d{3,4}[_-]\d{5}(?!\d)")
 # The order number of a variant up to its colour or size: «AB1234-05», «1234.5678 Herren Hose ... - Grün / 114» -> «1234.5678».
 _ORDER_NUMBER_END = re.compile(r"\s+/\s+|\s+-\s+|:\s|\s")
@@ -297,6 +298,43 @@ class OnlineshopController:
         return pricing.unit_price if pricing is not None else None
 
     # What the shop would not sell like this (minimum quantities, unknown finishing), for a warning on the position.
+    # The smallest quantity the shop sells of the article (its first price tier), 0 when it has none (Tim, 10.12.2026: a request below
+    # it is quoted with this quantity).
+    def minimum_quantity(self, product_reference: str, details: str = "") -> float:
+        article = self.find_article(product_reference)
+        if article is None:
+            return 0
+        variant = _choose_variant(article, details)
+        config = self.get_config()
+        live = self._live_prices(config).get(article, variant, config.live_cache_minutes) if config.live_prices else None
+        tiers = live.article_tiers if live is not None and live.article_tiers is not None else variant.sales_tiers
+        return tiers[0].from_quantity if tiers else 0
+
+    # The same finishing with another number of print colours («1-farbig» → «2-farbig») where the article offers it, e.g. for the
+    # colours of the customer's logo (Tim, 10.12.2026); a finishing without colours or without that option stays.
+    def finishing_with_colours(self, product_reference: str, finishing: str, colours: int) -> str:
+        article = self.find_article(product_reference)
+        if article is None or not finishing:
+            return finishing
+        index = self.get_index()
+        main = next(variant for variant in article.variants if variant.sku == article.main_variant)
+        offered = (
+            [position.technique for position in index.position_sets[main.position_set]]
+            if 0 <= main.position_set < len(index.position_sets)
+            else []
+        )
+        changed = []
+        for code in (code.strip() for code in finishing.split(FINISHING_SEPARATOR)):
+            technique = index.techniques.get(code)
+            found = _COLOUR_COUNT.search(technique.label) if technique is not None else None
+            if technique is None or found is None or int(found.group(1)) == colours:
+                changed.append(code)
+                continue
+            wanted = technique.label.replace(found.group(0), f"{colours}-farbig")
+            other = next((option for option in dict.fromkeys(offered) if (t := index.techniques.get(option)) and t.label == wanted), None)
+            changed.append(other or code)
+        return FINISHING_SEPARATOR.join(changed)
+
     def warnings(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str = "") -> list[str]:
         pricing = self._price(product_reference, quantity, finishing, finishing_sides, details)
         return pricing.warnings if pricing is not None else []

@@ -22,6 +22,10 @@ BLANK_LINES = re.compile(r"\n{3,}")
 
 # The quote is sent as a PDF next to the email, so this stays out of the editable configuration.
 QUOTE_ATTACHMENT_INSTRUCTION = "Mention that the quote is attached as a PDF. Do not list its lines or prices."
+# Where the quote differs from the request (e.g. the shop's minimum quantity, Tim 10.12.2026): the customer must read it in the mail.
+QUOTE_NOTES_INSTRUCTION = (
+    "In a short paragraph of its own, tell the customer clearly and in a friendly way where the quote differs from the request:"
+)
 
 REPLY_LANGUAGE_INSTRUCTIONS: dict[ReplyLanguage, str] = {
     ReplyLanguage.SAME_AS_MESSAGE: "the same language as the customer message",
@@ -69,7 +73,10 @@ def _describe_missing_field(field: ExtractedField) -> str:
 
 def _build_quote_task(instructions: str, quote: Quote | None) -> str:
     quote_summary = f"\nAttached quote: {quote.title}." if quote is not None else ""
-    return f"{instructions}\n{QUOTE_ATTACHMENT_INSTRUCTION}{quote_summary}"
+    notes = ""
+    if quote is not None and quote.customer_notes:
+        notes = f"\n{QUOTE_NOTES_INSTRUCTION}\n" + "\n".join(f"- {note}" for note in quote.customer_notes)
+    return f"{instructions}\n{QUOTE_ATTACHMENT_INSTRUCTION}{quote_summary}{notes}"
 
 
 # Takes out placeholder lines for a name or signature, so a reply never goes out with “[Sender name]” in it.

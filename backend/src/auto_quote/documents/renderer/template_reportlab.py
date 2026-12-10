@@ -13,8 +13,9 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 from auto_quote.documents.renderer.quote_renderer import QuoteRenderer
-from auto_quote.models.quote import Quote, QuoteLanguage, QuoteLine
+from auto_quote.models.quote import Quote, QuoteLanguage, QuoteLine, QuoteLineType
 from auto_quote.models.quote_template import QuoteTemplate, TemplateInfoBlock, TemplateInfoField, TemplateTextSizes
+from auto_quote.utils.line_order import arranged_lines
 
 
 REGULAR_FONT = "QuoteTemplateRegular"
@@ -141,6 +142,10 @@ class TemplateQuoteRenderer(QuoteRenderer):
         self._currency = str(quote.currency)
         # The salesperson of the quote (VK) signs instead of the template's name, with the function below (Tim, 02.12.2026).
         self._signature = [quote.sales_contact[0], quote.sales_function] if quote.sales_contact else [self.template.signature]
+        # Cost lines per article and separators as the ERP prints them (utils/line_order.py).
+        template = self.template
+        lines = arranged_lines(quote.lines, template.closing_line_prefixes, template.article_cost_prefixes, template.separator_text)
+        quote = quote.model_copy(update={"lines": lines})
         pages = self._lay_out(quote=quote, issue_date=self.template.test.issue_date or issue_date)
         buffer = BytesIO()
         canvas = Canvas(buffer, pagesize=A4)
@@ -244,7 +249,11 @@ class TemplateQuoteRenderer(QuoteRenderer):
     # The last row that is not a closing row (template.closing_line_prefixes); None without rows.
     def _last_article_index(self, lines: list[QuoteLine]) -> int | None:
         prefixes = [prefix for prefix in self.template.closing_line_prefixes if prefix]
-        indexes = [index for index, line in enumerate(lines) if not (line.product_reference or "").startswith(tuple(prefixes))]
+        indexes = [
+            index
+            for index, line in enumerate(lines)
+            if line.type != QuoteLineType.TEXT and not (line.product_reference or "").startswith(tuple(prefixes))
+        ]
         return indexes[-1] if indexes else (0 if lines else None)
 
     def _end_blocks(self, quote: Quote) -> list[tuple[list[_Text], float, bool]]:
@@ -317,6 +326,8 @@ class TemplateQuoteRenderer(QuoteRenderer):
     # Texts of one row; y is relative to the row's first baseline.
     def _row(self, quote_line: QuoteLine) -> list[_Text]:
         layout = self.layout
+        if quote_line.type == QuoteLineType.TEXT:
+            return [_Text(self._text_line(quote_line.description), layout.description_left, layout.description_offset)]
         width = layout.description_width * mm
         description_lines = self.regular.wrap(quote_line.description, width)
         if quote_line.details:
@@ -331,6 +342,15 @@ class TemplateQuoteRenderer(QuoteRenderer):
             texts.append(_Text(_format_amount(quote_line.unit_price), layout.price_right, 0, align="right"))
             texts.append(_Text(_format_amount(quote_line.total), layout.total_right, 0, align="right"))
         return texts
+
+    # A text line; a separator of one repeated character (e.g. underscores) is drawn from the description to the right edge of the
+    # amounts, as long as fits.
+    def _text_line(self, text: str) -> str:
+        text = text.strip()
+        if text and len(set(text)) == 1:
+            width = (self.layout.total_right - self.layout.description_left) * mm
+            return text[0] * max(1, int(width // self.regular.width(text[0])))
+        return text
 
     # The template's notice below the positions; left out for a quote it does not apply to (Quote.notice_hidden).
     def _notice(self, quote: Quote) -> list[_Text]:

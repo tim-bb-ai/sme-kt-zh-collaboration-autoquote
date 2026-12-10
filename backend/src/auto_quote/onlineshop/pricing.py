@@ -102,7 +102,8 @@ def price_configuration(
     components = [
         CalculationComponent(
             position=10,
-            reference=variant.sku,
+            # The shop article as enventa knows it (100_02518_P in the P-Konfig, Tim 10.12.2026); the variant is named in the note.
+            reference=article.sku,
             label=article.title or article.name,
             group=ComponentGroup.ARTICLE,
             supplier=article.supplier_id.split("_")[0] if "_" in article.supplier_id else "",

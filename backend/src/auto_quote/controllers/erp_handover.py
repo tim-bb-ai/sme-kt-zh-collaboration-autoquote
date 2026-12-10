@@ -27,11 +27,13 @@ from auto_quote.models.erp_handover import (
     HandoverVariant,
 )
 from auto_quote.models.extraction import Extraction, ExtractionDatabase
+from auto_quote.models.quote import QuoteLine
 from auto_quote.models.quote_calculation import ComponentGroup, LineCalculation, QuoteCalculation
 from auto_quote.models.quote_draft import DraftPosition, HandoverRecord, PositionSource, QuoteDraft
 from auto_quote.onlineshop.search import ShopArticleInfo
 from auto_quote.price_lists.catalogue import catalogue_key
 from auto_quote.price_lists.excerpt import price_list_excerpt_pdf
+from auto_quote.utils.line_order import arrange_lines
 from auto_quote.utils.offer_text import printed_lines, variant_of, without_title_gap
 
 
@@ -65,6 +67,10 @@ class ErpHandoverController:
         # A text line after all positions: the notice the quote prints below the positions (the quote template's), unless a local
         # extension leaves it out for this quote (see LocalExtension.shows_notice).
         text_line: str = "",
+        # Order of the positions and separator text lines as the quote prints them (QuoteTemplate, utils/line_order.py).
+        closing_prefixes: list[str] | None = None,
+        cost_prefixes: list[str] | None = None,
+        separator_text: str = "",
         divers_articles: DiversArticles | None = None,
         extensions: Extensions | None = None,
     ):
@@ -78,6 +84,9 @@ class ErpHandoverController:
         self.requests_folder = requests_folder
         self.price_list_controller = price_list_controller
         self.text_line = text_line
+        self.closing_prefixes = closing_prefixes or []
+        self.cost_prefixes = cost_prefixes or []
+        self.separator_text = separator_text
         self.divers_articles = divers_articles or DiversArticles()
         self.extensions = extensions or Extensions()
 
@@ -112,6 +121,11 @@ class ErpHandoverController:
                 positions[index] = positions[index].model_copy(
                     update={"description": printed.description, "details": printed.details, "variant_of": main + 1}
                 )
+        positions, numbers = self._arranged(lines, positions)
+        documents = [
+            (document.model_copy(update={"line_numbers": [numbers[n] for n in document.line_numbers if n in numbers]}), source)
+            for document, source in documents
+        ]
         if self.text_line.strip() and self.extensions.shows_notice(draft):
             positions.append(_text_position(len(positions) + 1, self.text_line.strip()))
         package = HandoverPackage(
@@ -174,6 +188,25 @@ class ErpHandoverController:
             folder = self.handover_folder / f"{name}_{suffix}"
             suffix += 1
         return folder
+
+    # The positions in the order the quote prints them, with the separator text lines (utils/line_order.py); cost lines that are
+    # the same for all articles go over once. Also returns the new line number of each old one.
+    def _arranged(self, lines: list[QuoteLine], positions: list[HandoverPosition]) -> tuple[list[HandoverPosition], dict[int, int]]:
+        ordered: list[HandoverPosition] = []
+        numbers: dict[int, int] = {}
+        for index in arrange_lines(lines, self.closing_prefixes, self.cost_prefixes):
+            if index is None:
+                if self.separator_text.strip():
+                    ordered.append(_text_position(0, self.separator_text.strip()))
+                continue
+            ordered.append(positions[index])
+            numbers[index + 1] = len(ordered)
+        return [
+            position.model_copy(
+                update={"line_number": number, "variant_of": numbers.get(position.variant_of) if position.variant_of else None}
+            )
+            for number, position in enumerate(ordered, start=1)
+        ], numbers
 
     def _position(self, line_number: int, position: DraftPosition, line: LineCalculation | None) -> HandoverPosition:
         info = self._shop_info(position)

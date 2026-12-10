@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from datetime import date
 
@@ -15,11 +16,12 @@ from auto_quote.models.document_file import DocumentFileStorage
 from auto_quote.models.extraction import ExtractedField, SimilarDocument
 from auto_quote.models.indexed_document import DocumentCategory
 from auto_quote.models.product import Product, ProductDatabase
-from auto_quote.models.quote import Quote
+from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
 from auto_quote.models.quote_configuration import QuoteConfigurationDatabase
 from auto_quote.onlineshop.catalogue import is_shop_product
 from auto_quote.utils.product_selection import select_products
 from auto_quote.utils.quote_prompt import (
+    PRICE_DECIMALS,
     QUOTE_SYSTEM_PROMPT,
     SUPPLIER_NUMBER_SPEC_KEY,
     build_quote_prompt,
@@ -32,6 +34,12 @@ from auto_quote.utils.quote_prompt import (
 
 
 NO_SIMILAR_OFFERS = "No similar offers found."
+# The line a logo picture adds to the request (see mail/logo_colours.py): «Logo «x.png»: 2 Druckfarben erkannt (Rot, Schwarz)».
+LOGO_COLOURS_LINE = re.compile(r"^Logo «(.+)»: (\d+) Druckfarben? erkannt \((.*)\)$", re.MULTILINE)
+COLOUR_COUNT = re.compile(r"\d+-farbig")
+# The model's own questions on what the tool settles below (number of print colours, a quantity under the minimum).
+COLOUR_QUESTION = re.compile(r"druckfarbe|farbig", re.IGNORECASE)
+MINIMUM_QUESTION = re.compile(r"mindest|mindermenge", re.IGNORECASE)
 
 
 class QuoteController:
@@ -155,7 +163,83 @@ class QuoteController:
         except ValidationError as e:
             logger.error(f"Error parsing the quote returned by the model: {e}")
             raise LLMResponseError("The model returned a quote that does not match the build_quote tool") from e
+        new_quote = self._with_shop_rules(new_quote, message, products)
         return self.quote_completer(new_quote, quote) if self.quote_completer is not None else new_quote
+
+    # Shop articles follow the shop (Tim, 10.12.2026, R01): a quantity below the shop's minimum is quoted with the minimum, told to sales
+    # and to the customer; a print gets as many colours as the customer's logos have, when the article offers that.
+    def _with_shop_rules(self, quote: Quote, message: str, products: list[Product]) -> Quote:
+        if self.onlineshop_controller is None:
+            return quote
+        shop = self.onlineshop_controller
+        by_reference = {product.product_reference: product for product in products}
+        logos = LOGO_COLOURS_LINE.findall(message)
+        colours = max((int(count) for _, count, _ in logos), default=0)
+        logo_text = "; ".join(f"«{name}» {count}-farbig ({names})" for name, count, names in logos)
+        lines: list[QuoteLine] = []
+        questions = list(quote.questions_for_sales)
+        notes = list(quote.customer_notes)
+        drop_colour_questions = drop_minimum_questions = False
+        for line in quote.lines:
+            product = by_reference.get(line.product_reference or "")
+            if line.type != QuoteLineType.PRODUCT or product is None or not shop.is_shop_article(product):
+                lines.append(line)
+                continue
+            title = line.description.strip().splitlines()[0] if line.description.strip() else product.product_reference
+            variant_text = f"Artikelfarbe {line.colour}\n{line.details}" if line.colour else line.details
+            quantity, finishing, details = line.quantity, line.finishing, line.details
+            if colours and finishing:
+                changed = shop.finishing_with_colours(product.product_reference, finishing, colours)
+                if changed != finishing:
+                    finishing = changed
+                    details = COLOUR_COUNT.sub(f"{colours}-farbig", details)
+                    drop_colour_questions = True
+                    questions.append(f"{title}: Druck {colours}-farbig gerechnet, wie die Logos im Anhang ({logo_text}); bitte prüfen.")
+            minimum = shop.minimum_quantity(product.product_reference, variant_text)
+            if minimum and quantity < minimum:
+                drop_minimum_questions = True
+                questions.append(
+                    f"{title}: Kunde wünscht {quantity:g} Stk., im Onlineshop erst ab {minimum:g} Stk. bestellbar; "
+                    f"offeriert mit der Mindestmenge {minimum:g} Stk. Die Antwortmail sagt das dem Kunden."
+                )
+                notes.append(f"{title}: Mindestbestellmenge {minimum:g} Stück, darum offerieren wir {minimum:g} statt {quantity:g} Stück.")
+                quantity = minimum
+            if (quantity, finishing) == (line.quantity, line.finishing):
+                lines.append(line)
+                continue
+            before = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, variant_text)
+            after = self._price_line(product, quantity, finishing, line.finishing_sides, variant_text)
+            if after is None:
+                lines.append(line)
+                continue
+            # Keeps an extra margin the line had over the shop price.
+            unit_price = round(after * (line.unit_price / before if before else 1.0), PRICE_DECIMALS)
+            lines.append(
+                line.model_copy(
+                    update={
+                        "quantity": quantity,
+                        "finishing": finishing,
+                        "details": details,
+                        "unit_price": unit_price,
+                        "total": round(unit_price * quantity, PRICE_DECIMALS),
+                    }
+                )
+            )
+        model_questions = [
+            question
+            for question in quote.questions_for_sales
+            if not (drop_colour_questions and COLOUR_QUESTION.search(question))
+            and not (drop_minimum_questions and MINIMUM_QUESTION.search(question))
+        ]
+        own_questions = questions[len(quote.questions_for_sales) :]
+        return quote.model_copy(
+            update={
+                "lines": lines,
+                "total": round(sum(line.total for line in lines), PRICE_DECIMALS),
+                "questions_for_sales": [*model_questions, *own_questions],
+                "customer_notes": notes,
+            }
+        )
 
     # Products of whole price lists or of the shop export: too many for the prompt, so only those matching the request go along.
     def _is_bulk_product(self, product: Product) -> bool:

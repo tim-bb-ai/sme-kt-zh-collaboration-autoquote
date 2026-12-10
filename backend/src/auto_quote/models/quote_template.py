@@ -206,6 +206,11 @@ class QuoteTemplate(BaseModel):
     # prefixes (e.g. ancillary costs, then postage). All other lines, catalogue products and lines without a reference alike, come
     # first and keep the order the model gave them.
     closing_line_prefixes: list[str] = []
+    # Cost lines of an article (e.g. print costs included): they stay below the articles they belong to; the same price-free cost
+    # lines for all articles appear once, others per block of articles with a separator line (utils/line_order.py).
+    article_cost_prefixes: list[str] = []
+    # Text of the separator line; without it no separator is printed.
+    separator_text: str = ""
     numbering: TemplateNumbering = TemplateNumbering()
     # CSV (semicolon separated, UTF-8), one row per contact person, relative to the template folder. Columns: firma, strasse,
     # plz_ort, and for the contact anrede, vorname, nachname. The address and, for a known contact, the salutation come from it.
