@@ -6,7 +6,12 @@ from pathlib import Path
 from loguru import logger
 
 from auto_quote.controllers.customer_directory import CustomerDirectory
-from auto_quote.controllers.onlineshop import FINISHING_SEPARATOR, FINISHING_TEXT_PREFIX, OnlineshopController
+from auto_quote.controllers.onlineshop import (
+    FINISHING_SEPARATOR,
+    FINISHING_TEXT_PREFIX,
+    OnlineshopController,
+    without_link_variants,
+)
 from auto_quote.controllers.quote import QuoteController
 from auto_quote.controllers.quote_calculation import (
     OWN_ROW_KEY,
@@ -49,7 +54,7 @@ from auto_quote.onlineshop.search import ShopArticleOptions, ShopSearchResult
 from auto_quote.price_lists.calculation import apply_component_edits
 from auto_quote.utils.ids import generate_id
 from auto_quote.utils.json_schema import build_strict_object
-from auto_quote.utils.offer_text import TEXTILE_SIZE_LABEL, capitalised_line, offer_text
+from auto_quote.utils.offer_text import FINISHING_LABEL, TEXTILE_SIZE_LABEL, capitalised_line, offer_text
 
 
 NOTE_SHOP = "Onlineshop"
@@ -94,6 +99,11 @@ CUSTOMS_WORDS = ("zoll", "verzollung", "einfuhr")
 # Short is a name, not a described service («Zoll und Einfuhrabgaben», «Verzollung»).
 MAX_EMPTY_LINE_CHARS = 40
 SALUTATION_FORMAT = "Guten Tag {title} {last_name}"
+# The letter addresses the contact with Frau or Herr (Tim, 10.12.2026); a salutation without asks sales to add it.
+SALUTATION_TITLE = re.compile(r"\b(Frau|Herr|Herrn)\b")
+REVIEW_SALUTATION = "Anrede ohne Frau oder Herr: Bitte unter «Kunde» die Briefanrede ergänzen, z. B. «Guten Tag Frau Muster»."
+# Several articles in the title: «A & B», «A, B & C» (Tim, 10.12.2026, as in the ERP offers).
+TITLE_SEPARATOR = re.compile(r"\s+/\s+")
 # Changing one of these prices the position again.
 PRICE_FIELDS = {
     "product_reference",
@@ -936,20 +946,28 @@ class QuoteDraftController:
             *review_items,
         ]
         customer = _customer_from_quote(quote)
+        if SALUTATION_TITLE.search(from_request.salutation) and not SALUTATION_TITLE.search(customer.salutation):
+            customer = customer.model_copy(update={"salutation": from_request.salutation})
         filled = {key: value for key, value in from_request.model_dump().items() if value and not getattr(customer, key)}
+        salutation = customer.salutation or from_request.salutation
+        if not SALUTATION_TITLE.search(salutation) and (customer.contact or from_request.contact):
+            review_items.append(ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=REVIEW_SALUTATION))
         return QuoteDraft(
             customer_notes=list(quote.customer_notes),
             number=quote.number,
             customer=customer.model_copy(update=filled),
             review_items=review_items,
             customer_name=quote.customer,
-            title=quote.title,
+            title=_joined_title(quote.title),
             scope_of_work=quote.scope_of_work,
             terms=quote.terms,
             language=quote.language,
             positions=[
                 await self._position_from_line(
-                    line, _first(values, SIZE_FIELD_KEYS), _first(values, COLOUR_FIELD_KEYS), _first(values, ARTICLE_NUMBER_FIELD_KEYS)
+                    line,
+                    _first(values, SIZE_FIELD_KEYS),
+                    _first(values, COLOUR_FIELD_KEYS),
+                    without_link_variants(_first(values, ARTICLE_NUMBER_FIELD_KEYS), [mail.body for mail in extraction.mails]),
                 )
                 for line in quote.lines
                 if line not in empty
@@ -977,7 +995,7 @@ class QuoteDraftController:
         chosen = (
             shop.numbered_colour(product.product_reference, f"{article_number} {line.details}")
             or shop.named_colour(product.product_reference, line.colour)
-            or shop.named_colour(product.product_reference, line.details)
+            or shop.named_colour(product.product_reference, _without_finishing(line.details))
             or shop.named_colour(product.product_reference, colour)
             if is_shop and product is not None and shop is not None
             # Other articles take the colour the model read for the line as it is (guide: «Farben: Weiss» instead of the list).
@@ -1210,6 +1228,16 @@ def _without_colour(description: str, colours: str | None) -> str:
                 del lines[index]
             return "\n".join(lines)
     return description
+
+
+# The print colours of the finishing line («2-farbig Rot/Schwarz») are no article colour.
+def _without_finishing(details: str) -> str:
+    return "\n".join(line for line in details.splitlines() if not line.strip().startswith(f"{FINISHING_LABEL}:"))
+
+
+def _joined_title(title: str) -> str:
+    parts = [part for part in TITLE_SEPARATOR.split(title.strip()) if part]
+    return f"{', '.join(parts[:-1])} & {parts[-1]}" if len(parts) > 1 else title
 
 
 def _first(values: dict[str, str], keys: tuple[str, ...]) -> str:

@@ -46,6 +46,7 @@ _SIDE_WORDS = {
     "bottom": ("unten", "untere", "unteren", "bottom"),
     "middle": ("mittig", "mitte", "center", "centre"),
 }
+DEFAULT_PLACE = "front"
 _PLACE = {word: place for place, words in _PLACE_WORDS.items() for word in words}
 _SIDE = {word: side for side, words in _SIDE_WORDS.items() for word in words}
 _SEGMENT = re.compile(r"(\d+)\s*\.?\s*segment|segment[\s_]*(\d+)")
@@ -285,11 +286,14 @@ def _rounding_text(config: ShopConfig) -> str:
 
 
 # The same technique on two positions (e.g. front and back) needs two different positions offering it. Of the free positions the one
-# the finishing text names wins; without a named place the first free one (the shop's order).
+# the finishing text names wins; without a named place the front (Tim, 10.12.2026: by default bb prints on the front, not the back),
+# else the first free one (the shop's order).
 def _find_position(positions: list[PrintPosition], code: str, used: set[int], text: str = "") -> int | None:
     candidates = [i for i, position in enumerate(positions) if position.technique == code]
     free = [i for i in candidates if i not in used]
-    wanted = _place_words(text) if text and free else {}
+    wanted = (_place_words(text) if text else {}) if free else {}
+    if free and not any(word in _PLACE_WORDS or word.startswith("segment") for word in wanted):
+        wanted = {**wanted, DEFAULT_PLACE: 2}
     if wanted:
         scores = [
             (sum(weight for word, weight in _place_words(positions[i].position).items() if word in wanted), -order, i)
@@ -401,6 +405,18 @@ def _discounted(tier: PriceTier | None, percent: float) -> PriceTier | None:
         return tier
     price = round_cent(decimal(tier.price))
     return tier.model_copy(update={"price": float(price - price / 100 * decimal(percent) if percent else price)})
+
+
+# The print position each finishing code gets, in the order of the codes («Auf Schaft», «Vorderseite»); "" where there is none.
+def finishing_positions(positions: list[PrintPosition], codes: list[str], texts: list[str]) -> list[str]:
+    used: set[int] = set()
+    found = []
+    for number, code in enumerate(codes):
+        index = _find_position(positions, code, used, texts[number] if number < len(texts) else "")
+        if index is not None:
+            used.add(index)
+        found.append(_position_label(positions[index].position) if index is not None else "")
+    return found
 
 
 # "vorderseite_oben" -> "Vorderseite oben"; positions of bb's own articles are already written out ("Vorderseite").

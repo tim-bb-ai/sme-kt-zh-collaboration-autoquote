@@ -13,7 +13,7 @@ from auto_quote.models.quote_calculation import CalculatedComponent
 from auto_quote.onlineshop.catalogue import build_shop_product, format_finishings, is_shop_product
 from auto_quote.onlineshop.live import LiveShopPrices
 from auto_quote.onlineshop.models import ExchangeRates, ImportedShopFile, ShopArticle, ShopConfig, ShopImportResult, ShopIndex, ShopVariant
-from auto_quote.onlineshop.pricing import ShopPricing, price_configuration, sales_exchange_rate
+from auto_quote.onlineshop.pricing import ShopPricing, finishing_positions, price_configuration, sales_exchange_rate
 from auto_quote.onlineshop.reader import read_shop_export
 from auto_quote.onlineshop.search import (
     ShopArticleInfo,
@@ -32,6 +32,9 @@ from auto_quote.utils.product_reference import normalize_product_reference
 
 # The newest file of each kind in the export folder is imported.
 PRODUCT_EXPORT_PATTERN = "export_RPA_Produkt_Export*.json"
+# A shop link carries the variant its page happened to show («?variant=…»), no colour the customer chose (Tim, 10.12.2026: the link of
+# a real request showed a red pen, the request named no colour, so the text lists all colours). Such a number names no variant.
+LINK_VARIANT = re.compile(r"[?&]variant=([\w-]+)", re.IGNORECASE)
 TECHNIQUES_PATTERN = "Drucktechniken*.csv"
 FINISHING_SEPARATOR = "+"
 FINISHING_TEXT_PREFIX = "Veredelung: "
@@ -229,6 +232,7 @@ class OnlineshopController:
     def articles_by_supplier_number(self, text: str) -> list[tuple[str, str]]:
         self.get_index()
         found: dict[str, str] = {}
+        text = LINK_VARIANT.sub(" ", text)
         for token in [*_NUMBER_TOKEN.findall(text), *_SHOP_NUMBER.findall(text)]:
             for article, variant in self._numbers.get(_number_key(token), []):
                 if variant or article not in found:
@@ -312,6 +316,17 @@ class OnlineshopController:
 
     # The same finishing with another number of print colours («1-farbig» → «2-farbig») where the article offers it, e.g. for the
     # colours of the customer's logo (Tim, 10.12.2026); a finishing without colours or without that option stays.
+    # The print position each finishing of a line gets («Auf Schaft», «Vorderseite»), chosen as the pricing chooses it.
+    def finishing_positions(self, product_reference: str, finishing: str, finishing_sides: int, details: str) -> list[str]:
+        article = self.find_article(product_reference)
+        if article is None or not finishing:
+            return []
+        variant = _choose_variant(article, details)
+        index = self.get_index()
+        positions = index.position_sets[variant.position_set] if 0 <= variant.position_set < len(index.position_sets) else []
+        codes = _technique_codes(finishing, finishing_sides)
+        return finishing_positions(positions, codes, _finishing_texts(details, len(codes)))
+
     def finishing_with_colours(self, product_reference: str, finishing: str, colours: int) -> str:
         article = self.find_article(product_reference)
         if article is None or not finishing:
@@ -382,6 +397,16 @@ class OnlineshopController:
         temporary = self.data_file.with_suffix(".tmp")
         temporary.write_text(index.model_dump_json(), encoding="utf-8")
         temporary.replace(self.data_file)
+
+
+# The article numbers the model read, without a variant the mails name only in a shop link (see LINK_VARIANT).
+def without_link_variants(numbers: str, texts: list[str]) -> str:
+    linked = {match.group(1) for text in texts for match in LINK_VARIANT.finditer(text)}
+    rest = " ".join(LINK_VARIANT.sub(" ", text) for text in texts).casefold()
+    for number in linked:
+        if number.casefold() not in rest:
+            numbers = re.sub(re.escape(number), "", numbers, flags=re.IGNORECASE)
+    return numbers
 
 
 # The text of each finishing in the details («Veredelung: Siebdruck, Brust links ... / Veredelung: Siebdruck, auf Rücken ...»); when the

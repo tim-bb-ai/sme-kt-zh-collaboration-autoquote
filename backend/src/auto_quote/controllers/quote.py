@@ -19,6 +19,7 @@ from auto_quote.models.product import Product, ProductDatabase
 from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
 from auto_quote.models.quote_configuration import QuoteConfigurationDatabase
 from auto_quote.onlineshop.catalogue import is_shop_product
+from auto_quote.utils.offer_text import finishing_with_positions
 from auto_quote.utils.product_selection import select_products
 from auto_quote.utils.quote_prompt import (
     PRICE_DECIMALS,
@@ -36,7 +37,7 @@ from auto_quote.utils.quote_prompt import (
 NO_SIMILAR_OFFERS = "No similar offers found."
 # The line a logo picture adds to the request (see mail/logo_colours.py): «Logo «x.png»: 2 Druckfarben erkannt (Rot, Schwarz)».
 LOGO_COLOURS_LINE = re.compile(r"^Logo «(.+)»: (\d+) Druckfarben? erkannt \((.*)\)$", re.MULTILINE)
-COLOUR_COUNT = re.compile(r"\d+-farbig")
+COLOUR_COUNT = re.compile(r"\b\d+-farbig\b")
 # The model's own questions on what the tool settles below (number of print colours, a quantity under the minimum).
 COLOUR_QUESTION = re.compile(r"druckfarbe|farbig", re.IGNORECASE)
 MINIMUM_QUESTION = re.compile(r"mindest|mindermenge", re.IGNORECASE)
@@ -195,6 +196,9 @@ class QuoteController:
                     details = COLOUR_COUNT.sub(f"{colours}-farbig", details)
                     drop_colour_questions = True
                     questions.append(f"{title}: Druck {colours}-farbig gerechnet, wie die Logos im Anhang ({logo_text}); bitte prüfen.")
+            details = finishing_with_positions(
+                details, shop.finishing_positions(product.product_reference, finishing, line.finishing_sides, variant_text)
+            )
             minimum = shop.minimum_quantity(product.product_reference, variant_text)
             if minimum and quantity < minimum:
                 drop_minimum_questions = True
@@ -205,7 +209,7 @@ class QuoteController:
                 notes.append(f"{title}: Mindestbestellmenge {minimum:g} Stück, darum offerieren wir {minimum:g} statt {quantity:g} Stück.")
                 quantity = minimum
             if (quantity, finishing) == (line.quantity, line.finishing):
-                lines.append(line)
+                lines.append(line.model_copy(update={"details": details}))
                 continue
             before = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, variant_text)
             after = self._price_line(product, quantity, finishing, line.finishing_sides, variant_text)

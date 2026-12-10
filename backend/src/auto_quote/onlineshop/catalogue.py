@@ -8,6 +8,8 @@ from auto_quote.utils.offer_text import origin_detail
 # (never changed) and from products of supplier price lists.
 SOURCE_SPEC_KEY = "Quelle"
 SOURCE_PREFIX = "Onlineshop"
+# The shop description of knives and multitools, for the line «Werkzeuge:» of the quote text.
+DESCRIPTION_SPEC_KEY = "Beschreibung"
 UNIT = "Stk"
 MAX_TIERS_IN_SPEC = 8
 MAX_COLOURS = 30
@@ -61,6 +63,8 @@ def _spec(article: ShopArticle, text: ArticleText, source_file: str) -> dict[str
     other_prices = [variant.colour or variant.sku for variant in article.variants if _tiers(variant) != _tiers(main)]
     if other_prices:
         spec["Farben mit anderem Preis"] = ", ".join(dict.fromkeys(other_prices))
+    if text.tool_description:
+        spec[DESCRIPTION_SPEC_KEY] = text.tool_description
     spec[SOURCE_SPEC_KEY] = f"{SOURCE_PREFIX} {source_file}"
     return {key: value for key, value in spec.items() if value}
 

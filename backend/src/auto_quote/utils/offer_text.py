@@ -20,9 +20,11 @@ TEXTILE_SIZE_LABEL = "Grösse Textilien"
 FINISHING_LABEL = "Veredelung"
 NOTES_LABEL = "Hinweise"
 REFILL_LABEL = "Minenfarbe"
+# The tools of a knife or multitool, from the shop description (Tim, 10.12.2026).
+TOOLS_LABEL = "Werkzeuge"
 REFILL_WORD = "Mine"
 # A value that names more than one thing: «Blau, Schwarz», «Blau/Rot», «Blau und Rot».
-_SEVERAL = re.compile(r"[,/;+&]|und|oder", re.IGNORECASE)
+_SEVERAL = re.compile(r"[,/;+&]|\bund\b|\boder\b", re.IGNORECASE)
 DELIVERY_LABEL = "Liefertermin"
 # Up to this many colours are written out, more only as their number («Farben: 9 Farben»).
 MAX_COLOURS_WRITTEN = 6
@@ -55,6 +57,8 @@ _LABELS = {
 # the details and before the packaging.
 _ORDER_BEFORE = (COLOURS_LABEL, MATERIAL_LABEL, SIZE_LABEL, CONTENT_LABEL, DETAILS_LABEL)
 _ORDER_AFTER = (PACKAGING_LABEL, FINISHING_LABEL, NOTES_LABEL, DELIVERY_LABEL)
+# Packaging as the guide names it (Tim, 10.12.2026: the shop's «Karton» is one box per piece, «Verpackung: Einzelkarton»).
+_PACKAGING_WORDS = {"karton": "Einzelkarton"}
 # Labels whose line goes when it has no value («Details:» without entry); other lines ending in a colon («Das Set enthält:») stay.
 _DROPPED_WHEN_EMPTY = {*_ORDER_BEFORE, *_ORDER_AFTER, TEXTILE_SIZE_LABEL}
 _LABEL_LINE = re.compile(r"^(?!https?:)([^\W\d][^:]{0,40}):\s*(.*)$")
@@ -136,6 +140,9 @@ def with_chosen_attributes(description: str, details: str, labels: Iterable[str]
         return description, details
     lines = description.splitlines() or [""]
     body = [line for line in lines[1:] if line.strip() and line.split(":", 1)[0].strip().casefold() not in chosen]
+    if REFILL_LABEL.casefold() in chosen:
+        # The details line made from the article's refill colour gives way; offer_text makes it again from the chosen one.
+        body = [line for line in body if not line.startswith(f"{DETAILS_LABEL}: {REFILL_WORD} ")]
     text = offer_text("\n".join([lines[0], *body, *chosen.values()]))
     return text, "\n".join(kept).strip()
 
@@ -292,6 +299,7 @@ def _format_line(line: str) -> list[str]:
         return [capitalised_line(text) for text in size_lines(value)] if label == SIZE_LABEL else [f"{label}: {_content(value)}"]
     elif label == PACKAGING_LABEL:
         value = re.sub(r"(?i)^in\s+", "", value)
+        value = _PACKAGING_WORDS.get(value.casefold(), value)
     elif label == DETAILS_LABEL:
         value = _origin(value)
     elif label == TEXTILE_SIZE_LABEL and (textile := _TEXTILE_SIZE_RANGE.match(value)):
@@ -311,6 +319,28 @@ def _details_from_refill(body: list[str]) -> list[str]:
         return body
     details = f"{DETAILS_LABEL}: {REFILL_WORD} {value[0].lower()}{value[1:]}"
     return [details if index == refills[0] else line for index, line in enumerate(body)]
+
+
+_SIDES_PART = re.compile(r"^(\d+-seitig|auf\s.+)$", re.IGNORECASE)
+_PLACE_PREPOSITION = re.compile(r"^auf\s+", re.IGNORECASE)
+
+
+# The finishing line says where the print goes, as the ERP writes it (Tim, 10.12.2026: «Tampondruck auf Schaft, 2-farbig»): the
+# technique, «auf» and the print positions the pricing chose, then colours and logo. «1-seitig» and a position the model wrote give
+# way to them. Without exactly one finishing line or without positions the details stay as they are.
+def finishing_with_positions(details: str, positions: list[str]) -> str:
+    places = list(dict.fromkeys(_PLACE_PREPOSITION.sub("", place.strip()) for place in positions if place.strip()))
+    lines = details.splitlines()
+    found = [index for index, line in enumerate(lines) if line.strip().startswith(f"{FINISHING_LABEL}:")]
+    if not places or len(found) != 1:
+        return details
+    parts = [part.strip() for part in lines[found[0]].split(":", 1)[1].split(",")]
+    technique = re.split(r"\s+auf\s+", parts[0], maxsplit=1, flags=re.IGNORECASE)[0].strip()
+    if not technique:
+        return details
+    rest = [part for part in parts[1:] if part and not _SIDES_PART.match(part)]
+    line = f"{FINISHING_LABEL}: {technique} auf {' und '.join(places)}" + "".join(f", {part}" for part in rest)
+    return "\n".join(line if index == found[0] else text for index, text in enumerate(lines))
 
 
 def _rank(line: str) -> int:

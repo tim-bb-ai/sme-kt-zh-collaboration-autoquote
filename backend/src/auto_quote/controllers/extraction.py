@@ -7,8 +7,15 @@ from loguru import logger
 from pydantic import ValidationError
 
 from auto_quote.controllers.customer_directory import CustomerDirectory
+from auto_quote.controllers.onlineshop import without_link_variants
 from auto_quote.controllers.quote import QuoteController
-from auto_quote.controllers.quote_draft import COMPANY_FIELD_KEYS, EMAIL_FIELD_KEYS, POSTAL_CITY_FIELD_KEYS, STREET_FIELD_KEYS
+from auto_quote.controllers.quote_draft import (
+    ARTICLE_NUMBER_FIELD_KEYS,
+    COMPANY_FIELD_KEYS,
+    EMAIL_FIELD_KEYS,
+    POSTAL_CITY_FIELD_KEYS,
+    STREET_FIELD_KEYS,
+)
 from auto_quote.controllers.retrieval import RetrievalController
 from auto_quote.controllers.staff_directory import StaffDirectory
 from auto_quote.controllers.translation import TranslationController
@@ -282,7 +289,14 @@ class ExtractionController:
             schema_name=EXTRACTION_RESULT_NAME,
         )
         try:
-            return parse_extraction_result(result=result, fields=extraction_configuration.fields)
+            fields = parse_extraction_result(result=result, fields=extraction_configuration.fields)
+            # The variant of a shop link is no colour the customer chose (see LINK_VARIANT).
+            return [
+                field.model_copy(update={"value": without_link_variants(field.value, [message])})
+                if field.key in ARTICLE_NUMBER_FIELD_KEYS and isinstance(field.value, str)
+                else field
+                for field in fields
+            ]
         except (KeyError, TypeError, ValidationError) as e:
             logger.error(f"Error parsing the extraction for configuration {extraction_configuration.id}: {e}")
             raise LLMResponseError(
