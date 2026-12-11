@@ -1,13 +1,16 @@
 import colorsys
 import io
+import re
 from pathlib import Path
 
 from loguru import logger
 
 
 # Counts the print colours of a logo picture (PNG, JPG, GIF, BMP, WebP): the tool then quotes a print with that many colours instead
-# of guessing one (Tim, 10.12.2026, R01: both logos red and black, quoted 1-farbig). Vector files (AI, EPS, PDF, SVG) are not read.
+# of guessing one (Tim, 10.12.2026, R01: both logos red and black, quoted 1-farbig). SVG files are read for their fill and stroke
+# colours (Tim, 11.12.2026, R03: a linked SVG logo, 2-farbig in the ERP); other vector files (AI, EPS, PDF) are not read.
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
+SVG_EXTENSION = ".svg"
 MAX_SIDE = 600
 # How much ink a pixel needs (0 paper, 1 full colour); lighter pixels are soft edges and are skipped.
 MIN_INK = 0.35
@@ -29,6 +32,8 @@ SHADE_DISTANCE = 0.2
 
 
 def count_logo_colours(file_name: str, data: bytes) -> tuple[int, list[str]] | None:
+    if Path(file_name).suffix.lower() == SVG_EXTENSION:
+        return count_svg_colours(data)
     if Path(file_name).suffix.lower() not in IMAGE_EXTENSIONS:
         return None
     try:
@@ -123,6 +128,9 @@ def colour_name(rgb: tuple[float, float, float]) -> str:
     if saturation < 0.18 or max(r, g, b) - min(r, g, b) < 0.12:
         return "Schwarz" if lightness < 0.22 else "Grau" if lightness < 0.85 else "Weiss"
     degrees = hue * 360
+    # A dark orange is brown.
+    if 15 <= degrees < 45 and lightness < 0.35:
+        return "Braun"
     names = [(15, "Rot"), (45, "Orange"), (70, "Gelb"), (165, "Grün"), (200, "Türkis"), (255, "Blau"), (290, "Violett"), (340, "Pink")]
     return next((name for limit, name in names if degrees < limit), "Rot")
 
@@ -131,3 +139,65 @@ def colour_name(rgb: tuple[float, float, float]) -> str:
 def logo_colours_line(file_name: str, colours: tuple[int, list[str]]) -> str:
     count, names = colours
     return f"Logo «{file_name}»: {count} Druckfarbe{'n' if count != 1 else ''} erkannt ({', '.join(names)})"
+
+
+# SVG: the colours its shapes are filled or outlined with (attributes, style attributes and the style sheet). Without any colour the
+# shapes are black. Gradients and embedded pictures give no count, like photos. The text is searched, not parsed as XML.
+_SVG_PAINT = re.compile(r"(?<![-\w])(?:fill|stroke)\s*[:=]\s*[\"']?\s*([^;\"'\s>}]+)", re.IGNORECASE)
+_SVG_SHAPE = re.compile(r"<(?:path|rect|circle|ellipse|polygon|polyline|line|text)\b", re.IGNORECASE)
+_SVG_NO_COUNT = re.compile(r"<(?:linearGradient|radialGradient|image|pattern)\b", re.IGNORECASE)
+_HEX = re.compile(r"^#([0-9a-f]{3}|[0-9a-f]{6})$", re.IGNORECASE)
+_RGB = re.compile(r"^rgba?\(\s*([\d.]+)(%?)\s*,\s*([\d.]+)(%?)\s*,\s*([\d.]+)(%?)", re.IGNORECASE)
+_NAMED = {
+    "black": (0, 0, 0),
+    "white": (255, 255, 255),
+    "red": (255, 0, 0),
+    "green": (0, 128, 0),
+    "blue": (0, 0, 255),
+    "yellow": (255, 255, 0),
+    "orange": (255, 165, 0),
+    "gray": (128, 128, 128),
+    "grey": (128, 128, 128),
+    "navy": (0, 0, 128),
+    "purple": (128, 0, 128),
+}
+# Paper: colours this light are not printed.
+PAPER = 235
+
+
+def count_svg_colours(data: bytes) -> tuple[int, list[str]] | None:
+    text = data.decode("utf-8", errors="ignore")
+    if "<svg" not in text.lower() or _SVG_NO_COUNT.search(text):
+        return None
+    colours: list[tuple[int, int, int]] = []
+    for value in _SVG_PAINT.findall(text):
+        rgb = _svg_colour(value)
+        if rgb is None or min(rgb) > PAPER:
+            continue
+        if all(max(abs(p - q) for p, q in zip(rgb, other, strict=True)) > AREA_TOLERANCE for other in colours):
+            colours.append(rgb)
+    if not colours:
+        return (1, ["Schwarz"]) if _SVG_SHAPE.search(text) else None
+    names: list[str] = []
+    # Stronger colours first; a lighter colour with the name of one already counted is its light shade («Hellgrün»).
+    for rgb in sorted(colours, key=lambda rgb: sum(rgb)):
+        name = colour_name(rgb)
+        names.append(f"Hell{name.lower()}" if name in names else name)
+    if len(names) > MAX_COLOURS:
+        return None
+    return len(names), list(dict.fromkeys(names))
+
+
+def _svg_colour(value: str) -> tuple[int, int, int] | None:
+    value = value.strip().lower()
+    if match := _HEX.match(value):
+        digits = match.group(1)
+        if len(digits) == 3:
+            digits = "".join(digit * 2 for digit in digits)
+        return int(digits[0:2], 16), int(digits[2:4], 16), int(digits[4:6], 16)
+    if match := _RGB.match(value):
+        channels = []
+        for number, percent in (match.group(1, 2), match.group(3, 4), match.group(5, 6)):
+            channels.append(round(float(number) * 2.55) if percent else round(float(number)))
+        return channels[0], channels[1], channels[2]
+    return _NAMED.get(value)

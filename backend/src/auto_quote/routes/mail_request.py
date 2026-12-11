@@ -10,6 +10,9 @@ from auto_quote.models.received_mail import AttachmentUpdate
 from auto_quote.routes.paths import ApiPaths
 
 
+SCRIPTABLE_TYPES = {"image/svg+xml", "text/html", "application/xhtml+xml", "text/xml", "application/xml"}
+
+
 def create_mail_request_router(mail_request_controller: MailRequestController, auth_provider: AuthProvider) -> APIRouter:
     router = APIRouter()
     CurrentUser = Annotated[User, Depends(auth_provider.get_current_user)]
@@ -46,11 +49,12 @@ def create_mail_request_router(mail_request_controller: MailRequestController, a
     @router.get(ApiPaths.EXTRACTION_ATTACHMENT)
     async def get_attachment(extraction_id: str, attachment_id: str, user: CurrentUser) -> Response:
         attachment, data = await mail_request_controller.get_attachment(extraction_id, attachment_id)
-        return Response(
-            content=data,
-            media_type=attachment.content_type or "application/octet-stream",
-            headers={"Content-Disposition": f"inline; filename*=UTF-8''{_quote(attachment.file_name)}"},
-        )
+        media_type = attachment.content_type or "application/octet-stream"
+        headers = {"Content-Disposition": f"inline; filename*=UTF-8''{_quote(attachment.file_name)}", "X-Content-Type-Options": "nosniff"}
+        # A customer's SVG or HTML file may carry scripts: shown inline, it runs without them.
+        if media_type in SCRIPTABLE_TYPES:
+            headers["Content-Security-Policy"] = "sandbox"
+        return Response(content=data, media_type=media_type, headers=headers)
 
     @router.get(ApiPaths.EXTRACTION_FOLLOW_UP_EML)
     async def get_follow_up_eml(extraction_id: str, user: CurrentUser) -> Response:

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import mimetypes
 from datetime import date
@@ -14,6 +15,7 @@ from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
 from auto_quote.mail.addresses import is_own_address
 from auto_quote.mail.attachments import classify_by_rule, read_attachment_text, safe_file_name
 from auto_quote.mail.logo_colours import count_logo_colours, logo_colours_line
+from auto_quote.mail.logo_links import download_logo, find_logo_links
 from auto_quote.mail.reader import IncomingMail, MailReadError, read_mail
 from auto_quote.mail.writer import OutgoingAttachment, build_draft_eml, reply_subject, split_subject
 from auto_quote.models.extraction import (
@@ -330,6 +332,7 @@ class MailRequestController:
                     stored_name=stored_name,
                 )
             )
+        attachments += await self._linked_logos(incoming, folder, len(attachments), {item.file_name for item in attachments})
         attachments = await self._classify(incoming, attachments, texts)
         return ReceivedMail(
             id=mail_id,
@@ -344,6 +347,31 @@ class MailRequestController:
             attachments=attachments,
             create_timestamp=get_current_timestamp(),
         )
+
+    # Logos the customer only links in the mail, fetched and kept like attached logos (see mail/logo_links.py); no model call.
+    async def _linked_logos(self, incoming: IncomingMail, folder: Path, count: int, names: set[str]) -> list[ReceivedAttachment]:
+        logos = []
+        for url in find_logo_links(incoming.body):
+            fetched = await asyncio.to_thread(download_logo, url)
+            if fetched is None or fetched[0] in names:
+                continue
+            file_name, data = fetched
+            names.add(file_name)
+            stored_name = f"{count + len(logos) + 1:02d}_{safe_file_name(file_name)}"
+            (folder / stored_name).write_bytes(data)
+            logos.append(
+                ReceivedAttachment(
+                    id=generate_id(),
+                    file_name=file_name,
+                    content_type=mimetypes.guess_type(file_name)[0] or "",
+                    size=len(data),
+                    category=AttachmentCategory.LOGO,
+                    category_source=CategorySource.RULE,
+                    reason=f"Logo aus dem Link in der Mail: {url}",
+                    stored_name=stored_name,
+                )
+            )
+        return logos
 
     # One model call for all attachments the rules left open; their names, types and the start of their text go along. Without an
     # answer they stay "product", so their text is still read.
