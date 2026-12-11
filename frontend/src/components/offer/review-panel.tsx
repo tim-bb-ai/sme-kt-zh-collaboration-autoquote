@@ -36,6 +36,8 @@ const titleOf = (position: DraftPosition): string => position.description.split(
 
 // The lines every article text needs (Tim, 08.12.2026); the finishing line may also stand in the details. Other spellings of a label as
 // the texts of older quotes have them.
+// The packaging is left out where the article data has none (shop, price list, URL, supplier offer; Tim, 10.12.2026, R02): only a
+// position written by hand must name it.
 type MandatoryLabel = "Farben" | "Material" | "Details" | "Verpackung" | "Veredelung";
 const MANDATORY_LINES: { label: MandatoryLabel; spellings: string[] }[] = [
     { label: "Farben", spellings: ["farben", "farbe"] },
@@ -94,7 +96,9 @@ export const positionsWithMissingLines = (draft: QuoteDraft): { position: DraftP
                 return attribute !== null && attribute.value !== "" ? [attribute.label] : [];
             }),
         );
-        const missing = MANDATORY_LINES.filter(({ spellings }) => !spellings.some((spelling) => given.has(spelling))).map(({ label }) => label);
+        const missing = MANDATORY_LINES.filter(
+            ({ label, spellings }) => !spellings.some((spelling) => given.has(spelling)) && !(label === "Verpackung" && position.source !== PositionSources.MANUAL),
+        ).map(({ label }) => label);
         return missing.length > 0 ? [{ position, number: index + 1, missing }] : [];
     });
 };

@@ -139,10 +139,21 @@ def with_chosen_attributes(description: str, details: str, labels: Iterable[str]
     if not chosen:
         return description, details
     lines = description.splitlines() or [""]
-    body = [line for line in lines[1:] if line.strip() and line.split(":", 1)[0].strip().casefold() not in chosen]
+    body = lines[1:]
     if REFILL_LABEL.casefold() in chosen:
         # The details line made from the article's refill colour gives way; offer_text makes it again from the chosen one.
         body = [line for line in body if not line.startswith(f"{DETAILS_LABEL}: {REFILL_WORD} ")]
+    details_key = DETAILS_LABEL.casefold()
+    if details_key in chosen:
+        # Features the model read from the shop description join the article's own details (e.g. «Made in Europe, mit langen
+        # Tragegriffen»; Tim, 10.12.2026, R02).
+        own = next((line.split(":", 1)[1].strip() for line in body if line.split(":", 1)[0].strip().casefold() == details_key), "")
+        added = chosen[details_key].split(":", 1)[1].strip()
+        if own and added.casefold() not in own.casefold():
+            chosen[details_key] = f"{DETAILS_LABEL}: {own}, {added[:1].lower()}{added[1:]}"
+        elif own:
+            chosen[details_key] = f"{DETAILS_LABEL}: {own}"
+    body = [line for line in body if line.strip() and line.split(":", 1)[0].strip().casefold() not in chosen]
     text = offer_text("\n".join([lines[0], *body, *chosen.values()]))
     return text, "\n".join(kept).strip()
 

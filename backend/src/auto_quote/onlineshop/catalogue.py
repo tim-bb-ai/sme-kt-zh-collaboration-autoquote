@@ -1,3 +1,5 @@
+import re
+
 from auto_quote.models.product import ProductInput
 from auto_quote.onlineshop.models import ShopArticle, ShopIndex
 from auto_quote.onlineshop.reader import ArticleText, country_name
@@ -8,8 +10,12 @@ from auto_quote.utils.offer_text import origin_detail
 # (never changed) and from products of supplier price lists.
 SOURCE_SPEC_KEY = "Quelle"
 SOURCE_PREFIX = "Onlineshop"
-# The shop description of knives and multitools, for the line «Werkzeuge:» of the quote text.
+# The shop description, for the tools of a knife («Werkzeuge:») and the small features of the details line.
 DESCRIPTION_SPEC_KEY = "Beschreibung"
+GRAMMAGE = re.compile(r"(\d+(?:[.,]\d+)?)\s?g/m(?:²|2)(?!\w)")
+GRAMMAGE_LABEL = "Grammatur/Gewicht"
+# Words of the shop name that qualify the material («Fairtrade-Baumwolle»); other joined words describe the article («Mini-Papierdose»).
+MATERIAL_QUALIFIERS = ("fairtrade", "bio", "fsc", "gots", "organic", "recycling", "hart", "polyester", "nylon")
 UNIT = "Stk"
 MAX_TIERS_IN_SPEC = 8
 MAX_COLOURS = 30
@@ -40,7 +46,7 @@ def describe(article: ShopArticle, text: ArticleText) -> str:
         more = len(text.colours) - len(colours)
         lines.append(f"Farben: {', '.join(colours)}" + (f" und {more} weitere" if more else ""))
     if text.materials:
-        lines.append(f"Material: {', '.join(text.materials[:3])}")
+        lines.append(f"Material: {material_value(text)}")
     if text.size:
         lines.append(f"Grösse: {text.size}")
     if origin := origin_detail(country_name(text.origin)) if text.origin else "":
@@ -50,6 +56,22 @@ def describe(article: ShopArticle, text: ArticleText) -> str:
         lines.append(f"Verpackung: {text.packaging}")
     title = text.title or text.name or article.sku
     return "\n".join([title, *lines])
+
+
+# The material as enventa writes it (Tim, 10.12.2026, R02: «Fairtrade Baumwolle 140 g/m²»): a single material takes the word the shop
+# name joins to it («Fairtrade-Baumwolle»), and the grammage of the name or description follows unless an attribute line carries it.
+def material_value(text: ArticleText) -> str:
+    materials = text.materials[:3]
+    value = ", ".join(materials)
+    if len(materials) == 1:
+        qualified = re.search(rf"\b([^\W\d_]+)-{re.escape(materials[0])}\b", text.name, re.IGNORECASE)
+        if qualified and qualified.group(1).casefold() in MATERIAL_QUALIFIERS and qualified.group(1).casefold() not in value.casefold():
+            value = f"{qualified.group(1)} {materials[0]}"
+    has_grammage_line = any(label == GRAMMAGE_LABEL for label, _ in text.attributes)
+    grammage = GRAMMAGE.search(text.name) or GRAMMAGE.search(text.description)
+    if grammage and not has_grammage_line and not GRAMMAGE.search(value):
+        value = f"{value} {grammage.group(1)} g/m²"
+    return value
 
 
 def _spec(article: ShopArticle, text: ArticleText, source_file: str) -> dict[str, str]:
@@ -63,8 +85,8 @@ def _spec(article: ShopArticle, text: ArticleText, source_file: str) -> dict[str
     other_prices = [variant.colour or variant.sku for variant in article.variants if _tiers(variant) != _tiers(main)]
     if other_prices:
         spec["Farben mit anderem Preis"] = ", ".join(dict.fromkeys(other_prices))
-    if text.tool_description:
-        spec[DESCRIPTION_SPEC_KEY] = text.tool_description
+    if text.description:
+        spec[DESCRIPTION_SPEC_KEY] = text.description
     spec[SOURCE_SPEC_KEY] = f"{SOURCE_PREFIX} {source_file}"
     return {key: value for key, value in spec.items() if value}
 

@@ -10,7 +10,15 @@ from pydantic import BaseModel
 DEFAULT_CURRENCY_CODES = {1: "CHF", 2: "EUR", 3: "USD", 4: "GBP"}
 # Columns of enventa's supplier export, found by their heading (Tim, 03.12.2026: exports differ in their columns); the first column
 # of a heading counts. Without headings the positions of the first export (number, name, currency in A, B, D) are used.
-COLUMNS = {"number": "Lieferant", "name": "Firma 1", "currency": "Währung", "language": "Sprache", "country": "Land"}
+COLUMNS = {
+    "number": "Lieferant",
+    "name": "Firma 1",
+    "currency": "Währung",
+    "language": "Sprache",
+    "country": "Land",
+    "memo": "P-Konfig Memo / Bestellung im Code",
+    "factor": "LF",
+}
 CODE_TABLE_HEADING = "Währung Zuordnung"
 FIRST_EXPORT_COLUMNS = {"number": 0, "name": 1, "currency": 3}
 
@@ -27,6 +35,11 @@ class Supplier(BaseModel):
     # not say.
     language: str = ""
     country: str = ""
+    # What bb notes about the supplier in the ERP (Incoterms, delivery free of charge, transit times, ordering hints), shown in the
+    # P-Konfig; empty when the export has no such column.
+    memo: str = ""
+    # The supplier's LF (purchase factor) when the export has it.
+    factor: float | None = None
 
 
 class SupplierDirectory:
@@ -96,8 +109,22 @@ def _read(file: Path) -> dict[str, Supplier]:
             currency_code=code if currency is None else None,
             language=_language(_plain(language), DEFAULT_LANGUAGE_CODES),
             country=str(_cell(row, indexes["country"]) or "").strip() if "country" in indexes else "",
+            memo=_memo(_cell(row, indexes["memo"])) if "memo" in indexes else "",
+            factor=_factor(_cell(row, indexes["factor"])) if "factor" in indexes else None,
         )
     return suppliers
+
+
+# The memo as text: enventa exports some cells as a text formula (="…"), blank lines at the end go.
+def _memo(cell: object) -> str:
+    text = _plain(cell)
+    if text.startswith('="') and text.endswith('"'):
+        text = text[2:-1]
+    return "\n".join(line.rstrip() for line in text.strip().splitlines()).strip()
+
+
+def _factor(cell: object) -> float | None:
+    return float(cell) if isinstance(cell, int | float) and cell > 0 else None
 
 
 def _heading(text: str) -> str:

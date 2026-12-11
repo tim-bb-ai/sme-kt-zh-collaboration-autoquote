@@ -122,6 +122,11 @@ class MailRequestController:
     async def add_mail(self, extraction_id: str, file_name: str, data: bytes) -> Extraction:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         mail = await self._receive(file_name, data)
+        # A mail of another customer belongs to a quote of its own (Tim, 10.12.2026: one request had landed in the run of another).
+        if not self._same_customer(extraction.mails, mail):
+            raise ConflictError(
+                f"Die Mail von {mail.sender_email} gehört nicht zu dieser Anfrage (anderer Absender). Bitte für sie eine neue Offerte starten."
+            )
         mails = [*self._mails_of(extraction), mail]
         extraction = extraction.model_copy(update={"mails": mails})
         return await self.extraction_controller.continue_extraction(extraction, self._compose_message(mails, extraction.sales_answers))
@@ -444,6 +449,15 @@ class MailRequestController:
     def _is_own(self, email: str) -> bool:
         return is_own_address(email, self.own_mail_domains)
 
+    # Whether a further mail comes from the customer of the run: own mails (forwarded or typed in) and mails without a sender always
+    # fit, a customer mail fits when the run has no customer mail yet or one from the same mail domain (a colleague of the customer).
+    def _same_customer(self, mails: list[ReceivedMail], mail: ReceivedMail) -> bool:
+        domain = _mail_domain(mail.sender_email)
+        if not domain or self._is_own(mail.sender_email):
+            return True
+        domains = {_mail_domain(other.sender_email) for other in mails if not self._is_own(other.sender_email)} - {""}
+        return not domains or domain in domains
+
     def _attachment_path(self, mail: ReceivedMail, attachment: ReceivedAttachment) -> Path:
         return self.requests_folder / mail.id / attachment.stored_name
 
@@ -453,6 +467,10 @@ class MailRequestController:
 
 
 SALES_ANSWERS_HEADING = "=== Angaben des Verkaufs"
+
+
+def _mail_domain(email: str) -> str:
+    return email.rpartition("@")[2].strip().lower()
 
 
 def _sales_answers_text(answers: list[SalesAnswer]) -> str:

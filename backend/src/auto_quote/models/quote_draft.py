@@ -1,3 +1,4 @@
+import re
 from enum import StrEnum
 
 from pydantic import BaseModel, Field, computed_field
@@ -317,7 +318,7 @@ class QuoteDraft(BaseModel):
     def to_quote(self) -> Quote:
         lines = [position.to_quote_line() for position in self.positions]
         customer = self.customer
-        address = [customer.company, customer.contact, customer.street, customer.postal_city]
+        address = [customer.company, addressed_contact(customer.contact, customer.salutation), customer.street, customer.postal_city]
         return Quote(
             customer=self.customer_name,
             title=self.title,
@@ -440,6 +441,13 @@ class PositionConfigurationRequest(BaseModel):
     component_edits: list[CalculationComponent] | None = None
 
 
+# A supplier's note from bb's supplier list (enventa «P-Konfig Memo»): Incoterms, delivery free of charge, transit times, ordering hints.
+class SupplierNote(BaseModel):
+    number: str
+    name: str
+    memo: str
+
+
 # What the P-Konfig shows for a position. It holds purchase prices and goes to the salesperson's screen only, never into the PDF, the
 # reply mail or the model.
 class PositionConfiguration(BaseModel):
@@ -452,6 +460,8 @@ class PositionConfiguration(BaseModel):
     # «Neu generieren»: the article text with the chosen colour, and the details with the chosen finishing.
     suggested_description: str = ""
     suggested_details: str = ""
+    # The supplier list's notes on the position's suppliers (article supplier, finishers).
+    supplier_notes: list[SupplierNote] = []
 
 
 class ReviewItemUpdate(BaseModel):
@@ -512,3 +522,15 @@ class InstructionResult(BaseModel):
     changes: list[str] = []
     questions: list[str] = []
     rejected: list[str] = []
+
+
+_TITLE = re.compile(r"\b(Frau|Herr)n?\b")
+
+
+# The address names the contact with Frau or Herr, as the ERP offers do (Tim, 10.12.2026: «Frau Erika Muster»), taken from the
+# salutation; a contact that already starts with it stays as it is.
+def addressed_contact(contact: str, salutation: str) -> str:
+    title = _TITLE.search(salutation)
+    if not contact.strip() or title is None or _TITLE.match(contact.strip()):
+        return contact
+    return f"{title.group(1)} {contact.strip()}"

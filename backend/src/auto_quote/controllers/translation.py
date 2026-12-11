@@ -66,7 +66,7 @@ class TranslationController:
                 "salutation": translations.get(quote.salutation, quote.salutation),
                 "contact": translations.get(quote.contact, quote.contact),
                 # In the address only the contact person changes (Herr/Frau); company, street and place stay as they are.
-                "address": [translations.get(line, line) if line == quote.contact else line for line in quote.address],
+                "address": [translations.get(line, line) if _is_contact_line(line, quote) else line for line in quote.address],
                 "payment_terms": translations.get(quote.payment_terms, quote.payment_terms),
                 "delivery_texts": [translations.get(text, text) for text in quote.delivery_texts],
                 "lines": [
@@ -166,8 +166,14 @@ def mail_language(extraction: Extraction) -> QuoteLanguage:
     return model_quote.language if model_quote is not None else QuoteLanguage.GERMAN
 
 
+# The contact's line of the address, also with Frau or Herr in front (QuoteDraft.to_quote).
+def _is_contact_line(line: str, quote: Quote) -> bool:
+    return bool(quote.contact.strip()) and line.strip().endswith(quote.contact.strip())
+
+
 def _quote_texts(quote: Quote) -> list[str]:
-    texts = [quote.title, quote.salutation, quote.contact, quote.payment_terms, *quote.delivery_texts]
+    texts = [quote.title, quote.salutation, quote.contact, *(line for line in quote.address if _is_contact_line(line, quote))]
+    texts += [quote.payment_terms, *quote.delivery_texts]
     for line in quote.lines:
         texts += [line.description, line.details]
     return [text for text in texts if text and text.strip()]

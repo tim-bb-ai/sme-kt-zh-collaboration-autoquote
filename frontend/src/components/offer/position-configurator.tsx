@@ -750,6 +750,14 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                         <p className="whitespace-pre-line">{configuration.article.supplier_note}</p>
                                     </section>
                                 )}
+                                {configuration.supplier_notes.map((note) => (
+                                    <section key={note.number} className="rounded-lg bg-bb-lachs-25 p-4 text-sm">
+                                        <PanelLabel className="mb-2 text-ink">
+                                            {t("offer.configurator.supplierMemo")} {note.number} {note.name}
+                                        </PanelLabel>
+                                        <p className="break-words whitespace-pre-line">{note.memo}</p>
+                                    </section>
+                                ))}
                                 {calculation !== null && calculation.note !== "" && (
                                     <Panel className="text-sm">
                                         <PanelLabel className="mb-2">{t("offer.configurator.notes")}</PanelLabel>

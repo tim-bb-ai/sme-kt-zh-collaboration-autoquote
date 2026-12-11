@@ -17,6 +17,15 @@ SAME_DIRECTION = 0.975
 # A colour needs this share of the inked pixels to count; smaller ones are shadows or noise.
 MIN_SHARE = 0.03
 MAX_COLOURS = 6
+# A lighter shade of the same colour is a print colour of its own when it fills areas (Tim, 10.12.2026, R02: dark and light green,
+# quoted 2-farbig). A pixel is part of an area when its neighbours up to this distance have nearly its colour; soft edges never are.
+AREA_REACH = 2
+AREA_TOLERANCE = 20
+# Area pixels are grouped by ink in steps of this size; a group with this share of the colour's area pixels, this far in ink from
+# the stronger groups, is a shade of its own.
+INK_STEP = 0.05
+SHADE_SHARE = 0.1
+SHADE_DISTANCE = 0.2
 
 
 def count_logo_colours(file_name: str, data: bytes) -> tuple[int, list[str]] | None:
@@ -31,37 +40,81 @@ def count_logo_colours(file_name: str, data: bytes) -> tuple[int, list[str]] | N
         logger.warning(f"Logo {file_name} could not be read: {e}")
         return None
     image.thumbnail((MAX_SIDE, MAX_SIDE))
-    # Each cluster: its direction, pixel count, and the sum and count of its strongest pixels for the colour name.
+    width, height = image.size
+    pixels = image.load()
+    # Each cluster: its direction, pixel count, the sum and count of its strongest pixels for the colour name, and its area pixels by ink.
     clusters: list[dict] = []
     inked = 0
-    for r, g, b, a in image.getdata():
-        if a < 128:
-            continue
-        away = (255 - r, 255 - g, 255 - b)
-        length = sum(channel * channel for channel in away) ** 0.5
-        ink = length / (255 * 3**0.5)
-        if max(away) / 255 < MIN_INK:
-            continue
-        direction = tuple(channel / length for channel in away)
-        inked += 1
-        cluster = next((c for c in clusters if sum(x * y for x, y in zip(direction, c["direction"], strict=True)) >= SAME_DIRECTION), None)
-        if cluster is None:
-            cluster = {"direction": direction, "count": 0, "strong": [0, 0, 0], "strong_count": 0, "ink": 0.0}
-            clusters.append(cluster)
-        cluster["count"] += 1
-        if ink >= cluster["ink"] * 0.9:
-            if ink > cluster["ink"]:
-                cluster["ink"] = ink
-            cluster["strong"] = [cluster["strong"][0] + r, cluster["strong"][1] + g, cluster["strong"][2] + b]
-            cluster["strong_count"] += 1
+    for y in range(height):
+        for x in range(width):
+            r, g, b, a = pixels[x, y]
+            if a < 128:
+                continue
+            away = (255 - r, 255 - g, 255 - b)
+            length = sum(channel * channel for channel in away) ** 0.5
+            ink = length / (255 * 3**0.5)
+            if max(away) / 255 < MIN_INK:
+                continue
+            direction = tuple(channel / length for channel in away)
+            inked += 1
+            cluster = next(
+                (c for c in clusters if sum(p * q for p, q in zip(direction, c["direction"], strict=True)) >= SAME_DIRECTION), None
+            )
+            if cluster is None:
+                cluster = {"direction": direction, "count": 0, "strong": [0, 0, 0], "strong_count": 0, "ink": 0.0, "areas": {}}
+                clusters.append(cluster)
+            cluster["count"] += 1
+            if ink >= cluster["ink"] * 0.9:
+                if ink > cluster["ink"]:
+                    cluster["ink"] = ink
+                cluster["strong"] = [cluster["strong"][0] + r, cluster["strong"][1] + g, cluster["strong"][2] + b]
+                cluster["strong_count"] += 1
+            if _in_area(pixels, x, y, width, height):
+                level = round(max(away) / 255 / INK_STEP)
+                area = cluster["areas"].setdefault(level, [0, 0, 0, 0])
+                area[0], area[1], area[2], area[3] = area[0] + 1, area[1] + r, area[2] + g, area[3] + b
     if inked == 0:
         return None
     colours = sorted((c for c in clusters if c["count"] / inked >= MIN_SHARE), key=lambda c: -c["count"])
-    if not colours or len(colours) > MAX_COLOURS:
+    names = []
+    for colour in colours:
+        name = colour_name(tuple(channel / colour["strong_count"] for channel in colour["strong"]))
+        names.append(name)
+        names.extend(f"Hell{name.lower()}" for _ in _lighter_shades(colour["areas"]))
+    if not colours or len(names) > MAX_COLOURS:
         # A photo or a gradient: no print colour count.
         return None
-    names = [colour_name(tuple(channel / c["strong_count"] for channel in c["strong"])) for c in colours]
-    return len(colours), list(dict.fromkeys(names))
+    return len(names), list(dict.fromkeys(names))
+
+
+# Whether the pixel lies inside an area of one colour, not on an edge.
+def _in_area(pixels, x: int, y: int, width: int, height: int) -> bool:
+    own = pixels[x, y][:3]
+    for step in range(1, AREA_REACH + 1):
+        for dx, dy in ((step, 0), (-step, 0), (0, step), (0, -step)):
+            nx, ny = x + dx, y + dy
+            if not (0 <= nx < width and 0 <= ny < height):
+                return False
+            if max(abs(p - q) for p, q in zip(pixels[nx, ny][:3], own, strict=True)) > AREA_TOLERANCE:
+                return False
+    return True
+
+
+# The lighter shades of one colour that fill areas of their own (ink levels of its area pixels, strongest group first).
+def _lighter_shades(areas: dict[int, list[int]]) -> list[int]:
+    total = sum(area[0] for area in areas.values())
+    if total == 0:
+        return []
+    shades: list[int] = []
+    for level, area in sorted(areas.items(), key=lambda item: -item[1][0]):
+        if area[0] / total < SHADE_SHARE:
+            break
+        if all(abs(level - other) * INK_STEP >= SHADE_DISTANCE for other in shades):
+            shades.append(level)
+    if not shades:
+        return []
+    strongest = max(shades)
+    return [level for level in shades if level != strongest]
 
 
 def colour_name(rgb: tuple[float, float, float]) -> str:

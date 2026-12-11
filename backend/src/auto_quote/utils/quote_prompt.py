@@ -10,7 +10,7 @@ from auto_quote.models.quote_configuration import QuoteConfigurationInput
 from auto_quote.onlineshop.reader import PRODUCT_ATTRIBUTES
 from auto_quote.utils.extraction_prompt import format_understood_fields
 from auto_quote.utils.json_schema import build_strict_object
-from auto_quote.utils.offer_text import TOOLS_LABEL, grouped_versions, offer_text, with_chosen_attributes
+from auto_quote.utils.offer_text import DETAILS_LABEL, TOOLS_LABEL, grouped_versions, offer_text, with_chosen_attributes
 from auto_quote.utils.product_reference import normalize_product_reference
 
 
@@ -323,10 +323,12 @@ def _to_product_line(
         line_pricer(product, product_line.quantity, finishing, finishing_sides, variant_text) if line_pricer is not None else None
     )
     unit_price = calculated_price if calculated_price is not None else product.unit_price
-    # A product attribute the request chooses (e.g. «Minenfarbe: Schwarz») and the tools of a knife go into the article text, before
-    # the packaging.
+    # A product attribute the request chooses (e.g. «Minenfarbe: Schwarz»), the tools of a knife and the features from the shop
+    # description («Details: …») go into the article text, before the packaging.
     description, details = with_chosen_attributes(
-        offer_text(product.description), product_line.details.strip(), (*(label for label, _, _ in PRODUCT_ATTRIBUTES), TOOLS_LABEL)
+        offer_text(product.description),
+        product_line.details.strip(),
+        (*(label for label, _, _ in PRODUCT_ATTRIBUTES), TOOLS_LABEL, DETAILS_LABEL),
     )
     return _build_line(
         line_type=QuoteLineType.PRODUCT if unit_price is not None else QuoteLineType.EXTRA,

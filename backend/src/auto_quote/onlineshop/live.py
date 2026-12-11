@@ -27,6 +27,8 @@ _PRODUCT_ID = re.compile(r'redirectParameters\[productId\]" type="hidden" value=
 _USER_AGENT = "Mozilla/5.0 (compatible; AutoQuote/1.0)"
 # A failed lookup is not repeated for this long, so a shop that is down does not slow every line down.
 _FAILURE_SECONDS = 300
+# The type the shop gives a technique whose setup counts per print colour.
+PER_COLOUR_TYPE = "NumberOfColours"
 
 
 @dataclass
@@ -35,6 +37,8 @@ class LiveTechnique:
     setup: float
     # Handling fee per position as the shop charges it, in CHF (the supplier's fee × handling_factor).
     handling: float
+    # The setup is per print colour: the shop charges it once per colour (Tim, 10.12.2026, R02: 2-farbig = 2 × the setup).
+    per_colour: bool = False
 
 
 @dataclass
@@ -162,6 +166,7 @@ class LiveShopPrices:
                             tiers=_tiers(technique.get("prices") or []),
                             setup=_number(technique.get("setupcosts")),
                             handling=_number(technique.get("handlingfee")),
+                            per_colour=technique.get("type") == PER_COLOUR_TYPE,
                         )
         self._store(self._techniques, variant.sku, techniques)
         return techniques

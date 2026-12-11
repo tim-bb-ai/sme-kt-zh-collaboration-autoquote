@@ -224,6 +224,14 @@ export interface PositionConfiguration {
     article: ShopArticleInfo | null;
     suggested_description: string;
     suggested_details: string;
+    // The supplier list's notes on the position's suppliers (Incoterms, delivery, ordering hints).
+    supplier_notes: SupplierNote[];
+}
+
+export interface SupplierNote {
+    number: string;
+    name: string;
+    memo: string;
 }
 
 export interface ReviewItem {

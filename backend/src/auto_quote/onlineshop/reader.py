@@ -55,9 +55,6 @@ PRODUCT_ATTRIBUTES = (
     ("Mindesthaltbarkeit", f"mindesthaltbarkeit{LANGUAGE_SUFFIX}", ""),
     ("Anzahl Segmente", "amount_panels", "number"),
 )
-# Articles whose shop description names their tools (knives, multitools): the description goes along, so the quote text can list the
-# tools (Tim, 10.12.2026: «Werkzeuge: Klinge, Schere, …», the more the better as long as the data names them).
-TOOL_CATEGORY_WORDS = ("taschenmesser", "multifunktionstools", "werkzeug")
 # Values the PIM writes for «no value», e.g. a gender of «None».
 EMPTY_ATTRIBUTE_VALUES = ("", "none", "null", "-", "n/a")
 TEXTILE_SIZE_ORDER = ("XXS", "XS", "S", "M", "L", "XL", "XXL", "2XL", "XXXL", "3XL", "4XL", "5XL", "6XL")
@@ -75,8 +72,9 @@ class ArticleText:
     size: str = ""
     # Product-related attributes (PRODUCT_ATTRIBUTES) with a value: label and value.
     attributes: list[tuple[str, str]] = field(default_factory=list)
-    # The shop description of a knife or multitool (TOOL_CATEGORY_WORDS), "" for other articles.
-    tool_description: str = ""
+    # The shop description: the tools of a knife (Tim, 10.12.2026, R01: «Werkzeuge: Klinge, Schere, …», as many as the data names), the
+    # small features for the details and the grammage (R02: «mit langen Tragegriffen», «140 g/m²»).
+    description: str = ""
 
 
 @dataclass
@@ -165,7 +163,7 @@ def read_shop_export(product_file: Path, techniques_file: Path) -> ShopExport:
             materials=list(dict.fromkeys(v["material"] for v in members if v["material"])),
             size=next((v["size"] for v in members if v["size"]), ""),
             attributes=_article_attributes([head, *members]),
-            tool_description=head["tool_description"],
+            description=head["description"],
         )
     if missing_techniques:
         warnings.append(
@@ -224,11 +222,8 @@ def _json_tiers(items: Any) -> list[PriceTier]:
 
 
 def _slim_head(record: dict[str, Any]) -> dict[str, Any]:
-    categories = _text(record.get("categories")).casefold()
     return {
-        "tool_description": _text(record.get(f"description_bb{LANGUAGE_SUFFIX}"))
-        if any(word in categories for word in TOOL_CATEGORY_WORDS)
-        else "",
+        "description": _text(record.get(f"description_bb{LANGUAGE_SUFFIX}")),
         "name": _text(record.get(f"name_bb{LANGUAGE_SUFFIX}")),
         "title": _text(record.get(f"titel_kurz{LANGUAGE_SUFFIX}")),
         "supplier_id": _text(record.get("supplier_id")),

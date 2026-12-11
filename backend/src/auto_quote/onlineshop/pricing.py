@@ -3,8 +3,17 @@ from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 from auto_quote.models.quote_calculation import CalculationComponent, ComponentGroup
-from auto_quote.onlineshop.live import LivePrices
-from auto_quote.onlineshop.models import PriceTier, PrintPosition, RoundingMode, ShopArticle, ShopConfig, ShopIndex, ShopVariant
+from auto_quote.onlineshop.live import LivePrices, LiveTechnique
+from auto_quote.onlineshop.models import (
+    PriceTier,
+    PrintPosition,
+    PrintTechnique,
+    RoundingMode,
+    ShopArticle,
+    ShopConfig,
+    ShopIndex,
+    ShopVariant,
+)
 from auto_quote.price_lists.calculation import decimal, round_cent
 
 
@@ -18,6 +27,8 @@ from auto_quote.price_lists.calculation import decimal, round_cent
 # not return, the export's prices are used, converted to today's exchange rate.
 
 SHOP_LABEL = "Onlineshop"
+# Article numbers of the shop's own range (articles of several suppliers); other shop article numbers start with the supplier's number.
+SHOP_OWN_RANGE = "100"
 SETUP_LABEL = "Einrichtekosten"
 HANDLING_LABEL = "Handling"
 CHF = "CHF"
@@ -107,7 +118,7 @@ def price_configuration(
             reference=article.sku,
             label=article.title or article.name,
             group=ComponentGroup.ARTICLE,
-            supplier=article.supplier_id.split("_")[0] if "_" in article.supplier_id else "",
+            supplier=article_supplier(article),
             supplier_name=SHOP_LABEL,
             purchase_price=purchase,
             sales_price=article_tier.price if article_tier else 0.0,
@@ -169,11 +180,22 @@ def price_configuration(
             )
         )
         total += quantity_decimal * decimal(print_tier.price if print_tier else 0.0)
-        setup_purchase_tier = PriceTier(from_quantity=1, price=technique.setup_purchase, currency=technique.setup_currency)
-        setup_sales = (
-            live_technique.setup
-            if live_technique is not None
-            else _current_sales(technique.setup_sales, setup_purchase_tier, config, converted, config.finishing_markup)
+        setup_colours = _setup_colours(technique, live_technique, config)
+        setup_purchase_tier = PriceTier(from_quantity=1, price=technique.setup_purchase * setup_colours, currency=technique.setup_currency)
+        setup_sales = round(
+            setup_colours
+            * (
+                live_technique.setup
+                if live_technique is not None
+                else _current_sales(
+                    technique.setup_sales,
+                    PriceTier(from_quantity=1, price=technique.setup_purchase, currency=technique.setup_currency),
+                    config,
+                    converted,
+                    config.finishing_markup,
+                )
+            ),
+            2,
         )
         setup_purchase, complete = _purchase_in_chf(setup_purchase_tier, config)
         cost_complete &= complete
@@ -417,6 +439,27 @@ def finishing_positions(positions: list[PrintPosition], codes: list[str], texts:
             used.add(index)
         found.append(_position_label(positions[index].position) if index is not None else "")
     return found
+
+
+# The supplier number of a shop article: from the supplier's article number («<supplier>_…»), else from the shop article number, which
+# starts with the supplier's number outside the shop's own range; some suppliers' exports carry only their own article number
+# (Tim, 10.12.2026, R02).
+def article_supplier(article: ShopArticle) -> str:
+    if "_" in article.supplier_id:
+        return article.supplier_id.split("_")[0]
+    prefix = article.sku.split("_")[0] if "_" in article.sku else ""
+    return prefix if prefix.isdigit() and prefix != SHOP_OWN_RANGE else ""
+
+
+# How many times the shop charges the setup of a technique: once per print colour where the setup counts per colour (live «type», else
+# the local list setup_per_colour), otherwise once per print position.
+def _setup_colours(technique: PrintTechnique, live_technique: LiveTechnique | None, config: ShopConfig) -> int:
+    per_colour = (
+        live_technique.per_colour
+        if live_technique is not None
+        else any(technique.code.startswith(prefix) for prefix in config.setup_per_colour if prefix)
+    )
+    return int(technique.colours) if per_colour and technique.colours.isdigit() and int(technique.colours) > 0 else 1
 
 
 # "vorderseite_oben" -> "Vorderseite oben"; positions of bb's own articles are already written out ("Vorderseite").

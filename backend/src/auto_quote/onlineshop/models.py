@@ -148,6 +148,9 @@ class ShopConfig(BaseModel):
     # article's purchase price (price − price / 100 × percent), not off print and setup. bb's values are internal and live only in the
     # local data/onlineshop/konfiguration.json (git-ignored).
     purchase_discounts: dict[str, float] = {}
+    # Print techniques (code prefixes) whose setup the shop charges per print colour (one screen or cliché each) when the live shop
+    # cannot say so: the live data marks them as «NumberOfColours». bb's list lives only in the local konfiguration.json.
+    setup_per_colour: list[str] = []
     # Price shop articles from today's prices on the shop (see onlineshop/live.py); the export is the fallback. Kept for cache_minutes.
     live_prices: bool = True
     shop_url: str = "https://bbtrading.ch"

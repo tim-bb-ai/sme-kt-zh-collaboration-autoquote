@@ -49,6 +49,7 @@ from auto_quote.models.quote_draft import (
     QuoteDraftUpdate,
     ReviewItem,
     ReviewKind,
+    SupplierNote,
 )
 from auto_quote.onlineshop.search import ShopArticleOptions, ShopSearchResult
 from auto_quote.price_lists.calculation import apply_component_edits
@@ -451,6 +452,32 @@ class QuoteDraftController:
     # The P-Konfig of a position: its calculation with the tried values (colour, quantity, finishing), the shop's master data and a
     # suggestion for the text. Nothing is saved; the P-Konfig saves with update_position when the salesperson takes it over.
     async def configure_position(
+        self, extraction_id: str, position_id: str, request: PositionConfigurationRequest
+    ) -> PositionConfiguration:
+        configuration = await self._configure_position(extraction_id, position_id, request)
+        return configuration.model_copy(update={"supplier_notes": self._supplier_notes(configuration)})
+
+    # What bb notes about the suppliers of the position in the supplier list (Incoterms, delivery, ordering; Tim, 10.12.2026): the
+    # article's supplier first, then the finishers, each once.
+    def _supplier_notes(self, configuration: PositionConfiguration) -> list[SupplierNote]:
+        directory = self.supplier_article_controller.supplier_directory if self.supplier_article_controller is not None else None
+        if directory is None:
+            return []
+        numbers = []
+        article = configuration.position.supplier_article
+        if article is not None:
+            numbers.append(article.supplier_number.strip())
+        components = configuration.calculation.components if configuration.calculation is not None else []
+        numbers += [component.supplier.strip() for component in components if component.group == ComponentGroup.ARTICLE]
+        numbers += [component.supplier.strip() for component in components if component.group == ComponentGroup.FINISHING]
+        notes = []
+        for number in dict.fromkeys(number for number in numbers if number):
+            supplier = directory.find(number)
+            if supplier is not None and supplier.memo:
+                notes.append(SupplierNote(number=supplier.number, name=supplier.name, memo=supplier.memo))
+        return notes
+
+    async def _configure_position(
         self, extraction_id: str, position_id: str, request: PositionConfigurationRequest
     ) -> PositionConfiguration:
         draft = await self.get_draft(extraction_id)
