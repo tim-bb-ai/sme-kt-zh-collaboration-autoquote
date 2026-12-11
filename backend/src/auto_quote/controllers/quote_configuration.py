@@ -39,6 +39,7 @@ class QuoteConfigurationController:
         configuration_input = QuoteConfigurationInput(
             extra_margin_percentage=quote_configuration.extra_margin_percentage,
             max_margin_percentage=quote_configuration.max_margin_percentage,
+            max_margin_steps=quote_configuration.max_margin_steps,
             business_rules=DEFAULT_BUSINESS_RULES,
         )
         return await self.update_quote_configuration(configuration_input=configuration_input)

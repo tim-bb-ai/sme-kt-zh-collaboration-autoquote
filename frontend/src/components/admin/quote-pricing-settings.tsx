@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
+import { MarginStepsEditor } from "@/components/admin/margin-steps-editor";
 import { Label } from "@/components/ui/label";
 import { useQuoteConfiguration } from "@/hooks/useQuoteConfiguration";
 import { parsePercentage, toConfigurationInput } from "@/lib/quote-configuration";
@@ -85,6 +86,7 @@ export const QuotePricingSettings: FunctionComponent<Props> = (props: Props) => 
                 />
                 <span className="text-[0.8rem] text-muted-foreground">{t("admin.quoteConfiguration.pricing.maxMargin.help")}</span>
             </div>
+            <MarginStepsEditor quoteConfiguration={quoteConfiguration} />
         </section>
     );
 };

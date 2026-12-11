@@ -295,6 +295,16 @@ export const app: typeof englishApp = {
                     label: "Margine massimo (%)",
                     help: "Solo per articoli inseriti ex novo (URL con screenshot, offerta fornitore): se il margine calcolato è più alto, lo strumento abbassa il LF nel P-Konfig, arrotondato per difetto a due decimali, così che il margine sia pari o appena sotto il margine massimo. Vuoto significa nessun limite.",
                 },
+                marginSteps: {
+                    label: "Margine massimo secondo il valore della posizione",
+                    upTo: "fino a CHF",
+                    limit: "massimo",
+                    add: "Aggiungi scaglione",
+                    remove: "Rimuovi scaglione",
+                    save: "Salva scaglioni",
+                    invalid: "Ogni scaglione richiede un importo superiore a 0 e un massimo tra 0 e 100 %.",
+                    help: "Solo per articoli inseriti ex novo. Il valore della posizione (prezzo di vendita × quantità) determina lo scaglione; oltre l’ultimo scaglione resta valido il suo massimo. Gli scaglioni sostituiscono il margine massimo fisso qui sopra.",
+                },
             },
             businessRules: {
                 title: "Regole aziendali",

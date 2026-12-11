@@ -292,6 +292,16 @@ export const app = {
                     label: "Margin cap (%)",
                     help: "Only for articles entered new (URL with screenshot, supplier offer): when the calculated margin is higher, the tool lowers the LF in the P-Konfig, cut to two decimals, so the margin is at or just below the cap. Empty means no cap.",
                 },
+                marginSteps: {
+                    label: "Margin cap by position value",
+                    upTo: "up to CHF",
+                    limit: "cap",
+                    add: "Add step",
+                    remove: "Remove step",
+                    save: "Save steps",
+                    invalid: "Each step needs an amount above 0 and a cap between 0 and 100 %.",
+                    help: "Only for articles entered new. The value of the position (sales price × quantity) picks the step; above the last step its cap still applies. When steps are set they replace the single cap above.",
+                },
             },
             businessRules: {
                 title: "Business rules",

@@ -24,6 +24,7 @@ from auto_quote.models.quote_calculation import (
     QuoteCalculation,
     QuoteCalculationData,
 )
+from auto_quote.models.quote_configuration import MarginStep
 from auto_quote.models.quote_draft import DraftPosition, PkonfigArticles, PkonfigAutomatic, PositionSource, SetupArticleRule
 from auto_quote.price_lists.calculation import (
     CENT,
@@ -57,6 +58,7 @@ ANCILLARY_LABEL = "Nebenkosten"
 # Margen-Obergrenze (Tim, 08.12.2026): it applies to articles entered new, from a URL or a supplier offer, only.
 MARGIN_CAP_SOURCES = (PositionSource.URL, PositionSource.SUPPLIER_OFFER)
 MARGIN_CAP_NOTE = "Margen-Obergrenze: LF {before:g} auf {after:g}"
+MARGIN_STEP_NOTE = " (Stufe bis CHF {up_to:g}: {percentage:g} %)"
 # The lowered LF has two decimals as in enventa (Tim, 09.12.2026), cut down so the margin never goes above the limit.
 FACTOR_DECIMALS = Decimal("0.01")
 
@@ -88,6 +90,7 @@ class QuoteCalculationController:
         pkonfig_articles_file: Path | None = None,
         extensions: Extensions | None = None,
         max_margin_percentage: Callable[[], float | None] | None = None,
+        max_margin_steps: Callable[[], list[MarginStep]] | None = None,
     ):
         self.extraction_database = extraction_database
         self.data_file = data_file
@@ -99,6 +102,8 @@ class QuoteCalculationController:
         self.extensions = extensions or Extensions()
         # The Margen-Obergrenze of the admin (quote configuration), read on every calculation; None or no value: no limit.
         self.max_margin_percentage = max_margin_percentage
+        # The Margen-Obergrenze by position value; when set it replaces the single value.
+        self.max_margin_steps = max_margin_steps
 
     async def get_quote_calculation(self, extraction_id: str) -> QuoteCalculation:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -169,21 +174,20 @@ class QuoteCalculationController:
     # Margen-Obergrenze (Tim, 08.12.2026): a new article whose calculated margin is above the limit set in the admin is sold at the
     # limit. The factor LF of its rows goes down by the same share, so the P-Konfig itself gives the price; rows with an LF of 1 or
     # less and rows with a given sales price stay. Rows the salesperson changes in the P-Konfig win over it.
+    #
+    # With steps by position value (Tim, 11.12.2026) the steps are tried from the lowest value up: a step applies when the position,
+    # sold at its limit, is worth no more than the step's value. Above the last step its limit applies.
     def _with_margin_cap(self, rows: list[CalculatedComponent], quantity: float) -> list[CalculatedComponent]:
+        steps = sorted(self.max_margin_steps() if self.max_margin_steps is not None else [], key=lambda step: step.up_to)
+        if steps:
+            capped = rows
+            for step in steps:
+                capped = _capped(rows, step.percentage, quantity, MARGIN_STEP_NOTE.format(up_to=step.up_to, percentage=step.percentage))
+                if _position_value(capped, quantity) <= decimal(step.up_to):
+                    break
+            return capped
         limit = self.max_margin_percentage() if self.max_margin_percentage is not None else None
-        if limit is None or not 0 < limit < 100:
-            return rows
-        cost = sum((decimal(row.cost_price_per_unit) for row in rows), Decimal(0))
-        price = sum((decimal(row.sales_price_per_unit) for row in rows), Decimal(0))
-        if cost <= 0 or price <= cost or (price - cost) / price * HUNDRED <= decimal(limit):
-            return rows
-        scaled_price = sum((decimal(row.sales_price_per_unit) for row in rows if _scalable(row)), Decimal(0))
-        target = cost / (1 - decimal(limit) / HUNDRED)
-        if scaled_price <= 0 or target <= price - scaled_price:
-            return rows
-        share = (target - (price - scaled_price)) / scaled_price
-        pieces = decimal(quantity) if quantity > 0 else Decimal(1)
-        return [_with_factor_share(row, share, pieces) if _scalable(row) else row for row in rows]
+        return _capped(rows, limit, quantity)
 
     def _automatic_rows(
         self, line: QuoteLine, rows: list[CalculatedComponent], settings: PkonfigArticles, position: DraftPosition | None = None
@@ -461,11 +465,33 @@ def _scalable(row: CalculatedComponent) -> bool:
     return row.sales_price is None and not row.fixed_price and row.factors.get(SUPPLIER_FACTOR_LABEL, 0) > 1
 
 
-def _with_factor_share(row: CalculatedComponent, share: Decimal, quantity: Decimal) -> CalculatedComponent:
+# The rows sold at most at the margin limit (see QuoteCalculationController._with_margin_cap); no limit or a margin below it: unchanged.
+def _capped(rows: list[CalculatedComponent], limit: float | None, quantity: float, step_note: str = "") -> list[CalculatedComponent]:
+    if limit is None or not 0 < limit < 100:
+        return rows
+    cost = sum((decimal(row.cost_price_per_unit) for row in rows), Decimal(0))
+    price = sum((decimal(row.sales_price_per_unit) for row in rows), Decimal(0))
+    if cost <= 0 or price <= cost or (price - cost) / price * HUNDRED <= decimal(limit):
+        return rows
+    scaled_price = sum((decimal(row.sales_price_per_unit) for row in rows if _scalable(row)), Decimal(0))
+    target = cost / (1 - decimal(limit) / HUNDRED)
+    if scaled_price <= 0 or target <= price - scaled_price:
+        return rows
+    share = (target - (price - scaled_price)) / scaled_price
+    pieces = decimal(quantity) if quantity > 0 else Decimal(1)
+    return [_with_factor_share(row, share, pieces, step_note) if _scalable(row) else row for row in rows]
+
+
+# The sales value of a position: the price of all its rows per piece times the quantity.
+def _position_value(rows: list[CalculatedComponent], quantity: float) -> Decimal:
+    return sum((decimal(row.sales_price_per_unit) for row in rows), Decimal(0)) * decimal(quantity if quantity > 0 else 1)
+
+
+def _with_factor_share(row: CalculatedComponent, share: Decimal, quantity: Decimal, step_note: str = "") -> CalculatedComponent:
     before = row.factors[SUPPLIER_FACTOR_LABEL]
     after = float((decimal(before) * share).quantize(FACTOR_DECIMALS, rounding=ROUND_DOWN))
     component = CalculationComponent(**row.model_dump(include=set(CalculationComponent.model_fields)))
-    note = "; ".join(part for part in (MARGIN_CAP_NOTE.format(before=before, after=after), row.note) if part)
+    note = "; ".join(part for part in (MARGIN_CAP_NOTE.format(before=before, after=after) + step_note, row.note) if part)
     return calculate_component(
         component.model_copy(update={"factors": {**row.factors, SUPPLIER_FACTOR_LABEL: after}, "note": note}), quantity
     )

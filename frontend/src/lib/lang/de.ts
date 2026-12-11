@@ -294,6 +294,16 @@ export const app: typeof englishApp = {
                     label: "Margen-Obergrenze in %",
                     help: "Nur für neu erfasste Artikel (URL mit Screenshot, Lieferantenofferte): Liegt die errechnete Marge darüber, senkt das Tool den LF in der P-Konfig auf zwei Nachkommastellen abgerundet, sodass die Marge auf oder knapp unter der Obergrenze liegt. Leer heisst keine Obergrenze.",
                 },
+                marginSteps: {
+                    label: "Margen-Obergrenze nach Positionswert",
+                    upTo: "bis CHF",
+                    limit: "Obergrenze",
+                    add: "Stufe hinzufügen",
+                    remove: "Stufe entfernen",
+                    save: "Stufen speichern",
+                    invalid: "Jede Stufe braucht einen Betrag über 0 und eine Obergrenze zwischen 0 und 100 %.",
+                    help: "Nur für neu erfasste Artikel. Der Wert der Position (Verkaufspreis × Menge) bestimmt die Stufe, über der letzten Stufe gilt deren Obergrenze weiter. Sind Stufen gesetzt, ersetzen sie die feste Obergrenze oben.",
+                },
             },
             businessRules: {
                 title: "Regeln",

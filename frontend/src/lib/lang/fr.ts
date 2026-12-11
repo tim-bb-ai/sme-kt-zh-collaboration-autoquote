@@ -295,6 +295,16 @@ export const app: typeof englishApp = {
                     label: "Marge maximale (%)",
                     help: "Uniquement pour les articles saisis à nouveau (URL avec capture, offre fournisseur) : si la marge calculée est plus élevée, l'outil baisse le LF dans le P-Konfig, arrondi vers le bas à deux décimales, pour que la marge soit égale ou juste inférieure à la marge maximale. Vide signifie sans limite.",
                 },
+                marginSteps: {
+                    label: "Marge maximale selon la valeur de la position",
+                    upTo: "jusqu'à CHF",
+                    limit: "maximum",
+                    add: "Ajouter un palier",
+                    remove: "Supprimer le palier",
+                    save: "Enregistrer les paliers",
+                    invalid: "Chaque palier a besoin d’un montant supérieur à 0 et d’un maximum entre 0 et 100 %.",
+                    help: "Uniquement pour les articles saisis à nouveau. La valeur de la position (prix de vente × quantité) détermine le palier ; au-delà du dernier palier, son maximum reste valable. Les paliers remplacent la marge maximale fixe ci-dessus.",
+                },
             },
             businessRules: {
                 title: "Règles métier",

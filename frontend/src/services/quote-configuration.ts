@@ -1,9 +1,17 @@
 import { ApiClient } from "@/services/api";
 
+// A step of the Margen-Obergrenze: up to which position value in CHF its percentage applies.
+export interface MarginStep {
+    up_to: number;
+    percentage: number;
+}
+
 export interface QuoteConfigurationInput {
     extra_margin_percentage: number;
     // Margen-Obergrenze in percent for articles entered new (URL, supplier offer); null: no limit.
     max_margin_percentage: number | null;
+    // Margen-Obergrenze by position value; when set it replaces the single value.
+    max_margin_steps: MarginStep[];
     business_rules: string;
 }
 
