@@ -143,9 +143,17 @@ class TemplateLayout(BaseModel):
     greeting_line_height: float = 3.77
     signature_gap: float = 11.39
 
-    # Following pages: title line with the page number, then the table header and the remaining rows.
+    # The last baseline of the conditions block (conditions, closing, greeting, signature) when it sits at the bottom of the last page
+    # like in the ERP: rows and notice flow, the block goes to a new page when it does not fit below them. None: the block follows the
+    # notice, and the last article, the closing rows and the texts below stay together.
+    conditions_bottom: float | None = None
+
+    # Following pages: the date (None: none), the title line with the page number, then the table header and the remaining rows.
+    next_page_date_top: float | None = None
     next_page_title_top: float = 50.0
     next_page_table_header_top: float = 59.2
+    # From the table header of a following page to the notice when the notice starts that page; None: notice_gap.
+    next_page_notice_gap: float | None = None
 
 
 GERMAN_MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]

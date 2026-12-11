@@ -118,6 +118,7 @@ class TemplateQuoteRenderer(QuoteRenderer):
         self.template = template
         self._currency = BASE_CURRENCY
         self._signature = [template.signature]
+        self._date_text = ""
         self.template_folder = template_folder
         # One renderer per further language, with the fixed texts of the template in that language (see QuoteTemplate.for_language).
         self._language_renderers: dict[QuoteLanguage, TemplateQuoteRenderer] = {}
@@ -183,14 +184,14 @@ class TemplateQuoteRenderer(QuoteRenderer):
         address = quote.address or [line for line in (quote.company or quote.customer, quote.contact) if line]
         for index, line in enumerate(address):
             page.texts.append(_Text(line, layout.left, layout.address_top + index * layout.large_line_height, large=True))
-        date_text = self.template.date_format.format(
+        self._date_text = self.template.date_format.format(
             place=self.template.place,
             day=issue_date.day,
             month=self.template.month_names[issue_date.month - 1],
             month_number=issue_date.month,
             year=issue_date.year,
         )
-        page.texts.append(_Text(date_text, layout.left, layout.date_top))
+        page.texts.append(_Text(self._date_text, layout.left, layout.date_top))
         self._add_title(page, quote, layout.title_top)
         page.texts += self._info_block(quote)
         if layout.info_rule_top is not None:
@@ -201,10 +202,11 @@ class TemplateQuoteRenderer(QuoteRenderer):
             page.texts.append(_Text(line, layout.left, layout.intro_top + index * layout.intro_line_height))
         self._add_table_header(page, layout.table_header_top)
 
-        # Rows never split. The last article row, the closing rows after it (Nebenkosten, Porto) and the texts below the table stay
-        # together, so a new page does not start with a lone closing row or with the conditions alone (Tim, 02.12.2026).
+        # Rows never split. Without conditions at the page bottom, the last article row, the closing rows after it (Nebenkosten, Porto)
+        # and the texts below the table stay together, so a new page does not start with a lone closing row or with the conditions
+        # alone (Tim, 02.12.2026). With them (as the ERP prints, Tim 11.12.2026) the rows simply flow.
         rows = [(self._row(quote_line), self._row_gap(quote_line)) for quote_line in quote.lines]
-        keep_from = self._last_article_index(quote.lines)
+        keep_from = self._last_article_index(quote.lines) if layout.conditions_bottom is None else None
         last_page_top = layout.next_page_table_header_top + layout.first_row_gap
         y = layout.table_header_top + layout.first_row_gap
         last_y = layout.table_header_top
@@ -225,6 +227,10 @@ class TemplateQuoteRenderer(QuoteRenderer):
             last_y = y + row_height
             y = last_y + row_gap
 
+        if layout.conditions_bottom is not None:
+            self._place_end_at_bottom(pages, quote, last_y, layout.conditions_bottom)
+            return pages
+
         # The notice and the conditions go to the next page together when they do not both fit below the last row.
         end_blocks = self._end_blocks(quote)
         end_height = sum(gap + max(text.y for text in block) for block, gap, _ in end_blocks)
@@ -242,6 +248,32 @@ class TemplateQuoteRenderer(QuoteRenderer):
             page.texts += [_Text(text.text, text.x, top + text.y, align=text.align, medium=text.medium) for text in block]
             last_y = top + block_height
         return pages
+
+    # As the ERP prints: the notice follows the last row, or starts a new page below the table header; the conditions block sits at the
+    # bottom of the last page, on a page of its own when it does not fit below the notice.
+    def _place_end_at_bottom(self, pages: list[_Page], quote: Quote, last_y: float, bottom: float) -> None:
+        layout = self.layout
+        notice = self._notice(quote)
+        if notice:
+            height = max(text.y for text in notice)
+            top = last_y + layout.notice_gap
+            if top + height > layout.content_bottom:
+                pages.append(self._next_page(quote, with_table_header=True))
+                gap = layout.notice_gap if layout.next_page_notice_gap is None else layout.next_page_notice_gap
+                top = layout.next_page_table_header_top + gap
+            pages[-1].texts += [_Text(text.text, text.x, top + text.y, align=text.align, medium=text.medium) for text in notice]
+            last_y = top + height
+        tail = self._tail()
+        if not tail:
+            return
+        top = bottom - max(text.y for text in tail)
+        # A hundredth of a millimetre of tolerance: on the reference quote the block fits exactly below the notice.
+        if top < last_y + layout.conditions_gap - 0.01:
+            pages.append(self._next_page(quote, with_table_header=False))
+        page = pages[-1]
+        if layout.conditions_rule_offset is not None:
+            page.rules.append(_Rule(top - layout.conditions_rule_offset, layout.rule_left, layout.conditions_rule_right))
+        page.texts += [_Text(text.text, text.x, top + text.y, align=text.align, medium=text.medium) for text in tail]
 
     def _row_gap(self, quote_line: QuoteLine) -> float:
         return self.layout.row_gap + (self.layout.details_row_extra_gap if quote_line.details else 0)
@@ -281,6 +313,8 @@ class TemplateQuoteRenderer(QuoteRenderer):
 
     def _next_page(self, quote: Quote, with_table_header: bool) -> _Page:
         page = _Page()
+        if self.layout.next_page_date_top is not None:
+            page.texts.append(_Text(self._date_text, self.layout.left, self.layout.next_page_date_top))
         self._add_title(page, quote, self.layout.next_page_title_top)
         if with_table_header:
             self._add_table_header(page, self.layout.next_page_table_header_top)

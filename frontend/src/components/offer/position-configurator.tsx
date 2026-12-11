@@ -64,6 +64,9 @@ const purchaseOf = (component: CalculationComponent): number =>
 
 const rateOf = (component: CalculationComponent): number => component.exchange_rate ?? (RATE_FACTOR in component.factors ? component.factors[RATE_FACTOR] : 1);
 
+// The rate of the sales price: the quote rate where the row has its own (shop articles), else the purchase rate.
+const salesRateOf = (component: CalculationComponent): number => component.sales_exchange_rate ?? rateOf(component);
+
 const piecesOf = (component: CalculationComponent): number => (component.quantity > 0 ? component.quantity : 1);
 
 // LF: the factor of the row, or for a given sales price (shop) the factor that price stands for: VP brutto / (EK CHF × AF × IQ).
@@ -74,7 +77,8 @@ const supplierFactorOf = (component: CalculationComponent): number => {
         return component.factors[SUPPLIER_FACTOR];
     }
     if (component.sales_price !== null) {
-        const base = component.cost_price_per_unit * articleFactor * importQuota;
+        const rate = rateOf(component);
+        const base = component.cost_price_per_unit * (rate > 0 ? salesRateOf(component) / rate : 1) * articleFactor * importQuota;
         return base > 0 ? component.gross_price_per_unit / base : 1;
     }
     return Object.entries(component.factors)
@@ -87,7 +91,7 @@ const calculatedGrossOf = (component: CalculationComponent): number => {
     const perPiece =
         purchaseOf(component) *
         piecesOf(component) *
-        rateOf(component) *
+        salesRateOf(component) *
         supplierFactorOf(component) *
         (component.factors[ARTICLE_FACTOR] ?? 1) *
         (component.factors[IMPORT_QUOTA] ?? 1);
@@ -307,6 +311,7 @@ const newRow = (article: PkonfigArticle | null, position: number, label: string,
         purchase_currency: currency,
         purchase_price_in_currency: null,
         exchange_rate: rate,
+        sales_exchange_rate: null,
         source,
         note: article?.note ?? "",
         quantity: 1,
@@ -1126,6 +1131,12 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
                                 </td>
                                 <td className="px-1 py-1.5 text-right">
                                     <NumberCell value={rate} onCommit={change("rate")} />
+                                    {/* The quote rate the sales price is calculated with, when it is not the purchase rate (shop articles). */}
+                                    {component.sales_exchange_rate !== null && component.sales_exchange_rate !== rate && (
+                                        <div className="px-1 text-[0.7rem] whitespace-nowrap text-muted-foreground" title={t("offer.configurator.salesRateHint")}>
+                                            {t("offer.configurator.salesRate", { rate: RATE_FORMAT.format(component.sales_exchange_rate) })}
+                                        </div>
+                                    )}
                                 </td>
                                 <td className="px-2 py-2 text-right">{formatChf(purchase * rate)}</td>
                                 <td className="px-2 py-2 text-center">

@@ -363,6 +363,8 @@ export const offerEn = {
         quantity: "Quantity",
         fixedHint: "Fixed sales price: the factors only show the calculation",
         calculatedGross: "Calc. {{price}}",
+        salesRate: "Sales {{rate}}",
+        salesRateHint: "Quote rate: VP brutto is calculated with it, EK CHF and the margin with the purchase rate",
         columns: {
             position: "Pos",
             reference: "Article",
@@ -795,6 +797,8 @@ export const offerDe: typeof offerEn = {
         quantity: "Menge",
         fixedHint: "VK fix: der Verkaufspreis steht fest, die Faktoren zeigen nur die Kalkulation",
         calculatedGross: "Kalk. {{price}}",
+        salesRate: "VK {{rate}}",
+        salesRateHint: "Offertkurs: mit ihm rechnet der VP brutto, EK CHF und DB mit dem Einkaufskurs",
         columns: {
             position: "Pos",
             reference: "Artikel",

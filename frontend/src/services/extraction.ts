@@ -154,6 +154,8 @@ export interface CalculationComponent {
     purchase_currency: string;
     purchase_price_in_currency: number | null;
     exchange_rate: number | null;
+    // The rate of the sales price when it is not the purchase rate (quote rate); null: the purchase rate.
+    sales_exchange_rate: number | null;
     source: string;
     note: string;
     // Pieces of the component per quoted piece (Menge, mostly 1).

@@ -400,7 +400,14 @@ def _purchase_display(tier: PriceTier | None, config: ShopConfig) -> dict:
     if tier is None:
         return {}
     rate = 1.0 if tier.currency == CHF else config.exchange_rates.get(tier.currency)
-    return {"purchase_currency": tier.currency, "purchase_price_in_currency": tier.price, "exchange_rate": rate}
+    sales_rate = None if tier.currency == CHF else sales_exchange_rate(tier.currency, config)
+    return {
+        "purchase_currency": tier.currency,
+        "purchase_price_in_currency": tier.price,
+        "exchange_rate": rate,
+        # The shop prices its sales prices with the quote rate (sales_exchange_rate); shown in the P-Konfig when it differs.
+        "sales_exchange_rate": sales_rate if sales_rate != rate else None,
+    }
 
 
 def _tier_note(tier: PriceTier | None, colour: str, discount: float = 0.0) -> str:

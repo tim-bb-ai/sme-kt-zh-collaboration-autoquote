@@ -54,6 +54,9 @@ class CalculationComponent(BaseModel):
     purchase_currency: str = "CHF"
     purchase_price_in_currency: float | None = None
     exchange_rate: float | None = None
+    # The rate the sales price is calculated with when it is not the purchase rate (the quote rate, e.g. for shop articles): VP brutto
+    # = EK in the currency × this rate × LF × AF × IQ, while the cost price (EK CHF) keeps the purchase rate. None: the purchase rate.
+    sales_exchange_rate: float | None = None
     # Where the price comes from, e.g. "Shop live", "Shop-Export", "Preisliste".
     source: str = ""
     note: str = ""
