@@ -9,9 +9,6 @@ from auto_quote.models.quote_draft import DraftHeader, PositionSource
 # (a later enventa import can read the same files). First version, to be agreed with the person who looks after the robot.
 
 PACKAGE_FORMAT_VERSION = "3"
-# Below this margin (DB in percent of the quote total, counting the positions with a known cost price) the salesperson confirms the
-# quote before the handover. The rule is for the total only, single positions may be lower (Tim, 02.12.2026).
-MIN_MARGIN_PERCENT = 30.0
 
 
 class HandoverPositionCheck(BaseModel):
@@ -29,14 +26,16 @@ class HandoverCheck(BaseModel):
     blocking: list[str]
     # DB margin of the whole quote in percent, as the total bar shows it; None when no position has a known cost price.
     total_margin_percent: float | None = None
-    # The total margin is below MIN_MARGIN_PERCENT; the salesperson confirms the quote before the handover.
+    # The total margin is below min_margin_percent (local settings); the salesperson confirms the quote before the handover. The rule is
+    # for the total only (DB in percent of the quote total, counting the positions with a known cost price), single positions may be
+    # lower (Tim, 02.12.2026).
     low_margin: bool = False
     # Priced positions without a known cost price; shown, they do not stop the handover.
     unknown_margin: list[HandoverPositionCheck]
     # Positions without a price (e.g. a free line nobody priced yet); the salesperson confirms them before the handover, they go over
     # with price 0 (Tim, 02.12.2026: a hint is enough, no block).
     without_price: list[HandoverPositionCheck] = []
-    min_margin_percent: float = MIN_MARGIN_PERCENT
+    min_margin_percent: float | None = None
 
 
 class HandoverRequest(BaseModel):
@@ -176,7 +175,7 @@ class HandoverPackage(BaseModel):
     # The prices in this file are in CHF, also when the PDF shows another currency (Tim, 02.12.2026: in CHF for now, to be clarified).
     currency: str = "CHF"
     total: float
-    # DB margin of the whole quote in percent; the salesperson confirmed handing it over below MIN_MARGIN_PERCENT.
+    # DB margin of the whole quote in percent; the salesperson confirmed handing it over below the minimum margin.
     margin_percent: float | None = None
     low_margin_confirmed: bool = False
     customer: HandoverCustomer

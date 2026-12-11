@@ -381,7 +381,7 @@ export interface HandoverCheck {
     unknown_margin: HandoverPositionCheck[];
     // Positions without a price; the salesperson confirms them, they go over with price 0.
     without_price: HandoverPositionCheck[];
-    min_margin_percent: number;
+    min_margin_percent: number | null;
 }
 
 // What the salesperson saw in the handover check and confirms.

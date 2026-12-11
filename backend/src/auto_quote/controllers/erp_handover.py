@@ -1,5 +1,6 @@
 import json
 import shutil
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path, PurePath
 
@@ -14,7 +15,6 @@ from auto_quote.errors import ConflictError
 from auto_quote.extensions import Extensions
 from auto_quote.mail.attachments import safe_file_name
 from auto_quote.models.erp_handover import (
-    MIN_MARGIN_PERCENT,
     DiversArticles,
     HandoverCheck,
     HandoverComponent,
@@ -73,6 +73,8 @@ class ErpHandoverController:
         separator_text: str = "",
         divers_articles: DiversArticles | None = None,
         extensions: Extensions | None = None,
+        # The minimum margin of the quote total from the local settings, read on every check; None: no confirmation needed.
+        min_margin_percent: Callable[[], float | None] | None = None,
     ):
         self.extraction_database = extraction_database
         self.quote_draft_controller = quote_draft_controller
@@ -89,20 +91,21 @@ class ErpHandoverController:
         self.separator_text = separator_text
         self.divers_articles = divers_articles or DiversArticles()
         self.extensions = extensions or Extensions()
+        self.min_margin_percent = min_margin_percent or (lambda: None)
 
     async def check(self, extraction_id: str) -> HandoverCheck:
         draft = await self.quote_draft_controller.get_draft(extraction_id)
         calculation = await self._calculation(extraction_id, draft)
-        return _check(draft, calculation, self._needs_sales_rep())
+        return _check(draft, calculation, self._needs_sales_rep(), self.min_margin_percent())
 
     async def hand_over(self, extraction_id: str, request: HandoverRequest) -> QuoteDraft:
         draft = await self.quote_draft_controller.get_draft(extraction_id)
         calculation = await self._calculation(extraction_id, draft)
-        check = _check(draft, calculation, self._needs_sales_rep())
+        check = _check(draft, calculation, self._needs_sales_rep(), self.min_margin_percent())
         if check.blocking:
             raise ConflictError("Die Offerte kann noch nicht ins enventa: " + "; ".join(check.blocking))
         if check.low_margin and not request.confirm_low_margin:
-            raise ConflictError(f"Total unter {MIN_MARGIN_PERCENT:g} % DB, bitte bestätigen")
+            raise ConflictError(f"Total unter {check.min_margin_percent:g} % DB, bitte bestätigen")
         if check.without_price and not request.confirm_without_price:
             raise ConflictError(f"{len(check.without_price)} Position(en) ohne Preis, bitte bestätigen")
 
@@ -392,7 +395,9 @@ def _line(calculation: QuoteCalculation | None, index: int) -> LineCalculation |
     return line if line.has_data else None
 
 
-def _check(draft: QuoteDraft, calculation: QuoteCalculation | None, needs_sales_rep: bool = False) -> HandoverCheck:
+def _check(
+    draft: QuoteDraft, calculation: QuoteCalculation | None, needs_sales_rep: bool = False, min_margin: float | None = None
+) -> HandoverCheck:
     blocking = []
     if not draft.customer.number.strip():
         blocking.append("Kundennummer fehlt")
@@ -431,9 +436,10 @@ def _check(draft: QuoteDraft, calculation: QuoteCalculation | None, needs_sales_
     return HandoverCheck(
         blocking=blocking,
         total_margin_percent=total_margin,
-        low_margin=total_margin is not None and total_margin < MIN_MARGIN_PERCENT,
+        low_margin=total_margin is not None and min_margin is not None and total_margin < min_margin,
         unknown_margin=unknown_margin,
         without_price=without_price,
+        min_margin_percent=min_margin,
     )
 
 

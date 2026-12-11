@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, TriangleAlert } from "lucide-react";
 import type { FunctionComponent, KeyboardEvent, ReactNode, RefObject, TextareaHTMLAttributes } from "react";
 import { cn } from "cn";
+import { marginBands } from "@/hooks/useDemoMode";
 
 // Small building blocks of the one-screen quote view: amounts, labels and fields that save when they lose focus.
 
@@ -11,19 +12,22 @@ const QUANTITY_FORMAT = new Intl.NumberFormat("de-CH", { maximumFractionDigits: 
 export const formatChf = (amount: number): string => CHF_FORMAT.format(amount);
 export const formatQuantity = (quantity: number): string => QUANTITY_FORMAT.format(quantity);
 
-// Margin bands of the P-Konfig mockup: from 38 % fine, 30 to 38 % watch, below 30 % too low (warning before the ERP transfer).
-export const MARGIN_GOOD_PERCENT = 38;
-export const MARGIN_LOW_PERCENT = 30;
+// Margin bands from the local settings (see marginBands): from the good margin fine, from the minimum watch, below too low (warning
+// before the ERP transfer). Without bands the margin shows without a colour.
 
 // A loss (price below cost) is red also where the margin has no percent, e.g. at price 0 (Tim, 08.12.2026).
 export const marginClassName = (percent: number | null, isLoss = false): string => {
     if (percent === null) {
         return isLoss ? "bg-bb-rot" : "bg-bb-grau-hell/40";
     }
-    if (percent >= MARGIN_GOOD_PERCENT) {
+    const { good, min } = marginBands();
+    if (good === null && min === null) {
+        return "bg-bb-grau-hell/40";
+    }
+    if (good !== null && percent >= good) {
         return "bg-bb-gruen";
     }
-    return percent >= MARGIN_LOW_PERCENT ? "bg-bb-lachs" : "bg-bb-rot";
+    return min === null || percent >= min ? "bg-bb-lachs" : "bg-bb-rot";
 };
 
 // Margin on the sales price in percent: (price - cost) / price.

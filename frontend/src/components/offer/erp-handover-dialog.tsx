@@ -110,7 +110,7 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
                             <p>
                                 {totalMargin === null
                                     ? t("offer.erp.readyNoMargin")
-                                    : shown.isDemo
+                                    : shown.isDemo || check.min_margin_percent === null
                                       ? t("offer.erp.readyDemo", { margin: totalMargin.toFixed(1) })
                                       : t("offer.erp.ready", { margin: totalMargin.toFixed(1), percent: check.min_margin_percent })}
                             </p>

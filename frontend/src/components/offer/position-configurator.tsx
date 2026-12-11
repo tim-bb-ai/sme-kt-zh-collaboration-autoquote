@@ -28,7 +28,7 @@ import { exchangeRatesService } from "@/services/exchange-rates";
 import { PositionSources, quoteDraftService } from "@/services/quote-draft";
 import type { DraftPosition, DraftPositionUpdate, PkonfigArticle, PositionConfiguration, PositionConfigurationRequest, ShopArticleInfo } from "@/services/quote-draft";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
-import { useDemoMode, useShownMargins } from "@/hooks/useDemoMode";
+import { useDemoMode, useMarginBands, useShownMargins } from "@/hooks/useDemoMode";
 
 // The P-Konfig of one position: the price built bottom-up from purchase prices (components per group, cost price, formula and manual
 // price, margin), the quote text and the variant. Purchase prices are shown here only, never in the PDF or the reply mail.
@@ -362,6 +362,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
     const [rates, setRates] = useState<Record<string, number>>({});
     const latestRequest = useRef(0);
     const shown = useShownMargins();
+    const bands = useMarginBands();
     const articleOptions = useArticleOptions(position.source === PositionSources.SHOP ? position.product_reference : null);
 
     useEffect(() => {
@@ -684,11 +685,13 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                             <div className="flex flex-col gap-4">
                                 <Panel className="flex flex-col gap-3">
                                     <PanelLabel>{t("offer.configurator.price")}</PanelLabel>
-                                    <div className="flex gap-1.5 text-[0.7rem] font-semibold">
-                                        <span className="rounded bg-bb-gruen px-1.5 py-0.5">{t("offer.configurator.legendGood")}</span>
-                                        <span className="rounded bg-bb-lachs px-1.5 py-0.5">{t("offer.configurator.legendWatch")}</span>
-                                        <span className="rounded bg-bb-rot px-1.5 py-0.5">{t("offer.configurator.legendLow")}</span>
-                                    </div>
+                                    {bands.good !== null && bands.min !== null && (
+                                        <div className="flex gap-1.5 text-[0.7rem] font-semibold">
+                                            <span className="rounded bg-bb-gruen px-1.5 py-0.5">{t("offer.configurator.legendGood", { good: bands.good })}</span>
+                                            <span className="rounded bg-bb-lachs px-1.5 py-0.5">{t("offer.configurator.legendWatch", { min: bands.min, good: bands.good })}</span>
+                                            <span className="rounded bg-bb-rot px-1.5 py-0.5">{t("offer.configurator.legendLow", { min: bands.min })}</span>
+                                        </div>
+                                    )}
                                     <div className="flex items-baseline justify-between text-sm">
                                         <span className="text-muted-foreground">{t("offer.configurator.costPrice")}</span>
                                         <span className="font-semibold tabular-nums">{shownCost !== null ? formatChf(shownCost) : "–"}</span>

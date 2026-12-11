@@ -245,11 +245,9 @@ app.include_router(
     )
 )
 app.include_router(create_onlineshop_router(onlineshop_controller=onlineshop_controller, auth_provider=auth_provider))
-app.include_router(
-    create_app_settings_router(
-        app_settings_controller=AppSettingsController(DATA_FOLDER / "einstellungen.json"), auth_provider=auth_provider
-    )
-)
+# Settings of the whole tool (Vorzeigemodus, margin bands), kept in the local data folder.
+app_settings_controller = AppSettingsController(DATA_FOLDER / "einstellungen.json")
+app.include_router(create_app_settings_router(app_settings_controller=app_settings_controller, auth_provider=auth_provider))
 # The quote draft the salesperson edits in the one-screen view (see QuoteDraftController).
 quote_draft_controller = QuoteDraftController(
     extraction_database=extraction_database,
@@ -290,6 +288,7 @@ erp_handover_controller = ErpHandoverController(
     if DIVERS_ARTICLES_FILE.is_file()
     else None,
     extensions=extensions,
+    min_margin_percent=lambda: app_settings_controller.get_settings().min_margin_percent,
 )
 app.include_router(create_erp_handover_router(erp_handover_controller=erp_handover_controller, auth_provider=auth_provider))
 # Customer mails (.msg from Outlook or .eml) as input, and the reply as an Outlook draft; the mails and attachments are kept in the data
