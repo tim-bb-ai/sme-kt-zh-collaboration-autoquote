@@ -69,7 +69,7 @@ export const app: typeof englishApp = {
             moreWarnings_other: "und {{count}} weitere Hinweise",
             shop: {
                 title: "Onlineshop",
-                text: "Artikel, Varianten, Veredelungen und Shoppreise aus dem neuesten Shop-Export. Dauert rund eine Minute.",
+                text: "Artikel, Varianten, Veredelungen, Shoppreise, Lagerbestand und Logistikdaten aus dem neuesten Shop-Export. Dauert rund eine Minute.",
                 running: "Wird eingelesen…",
                 result: "{{articles}} Artikel gelesen: {{created}} neu, {{updated}} aktualisiert, {{removed}} entfernt.",
             },

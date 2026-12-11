@@ -246,6 +246,10 @@ class QuoteCalculationController:
                     changes["note"] = f"{ABOVE_STEPS_NOTE}; {row.note}".strip("; ")
             elif row.reference.endswith(HANDLING_SUFFIX) and settings.handling_article:
                 changes = {"reference": settings.handling_article}
+            elif row.group == ComponentGroup.FINISHING and self._is_own_technique(row):
+                # A shop technique the company keeps itself (not from a supplier's data feed) is an ERP article of its own: its code
+                # stays in the P-Konfig instead of the general finishing article (Tim, 11.12.2026).
+                changes = {}
             elif row.reference.endswith(FINISHING_SUFFIX) or (row.group == ComponentGroup.FINISHING and self._is_shop_technique(row)):
                 # The finishing of a supplier or shop article by its kind (engraving, embroidery ...), else the general finishing
                 # article; a shop print the article price includes (nothing per piece) the general «included» one (Tim, 08.12.2026).
@@ -274,6 +278,15 @@ class QuoteCalculationController:
 
     def _is_shop_technique(self, row: CalculatedComponent) -> bool:
         return self.onlineshop_controller is not None and row.reference in self.onlineshop_controller.get_index().techniques
+
+    # A shop technique not from a supplier's data feed: the feeds' codes carry the supplier code of the export's supplier records
+    # (<number>_<supplier code>_…). Without those records in the index no technique counts as one of its own.
+    def _is_own_technique(self, row: CalculatedComponent) -> bool:
+        if not self._is_shop_technique(row):
+            return False
+        suppliers = self.onlineshop_controller.get_index().suppliers if self.onlineshop_controller is not None else {}
+        parts = row.reference.split("_")
+        return bool(suppliers) and (len(parts) < 3 or parts[1] not in suppliers)
 
     # The rule (row of ERP articles) of a one-off cost: by the technique's kind and colours, as costs per colour and per motif (full
     # colour) are different ERP articles (Tim, 03.12.2026), and by the row's text.

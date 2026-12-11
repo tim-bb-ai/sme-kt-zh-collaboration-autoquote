@@ -30,8 +30,9 @@ from auto_quote.price_lists.catalogue import is_price_list_product
 from auto_quote.utils.product_reference import normalize_product_reference
 
 
-# The newest file of each kind in the export folder is imported.
-PRODUCT_EXPORT_PATTERN = "export_RPA_Produkt_Export*.json"
+# The newest file of each kind in the export folder is imported: the product export of the PIM (the RPA export with the articles, or the
+# full export that also has the printing techniques, discount groups and suppliers) and, for exports without the techniques, their CSV.
+PRODUCT_EXPORT_PATTERN = "export_*.json"
 # A shop link carries the variant its page happened to show («?variant=…»), no colour the customer chose (Tim, 10.12.2026: the link of
 # a real request showed a red pen, the request named no colour, so the text lists all colours). Such a number names no variant.
 LINK_VARIANT = re.compile(r"[?&]variant=([\w-]+)", re.IGNORECASE)
@@ -100,8 +101,9 @@ class OnlineshopController:
 
     async def import_shop(self) -> ShopImportResult:
         product_file = self._newest(PRODUCT_EXPORT_PATTERN)
-        techniques_file = self._newest(TECHNIQUES_PATTERN)
-        logger.info(f"Importing online shop export {product_file.name} with {techniques_file.name}")
+        assert product_file is not None
+        techniques_file = self._newest(TECHNIQUES_PATTERN, required=False)
+        logger.info(f"Importing online shop export {product_file.name}" + (f" with {techniques_file.name}" if techniques_file else ""))
         export = await asyncio.to_thread(read_shop_export, product_file, techniques_file)
         index = export.index
 
@@ -131,7 +133,11 @@ class OnlineshopController:
         return ShopImportResult(
             files=[
                 ImportedShopFile(file_name=product_file.name, records=export.records),
-                ImportedShopFile(file_name=techniques_file.name, records=len(index.techniques)),
+                *(
+                    [ImportedShopFile(file_name=techniques_file.name, records=len(index.techniques))]
+                    if techniques_file is not None and techniques_file.name in index.source_files
+                    else []
+                ),
             ],
             articles=len(index.articles),
             variants=sum(len(article.variants) for article in index.articles.values()),
@@ -384,11 +390,13 @@ class OnlineshopController:
             self._live = LiveShopPrices(config.shop_url, product_id_file=self.data_file.parent / "shop_product_ids.json")
         return self._live
 
-    def _newest(self, pattern: str) -> Path:
+    def _newest(self, pattern: str, required: bool = True) -> Path | None:
         if self.source_folder is None or not self.source_folder.is_dir():
             raise ConfigurationFileError(f"Online shop export folder not found: {self.source_folder} (set ONLINESHOP_EXPORT_FOLDER)")
         files = sorted(self.source_folder.glob(pattern), key=lambda path: path.stat().st_mtime)
         if not files:
+            if not required:
+                return None
             raise ConfigurationFileError(f"No file {pattern} in {self.source_folder}")
         return files[-1]
 

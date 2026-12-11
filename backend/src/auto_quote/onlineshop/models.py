@@ -14,6 +14,11 @@ class PriceTier(BaseModel):
     currency: str = "CHF"
 
 
+class LeadTime(BaseModel):
+    from_quantity: float
+    days: float
+
+
 class PrintTechnique(BaseModel):
     code: str
     # E.g. "Tampondruck, 1-seitig, 1-farbig", from "Veredelung: Tampondruck, 1-seitig, 1-farbig".
@@ -27,6 +32,8 @@ class PrintTechnique(BaseModel):
     setup_currency: str = "CHF"
     setup_sales: float = 0.0
     supplier: str = ""
+    # Working days the print takes, from a quantity on (lieferzeit_drucktechnik); empty when the export has none.
+    lead_times: list[LeadTime] = []
 
 
 class PrintPosition(BaseModel):
@@ -60,6 +67,20 @@ class ShopVariant(BaseModel):
     # The shop's «Einkaufsabschlag» in percent (custom_product_einkaufsabschlag, if the export has it): the supplier's discount on the
     # purchase price of the export, which is often the list price. 0: see ShopConfig.purchase_discounts.
     purchase_discount: float = 0.0
+    # The supplier factor (LF) of the variant as the PIM keeps it (lieferant_zuschlag_grundpreis); 0 when the export has none.
+    supplier_factor: float = 0.0
+    # Stock of the supplier on the day of the export, for articles whose stock the PIM keeps (lagerverwaltung): pieces in stock and the
+    # next incoming quantity with its date (ISO). None when the stock is not kept.
+    stock: float | None = None
+    stock_incoming: float | None = None
+    stock_incoming_date: str = ""
+    # Logistics of the PIM: net weight per piece in grams, the export carton (pieces, gross weight in kg, outer size in cm) and the
+    # product's climate impact in kg CO2 per piece. None or empty when the export has none.
+    weight_g: float | None = None
+    carton_quantity: float | None = None
+    carton_gross_kg: float | None = None
+    carton_size_cm: list[float] = []
+    co2_kg: float | None = None
 
 
 class ShopArticle(BaseModel):
@@ -78,6 +99,29 @@ class ShopArticle(BaseModel):
     variants: list[ShopVariant] = []
     # The variant whose prices most variants share; quoted when the request names no colour.
     main_variant: str = ""
+    # Delivery of the PIM: the shortest delivery time in working days (lieferfrist_min) and the transport time (laufzeit_transport).
+    delivery_days: float | None = None
+    transport_days: float | None = None
+    # Codes of the PIM for the transport calculation: material (materialcode_bb) and transport route (transport_route).
+    material_code: str = ""
+    transport_route: str = ""
+    # The supplier number in the ERP (lieferantennr_enventa), where it differs from the article number's prefix.
+    erp_supplier_number: str = ""
+    # Whether the supplier already compensates the CO2 of the article (already_compensated).
+    compensated: bool = False
+
+
+# A sales discount group of the ERP: the discount in percent from a position value in CHF on.
+class DiscountStep(BaseModel):
+    from_value: float
+    percent: float
+
+
+# The factors the PIM keeps per supplier (family «lieferant»): on the article's purchase price and on print and setup.
+class SupplierFactors(BaseModel):
+    name: str = ""
+    article_factor: float = 0.0
+    print_factor: float = 0.0
 
 
 class ShopIndex(BaseModel):
@@ -85,6 +129,10 @@ class ShopIndex(BaseModel):
     techniques: dict[str, PrintTechnique] = {}
     position_sets: list[list[PrintPosition]] = []
     source_files: list[str] = []
+    # From a full PIM export (families «rabattgruppe» and «lieferant»); empty with an export of articles only. Internal values, kept only
+    # in the git-ignored index.
+    discount_groups: dict[str, list[DiscountStep]] = {}
+    suppliers: dict[str, SupplierFactors] = {}
 
 
 class RoundingMode(StrEnum):

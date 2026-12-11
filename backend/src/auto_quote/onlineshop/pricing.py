@@ -37,6 +37,7 @@ EXPORT_SOURCE = "Shop-Export"
 # How far (CHF) a finishing price may be from purchase × export rate × finishing_markup to count as derived: the export rounds both
 # prices to the cent. 2 Rappen keep fixed CHF setup prices fixed; checked on 49 articles (27.11.2026).
 DERIVED_TOLERANCE = 0.02
+_EXPORT_DATE = re.compile(r"(20\d\d)-(\d\d)-(\d\d)")
 _ROUNDING = {RoundingMode.DOWN: ROUND_FLOOR, RoundingMode.HALF_UP: ROUND_HALF_UP, RoundingMode.UP: ROUND_CEILING}
 # Words of a print position and of the finishing text, so the position the text names is chosen («auf Rücken» -> «Hinten», «5. Segment»
 # -> «Auf 5. Segment»; test cases 08.12.2026). A place (back, chest, ...) counts twice as much as a side (left, top, ...).
@@ -78,6 +79,22 @@ class ShopPricing:
     warnings: list[str] = field(default_factory=list)
 
 
+# «Lager 328 Stk. (Schwarz) laut Export vom 11.12.2026; Eingang 1'000 Stk. am 22.01.2027».
+def stock_text(index: ShopIndex, variant: ShopVariant, with_colour: bool = True) -> str:
+    colour = f" ({variant.colour})" if variant.colour and with_colour else ""
+    found = _EXPORT_DATE.search(" ".join(index.source_files))
+    text = f"Lager {_pieces(variant.stock or 0)} Stk.{colour}" + (f" laut Export vom {found[3]}.{found[2]}.{found[1]}" if found else "")
+    if variant.stock_incoming:
+        date = variant.stock_incoming_date
+        when = f" am {date[8:10]}.{date[5:7]}.{date[:4]}" if len(date) == 10 else ""
+        text += f"; Eingang {_pieces(variant.stock_incoming)} Stk.{when}"
+    return text
+
+
+def _pieces(value: float) -> str:
+    return f"{value:,.0f}".replace(",", "'")
+
+
 def price_configuration(
     index: ShopIndex,
     config: ShopConfig,
@@ -105,6 +122,10 @@ def price_configuration(
     if quantity < minimum:
         notes.append(f"Mindestmenge im Shop {minimum:g} Stk., Preis der ersten Staffel")
         warnings.append(f"Artikel im Shop erst ab {minimum:g} Stk. bestellbar")
+    # The supplier's stock on the day of the export, where the PIM keeps it: more than in stock may take longer (Tim, 11.12.2026).
+    stock_note = stock_text(index, variant, with_colour=False) if variant.stock is not None else ""
+    if variant.stock is not None and quantity > variant.stock:
+        warnings.append(f"Mehr bestellt als an Lager: {stock_text(index, variant)}")
     # The cost price as the shop's «eNVenta Offerte» computes it: the export's purchase price less the Einkaufsabschlag (test cases
     # 08.12.2026: for some suppliers the export price is the list price, the real cost price lower). Only the cost, not the sales price.
     discount = purchase_discount(article, variant, config)
@@ -125,7 +146,7 @@ def price_configuration(
             factors={"AF": variant.article_factor, "IQ": variant.import_quota},
             fixed_price=variant.fixed_sales_price,
             source=LIVE_SOURCE if live_article else EXPORT_SOURCE,
-            note=_tier_note(article_tier, variant.colour, discount),
+            note="; ".join(part for part in (_tier_note(article_tier, variant.colour, discount), stock_note) if part),
             **_purchase_display(cost_tier, config),
         )
     ]

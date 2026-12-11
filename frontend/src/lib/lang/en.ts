@@ -67,7 +67,7 @@ export const app = {
             moreWarnings_other: "and {{count}} more notes",
             shop: {
                 title: "Online shop",
-                text: "Articles, variants, finishings and shop prices from the newest shop export. Takes about a minute.",
+                text: "Articles, variants, finishings, shop prices, stock and logistics data from the newest shop export. Takes about a minute.",
                 running: "Reading…",
                 result: "{{articles}} articles read: {{created}} new, {{updated}} updated, {{removed}} removed.",
             },

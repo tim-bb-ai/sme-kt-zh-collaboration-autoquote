@@ -6,14 +6,28 @@ from typing import Any
 
 import ijson
 
-from auto_quote.onlineshop.models import PriceTier, PrintPosition, PrintTechnique, ShopArticle, ShopIndex, ShopVariant
+from auto_quote.onlineshop.models import (
+    DiscountStep,
+    LeadTime,
+    PriceTier,
+    PrintPosition,
+    PrintTechnique,
+    ShopArticle,
+    ShopIndex,
+    ShopVariant,
+    SupplierFactors,
+)
 
 
-# Reads the two exports of the shop's PIM: the product export (JSON, about 1 GB, one record per head article, variant, printing
-# technique, ...) and the printing techniques (CSV, with the shop's sales price of the one-off costs, which the JSON lacks).
-# The JSON is read as a stream, record by record, so it never has to fit into memory as a whole.
+# Reads the exports of the shop's PIM: the product export (JSON, about 1 GB, one record per head article, variant, printing technique,
+# discount group and supplier) and, for older exports whose printing techniques lack the sales price of the one-off costs, the
+# printing techniques as CSV. A full export carries the techniques with all prices itself; the CSV then only adds techniques the JSON
+# lacks. The JSON is read as a stream, record by record, so it never has to fit into memory as a whole.
 
 ARTICLE_FAMILY_PREFIX = "article_"
+TECHNIQUE_FAMILY = "drucktechnik"
+DISCOUNT_GROUP_FAMILY = "rabattgruppe"
+SUPPLIER_FAMILY = "lieferant"
 TECHNIQUE_LABEL_PREFIX = "Veredelung:"
 CSV_DELIMITER = ";"
 LANGUAGE_SUFFIX = "-de_CH"
@@ -85,9 +99,11 @@ class ShopExport:
     warnings: list[str]
 
 
-def read_shop_export(product_file: Path, techniques_file: Path) -> ShopExport:
+def read_shop_export(product_file: Path, techniques_file: Path | None = None) -> ShopExport:
     warnings: list[str] = []
-    techniques = read_techniques(techniques_file)
+    techniques: dict[str, PrintTechnique] = {}
+    discount_groups: dict[str, list[DiscountStep]] = {}
+    suppliers: dict[str, SupplierFactors] = {}
     heads: dict[str, dict[str, Any]] = {}
     variants: dict[str, list[dict[str, Any]]] = {}
     records = 0
@@ -95,14 +111,46 @@ def read_shop_export(product_file: Path, techniques_file: Path) -> ShopExport:
         for record in ijson.items(file, "item", use_float=True):
             records += 1
             family = record.get("family") or ""
-            if not family.startswith(ARTICLE_FAMILY_PREFIX) or record.get("enabled") != 1 or record.get("shop_article") != 1:
+            if record.get("enabled") != 1:
+                continue
+            if family == TECHNIQUE_FAMILY:
+                if technique := _json_technique(record):
+                    techniques[technique.code] = technique
+                continue
+            if family == DISCOUNT_GROUP_FAMILY:
+                if code := _text(record.get("vkrabattgruppe_code")):
+                    discount_groups[code] = _discount_steps(record.get("vkrabattgruppe_staffel"))
+                continue
+            if family == SUPPLIER_FAMILY:
+                if code := _text(record.get("supplierCode") or record.get("sku")):
+                    suppliers[code] = SupplierFactors(
+                        name=_text(record.get("supplier")),
+                        article_factor=_number(record.get("lieferant_zuschlag_grundpreis")),
+                        print_factor=_number(record.get("lieferant_zuschlag_print")),
+                    )
+                continue
+            if not family.startswith(ARTICLE_FAMILY_PREFIX) or record.get("shop_article") != 1:
                 continue
             if record.get("head_article") == 1:
                 heads[record["sku"]] = _slim_head(record)
             elif record.get("head_articlenumber"):
                 variants.setdefault(record["head_articlenumber"], []).append(_slim_variant(record))
 
-    index = ShopIndex(techniques=techniques, source_files=[product_file.name, techniques_file.name])
+    source_files = [product_file.name]
+    # The CSV only adds what the JSON lacks: an export of articles only has no techniques, an older one no setup sales prices.
+    if techniques_file is not None and techniques_file.is_file():
+        from_csv = read_techniques(techniques_file)
+        added = 0
+        for code, technique in from_csv.items():
+            known = techniques.get(code)
+            if known is None:
+                techniques[code] = technique
+                added += 1
+            elif not known.setup_sales and technique.setup_sales:
+                techniques[code] = known.model_copy(update={"setup_sales": technique.setup_sales})
+        if added or not techniques:
+            source_files.append(techniques_file.name)
+    index = ShopIndex(techniques=techniques, source_files=source_files, discount_groups=discount_groups, suppliers=suppliers)
     position_sets: dict[tuple, int] = {}
     texts: dict[str, ArticleText] = {}
     missing_techniques: Counter[str] = Counter()
@@ -137,6 +185,15 @@ def read_shop_export(product_file: Path, techniques_file: Path) -> ShopExport:
                     fixed_sales_price=variant["fixed_sales_price"],
                     discount_group=variant["discount_group"],
                     purchase_discount=variant["purchase_discount"],
+                    supplier_factor=variant["supplier_factor"],
+                    stock=variant["stock"] if variant["stock_kept"] or (variant["stock_kept"] is None and head["stock_kept"]) else None,
+                    stock_incoming=variant["stock_incoming"],
+                    stock_incoming_date=variant["stock_incoming_date"],
+                    weight_g=variant["weight_g"],
+                    carton_quantity=variant["carton_quantity"],
+                    carton_gross_kg=variant["carton_gross_kg"],
+                    carton_size_cm=variant["carton_size_cm"],
+                    co2_kg=variant["co2_kg"],
                 )
             )
         price_counts = Counter(_tiers_key(variant.sales_tiers) for variant in shop_variants)
@@ -153,6 +210,12 @@ def read_shop_export(product_file: Path, techniques_file: Path) -> ShopExport:
             article_note=head["article_note"] or next((v["article_note"] for v in members if v["article_note"]), ""),
             variants=shop_variants,
             main_variant=next(variant.sku for variant in shop_variants if _tiers_key(variant.sales_tiers) == main_prices),
+            delivery_days=head["delivery_days"],
+            transport_days=head["transport_days"],
+            material_code=head["material_code"],
+            transport_route=head["transport_route"],
+            erp_supplier_number=head["erp_supplier_number"],
+            compensated=head["compensated"],
         )
         texts[sku] = ArticleText(
             name=head["name"],
@@ -167,7 +230,7 @@ def read_shop_export(product_file: Path, techniques_file: Path) -> ShopExport:
         )
     if missing_techniques:
         warnings.append(
-            f"{len(missing_techniques)} Drucktechniken fehlen in {techniques_file.name}, ihre Positionen sind nicht kalkulierbar: "
+            f"{len(missing_techniques)} Drucktechniken fehlen im Export, ihre Positionen sind nicht kalkulierbar: "
             + ", ".join(sorted(missing_techniques)[:10])
         )
     return ShopExport(index=index, texts=texts, records=records, warnings=warnings)
@@ -196,6 +259,53 @@ def read_techniques(techniques_file: Path) -> dict[str, PrintTechnique]:
                 supplier=(row.get("supplier") or "").strip(),
             )
     return techniques
+
+
+# A printing technique of the JSON export (family «drucktechnik»): the same fields as the CSV, the price tiers as lists.
+def _json_technique(record: dict[str, Any]) -> PrintTechnique | None:
+    code = _text(record.get("sku"))
+    if not code:
+        return None
+    label = _text(record.get("Artikelinfo_Drucktechnik")) or _text(record.get("designation")) or code
+    purchase = [
+        {
+            "from": item.get("drucktechnik_price_from"),
+            "price": item.get("drucktechnik_price_value"),
+            "currency": item.get("drucktechnik_currency"),
+        }
+        for item in record.get("drucktechnik_preise") or []
+        if isinstance(item, dict)
+    ]
+    lead_times = sorted(
+        (
+            LeadTime(from_quantity=_number(item.get("ab")), days=_number(item.get("tage")))
+            for item in record.get("lieferzeit_drucktechnik") or []
+            if isinstance(item, dict) and item.get("tage") not in (None, "")
+        ),
+        key=lambda lead_time: lead_time.from_quantity,
+    )
+    return PrintTechnique(
+        code=code,
+        label=label.removeprefix(TECHNIQUE_LABEL_PREFIX).strip(),
+        technique=_text(record.get("drucktechnik_printTechnique")),
+        colours=_text(record.get("drucktechnik_colors")),
+        sales_tiers=_json_tiers(record.get("drucktechnik_preise_sales")),
+        purchase_tiers=_json_tiers(purchase),
+        setup_purchase=_number(record.get("drucktechnik_setupkosten")),
+        setup_currency=_text(record.get("drucktechnik_setupkosten_currency")) or "CHF",
+        setup_sales=_number(record.get("drucktechnik_setupkosten_sales")),
+        supplier=_text(record.get("supplier")),
+        lead_times=lead_times,
+    )
+
+
+def _discount_steps(items: Any) -> list[DiscountStep]:
+    steps = [
+        DiscountStep(from_value=_number(item.get("from")), percent=_number(item.get("discount")))
+        for item in items or []
+        if isinstance(item, dict) and item.get("from") not in (None, "")
+    ]
+    return sorted(steps, key=lambda step: step.from_value)
 
 
 # "from=>1&price=>393.75&currency=>CHF|from=>10&price=>39.38&currency=>CHF"
@@ -234,6 +344,13 @@ def _slim_head(record: dict[str, Any]) -> dict[str, Any]:
         "supplier_note": _text(record.get("memo_pkonf")),
         "article_note": _text(record.get("memo_artikelnotiz")),
         "attributes": _attribute_values(record),
+        "delivery_days": _optional_number(record.get("lieferfrist_min")),
+        "transport_days": _optional_number(record.get("laufzeit_transport")),
+        "material_code": _text(record.get("materialcode_bb")),
+        "transport_route": _text(record.get("transport_route")),
+        "erp_supplier_number": _text(record.get("lieferantennr_enventa")),
+        "compensated": record.get("already_compensated") == 1,
+        "stock_kept": record.get("lagerverwaltung") == 1,
     }
 
 
@@ -268,7 +385,45 @@ def _slim_variant(record: dict[str, Any]) -> dict[str, Any]:
         "discount_group": _text(record.get("vkrabattgruppe_code")),
         "purchase_discount": _number(record.get("custom_product_einkaufsabschlag") or record.get("einkaufsabschlag")),
         "attributes": _attribute_values(record),
+        "supplier_factor": _number(record.get("lieferant_zuschlag_grundpreis")),
+        # None: the variant does not say, its head article does.
+        "stock_kept": None if record.get("lagerverwaltung") is None else record.get("lagerverwaltung") == 1,
+        "stock": _optional_number(record.get("stock")),
+        "stock_incoming": _optional_number(record.get("stock_incoming")) or None,
+        "stock_incoming_date": _iso_date(record.get("stock_incoming_date")),
+        "weight_g": _measure(record, "weight", {"KILOGRAM": 1000.0, "GRAM": 1.0}),
+        "carton_quantity": _optional_number(record.get("qtyPerCarton")) or None,
+        "carton_gross_kg": _measure(record, "grossWeight", {"GRAM": 0.001, "KILOGRAM": 1.0}),
+        "carton_size_cm": _carton_size(record),
+        "co2_kg": _optional_number(record.get("ecoscore_climate_impact_kgco2")),
     }
+
+
+# A value with its unit («weight», «weight-unit»), in the unit whose factor is 1; None without a positive value.
+def _measure(record: dict[str, Any], key: str, factors: dict[str, float]) -> float | None:
+    value = _optional_number(record.get(key))
+    if not value or value <= 0:
+        return None
+    return value * factors.get(_text(record.get(f"{key}-unit")).upper(), 1.0)
+
+
+# The outer size of the export carton in cm (length, width, height); empty unless all three are known.
+def _carton_size(record: dict[str, Any]) -> list[float]:
+    sides = [
+        _measure(record, key, {"MILLIMETER": 0.1, "CENTIMETER": 1.0, "METER": 100.0})
+        for key in ("exportLength", "exportWidth", "exportHeight")
+    ]
+    return [side for side in sides if side is not None] if all(side is not None for side in sides) else []
+
+
+# "2027-01-27", "20241220" or "2024-11-21T00:00:00Z" -> "2027-01-27"; "" if it is none of these.
+def _iso_date(value: Any) -> str:
+    text = _text(value)
+    if len(text) >= 10 and text[4] == "-" and text[7] == "-":
+        return text[:10]
+    if len(text) == 8 and text.isdigit():
+        return f"{text[:4]}-{text[4:6]}-{text[6:]}"
+    return ""
 
 
 # "18,5 x 9,5 x 4,5 cm" from length, width and height, or "Ø 7 cm" from the diameter, in cm with a decimal comma as bb writes sizes.
@@ -339,6 +494,10 @@ def _decimal(text: str) -> str:
 
 def _tiers_key(tiers: list[PriceTier]) -> tuple:
     return tuple((tier.from_quantity, tier.price) for tier in tiers)
+
+
+def _optional_number(value: Any) -> float | None:
+    return None if value in (None, "") else _number(value)
 
 
 def _number(value: Any) -> float:
