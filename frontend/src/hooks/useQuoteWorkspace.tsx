@@ -2,7 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { QuoteLanguages, ReplyLanguages } from "@/services/extraction";
 import type { Extraction, QuoteCalculation, QuoteLanguage, SalesAnswer } from "@/services/extraction";
 import { quoteDraftService } from "@/services/quote-draft";
-import type { AttachmentCategory, DraftPositionInput, DraftPositionUpdate, HandoverConfirmation, InstructionResult, QuoteDraft, QuoteDraftUpdate } from "@/services/quote-draft";
+import type {
+    AttachmentCategory,
+    DraftPositionInput,
+    DraftPositionUpdate,
+    HandoverConfirmation,
+    InstructionResult,
+    QuoteDraft,
+    QuoteDraftUpdate,
+    SampleShipping,
+} from "@/services/quote-draft";
 import { downloadFile } from "@/lib/download";
 
 // What runs in the background right now; the left column shows it in the AI steps.
@@ -51,7 +60,7 @@ export interface QuoteWorkspace {
     // The request for layout proposals to a graphic designer as an Outlook draft, with the logos attached.
     downloadGraphicRequest: (designer: string, standard: boolean) => Promise<void>;
     // The sample order to the sample store as an Outlook draft, filled with the quote's articles or as the empty template.
-    downloadSampleOrder: (filled: boolean) => Promise<void>;
+    downloadSampleOrder: (filled: boolean, shipping: SampleShipping, quantities: string[]) => Promise<void>;
     // Hands the quote over to enventa; true when the package was written.
     handOver: (confirm: HandoverConfirmation) => Promise<boolean>;
     // Loads the draft and its calculation again, e.g. after a page of a local extension changed a position.
@@ -277,12 +286,12 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
     );
 
     const downloadSampleOrder = useCallback(
-        async (filled: boolean) => {
+        async (filled: boolean, shipping: SampleShipping, quantities: string[]) => {
             if (extraction === null) {
                 return;
             }
             await runTask(WorkspaceTasks.PREPARING_MAIL, async () => {
-                const file = await quoteDraftService.getSampleOrderEml(extraction.id, filled);
+                const file = await quoteDraftService.getSampleOrderEml(extraction.id, filled, shipping, quantities);
                 downloadFile(file.blob, file.fileName);
             });
         },

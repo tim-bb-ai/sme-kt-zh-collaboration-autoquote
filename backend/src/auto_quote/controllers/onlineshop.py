@@ -229,14 +229,20 @@ class OnlineshopController:
     def find_article(self, product_reference: str) -> ShopArticle | None:
         return self.get_index().articles.get(product_reference.strip())
 
+    # The shop article of an article or variant number.
+    def article_for(self, product_reference: str) -> ShopArticle | None:
+        reference = product_reference.strip()
+        article = self.find_article(reference)
+        if article is None and reference:
+            article = next((item for item in self.get_index().articles.values() if any(v.sku == reference for v in item.variants)), None)
+        return article
+
     # The article's page in the shop (Tim, 14.12.2026: every shop article has one). The export has no link field, but the shop builds
     # it from the German name and the number: «Tasse aus Keramik 300 ml» 140_00343 → /shop/tasse-aus-keramik-300-ml-140-00343, with
     # the variant of the colour (else the main variant) as ?variant=. Checked against the shop: a wrong name gives a 404.
     def product_link(self, product_reference: str, colour: str = "") -> str:
         reference = product_reference.strip()
-        article = self.find_article(reference)
-        if article is None:
-            article = next((item for item in self.get_index().articles.values() if any(v.sku == reference for v in item.variants)), None)
+        article = self.article_for(reference)
         if article is None or not article.name.strip():
             return ""
         wanted = colour.strip().casefold()

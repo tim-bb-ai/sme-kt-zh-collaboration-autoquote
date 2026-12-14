@@ -109,6 +109,9 @@ class ErpHeaderOptions(BaseModel):
     default_delivery_text_2: str = ""
     # Liefertext 1 by the shop's delivery time of the positions; set only in the local data/kopfdaten.json, without rules no pick.
     delivery_text_rules: list[DeliveryTextRule] = []
+    # A supplier who names only his production time (e.g. «Produktionszeit 1 Arbeitstag») says nothing of the way to the customer: such
+    # a time counts at least this many days (Tim, 14.12.2026); set only in the local data/kopfdaten.json.
+    production_time_min_days: int = 0
     # bb's rule (Tim, 01.12.2026): without terms of the customer, 30 days net.
     default_payment_terms: str = "30 Tage netto"
     # enventa's choices for the status of an offer and the delivery terms (Tim, 07.12.2026); by rule a new quote is «Erhalten» with
@@ -250,6 +253,8 @@ class DraftPosition(BaseModel):
     # mandatory lines, the position has no price.
     text_checked: bool = False
     price_checked: bool = False
+    # The calculation's points to check (LineCalculation.checks) the salesperson marked done.
+    checked_hints: list[str] = []
 
     @computed_field
     @property
@@ -444,6 +449,7 @@ class DraftPositionUpdate(BaseModel):
     margin_confirmed: bool | None = None
     text_checked: bool | None = None
     price_checked: bool | None = None
+    checked_hints: list[str] | None = None
 
 
 # Values the P-Konfig tries out for a position without saving it; None keeps the value of the position.

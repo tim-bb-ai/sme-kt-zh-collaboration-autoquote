@@ -6,8 +6,8 @@ import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
-import { quoteDraftService } from "@/services/quote-draft";
-import type { SampleRequest } from "@/services/quote-draft";
+import { quoteDraftService, SampleShippings } from "@/services/quote-draft";
+import type { SampleRequest, SampleShipping } from "@/services/quote-draft";
 
 interface Props {
     workspace: QuoteWorkspace;
@@ -16,13 +16,15 @@ interface Props {
 
 // «Muster bestellen» (Tim, 14.12.2026): the order to the sample store as an Outlook draft from the store's own template. When the
 // customer asks for samples, the table is filled with the quote's articles (supplier number, link, colour, VK, customer number,
-// collected); otherwise, or by choice, the empty template opens for the salesperson to fill in.
+// way of sending); otherwise, or by choice, the empty template opens for the salesperson to fill in.
 export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose }) => {
     const { t } = useTranslation();
     const extractionId = workspace.extraction?.id ?? null;
     const [request, setRequest] = useState<SampleRequest | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
     const [isFilled, setIsFilled] = useState(true);
+    const [shipping, setShipping] = useState<SampleShipping>("immediate");
+    const [quantities, setQuantities] = useState<string[]>([]);
 
     useEffect(() => {
         if (extractionId === null) {
@@ -33,12 +35,14 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
             .then((found) => {
                 setRequest(found);
                 setIsFilled(found.requested && found.rows.length > 0);
+                setShipping(found.shipping);
+                setQuantities(found.rows.map((row) => row.quantity));
             })
             .catch((error: unknown) => setLoadError(error instanceof Error ? error.message : String(error)));
     }, [extractionId]);
 
     const create = async () => {
-        await workspace.downloadSampleOrder(isFilled);
+        await workspace.downloadSampleOrder(isFilled, shipping, quantities);
         onClose();
     };
 
@@ -88,11 +92,34 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
                             </button>
                         </div>
                         {isFilled && rows.length > 0 && (
+                            <div className="flex flex-col gap-2">
+                                <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("offer.samples.shipping")}</div>
+                                <div className="grid gap-2 sm:grid-cols-3" role="radiogroup">
+                                    {SampleShippings.map((option) => (
+                                        <button
+                                            key={option}
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={shipping === option}
+                                            onClick={() => setShipping(option)}
+                                            className={choiceClassName(shipping === option)}
+                                        >
+                                            {t(`offer.samples.shippings.${option}`)}
+                                            <div className={hintClassName(shipping === option)}>{t(`offer.samples.shippingHints.${option}`)}</div>
+                                        </button>
+                                    ))}
+                                </div>
+                                {request.shipping_reason !== "" && (
+                                    <div className="text-xs text-muted-foreground">{t("offer.samples.urgent", { reason: request.shipping_reason })}</div>
+                                )}
+                            </div>
+                        )}
+                        {isFilled && rows.length > 0 && (
                             <div className="overflow-x-auto rounded-md border border-border">
                                 <table className="w-full text-xs">
                                     <thead className="bg-muted text-left">
                                         <tr>
-                                            {(["supplier", "link", "colour", "staff", "reference", "collector"] as const).map((key) => (
+                                            {(["supplier", "quantity", "link", "colour", "staff", "reference"] as const).map((key) => (
                                                 <th key={key} className="px-2 py-1.5 font-semibold">
                                                     {t(`offer.samples.columns.${key}`)}
                                                 </th>
@@ -103,11 +130,20 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
                                         {rows.map((row, index) => (
                                             <tr key={`${row.link}-${index}`} className="border-t border-border align-top">
                                                 <td className="px-2 py-1.5">{row.supplier || "–"}</td>
+                                                <td className="px-2 py-1">
+                                                    <input
+                                                        type="text"
+                                                        inputMode="numeric"
+                                                        aria-label={t("offer.samples.columns.quantity")}
+                                                        value={quantities[index] ?? ""}
+                                                        onChange={(event) => setQuantities((current) => current.map((value, at) => (at === index ? event.target.value : value)))}
+                                                        className="w-14 rounded border border-input px-1.5 py-0.5 text-xs"
+                                                    />
+                                                </td>
                                                 <td className="px-2 py-1.5 break-all">{row.link || t("offer.samples.noLink")}</td>
                                                 <td className="px-2 py-1.5">{row.colour}</td>
                                                 <td className="px-2 py-1.5">{row.staff || "–"}</td>
                                                 <td className="px-2 py-1.5">{row.reference || "–"}</td>
-                                                <td className="px-2 py-1.5">{row.collector}</td>
                                             </tr>
                                         ))}
                                     </tbody>

@@ -37,7 +37,11 @@ export const offerEn = {
         empty: "Empty template",
         emptyHint: "Opens the template to fill in yourself",
         noLink: "no link, please add",
-        columns: { supplier: "Supp. no.", link: "Link", colour: "Colour", staff: "Staff", reference: "Cust. no./Quote", collector: "Collected" },
+        columns: { supplier: "Supp. no.", quantity: "Qty", link: "Link", colour: "Colour", staff: "Staff", reference: "Cust. no./Quote" },
+        shipping: "Sending",
+        shippings: { collector: "Collected", immediate: "At once", express: "Express" },
+        shippingHints: { collector: "We have time for the sample", immediate: "Default", express: "The customer needs it urgently" },
+        urgent: "Express suggested: {{reason}}.",
         create: "Prepare mail",
     },
     graphic: {
@@ -132,6 +136,7 @@ export const offerEn = {
     review: {
         label: "To check",
         allDone: "Everything checked.",
+        hintTitle: "Item {{number}} «{{title}}»:",
         withoutPriceTitle: "No price:",
         withoutPrice: "«{{description}}» prints at 0 until a price is set.",
         marginTitle: "CM 0 or below:",
@@ -496,7 +501,11 @@ export const offerDe: typeof offerEn = {
         empty: "Leere Vorlage",
         emptyHint: "Öffnet die Vorlage zum selbst Ausfüllen",
         noLink: "kein Link, bitte ergänzen",
-        columns: { supplier: "Lief.Nr.", link: "Link", colour: "Farbe", staff: "Mitarbeiter", reference: "Kd.Nr./Offerte", collector: "Sammler" },
+        columns: { supplier: "Lief.Nr.", quantity: "Menge", link: "Link", colour: "Farbe", staff: "Mitarbeiter", reference: "Kd.Nr./Offerte" },
+        shipping: "Versand",
+        shippings: { collector: "Sammler", immediate: "Sofort", express: "Express" },
+        shippingHints: { collector: "Wir haben Zeit für das Muster", immediate: "Standard", express: "Kunde braucht es dringend" },
+        urgent: "Express vorgeschlagen: {{reason}}.",
         create: "Mail vorbereiten",
     },
     graphic: {
@@ -591,6 +600,7 @@ export const offerDe: typeof offerEn = {
     review: {
         label: "Zu prüfen",
         allDone: "Alles geprüft.",
+        hintTitle: "Pos. {{number}} «{{title}}»:",
         withoutPriceTitle: "Ohne Preis:",
         withoutPrice: "«{{description}}» steht mit 0 in der Offerte, bis ein Preis gesetzt ist.",
         marginTitle: "DB 0 oder minus:",

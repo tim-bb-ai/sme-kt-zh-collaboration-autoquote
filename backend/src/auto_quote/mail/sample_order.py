@@ -80,11 +80,12 @@ def _fill_html(text: str, rows: list[SampleRow]) -> str:
     raise SampleOrderTemplateError("Die Mustervorlage hat keine Tabelle mit einer leeren Zeile für die Muster.")
 
 
+# Each value goes into its own column's empty cell; an empty value leaves that cell empty (filling by position, so a value never slips
+# into an earlier empty column).
 def _filled_row(empty: str, row: SampleRow) -> str:
-    result = empty
-    for value in row.cells():
-        result = result.replace(EMPTY_CELL, _cell(value), 1)
-    return result
+    parts = empty.split(EMPTY_CELL)
+    values = row.cells()
+    return parts[0] + "".join(_cell(value) + part for value, part in zip(values, parts[1:], strict=True))
 
 
 def _cell(value: str) -> str:

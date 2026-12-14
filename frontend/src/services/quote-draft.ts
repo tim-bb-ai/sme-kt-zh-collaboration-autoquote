@@ -36,9 +36,15 @@ export interface SampleRow {
     express: string;
 }
 
+// How the sample store sends: collected with other samples, at once, or by express.
+export const SampleShippings = ["collector", "immediate", "express"] as const;
+export type SampleShipping = (typeof SampleShippings)[number];
+
 export interface SampleRequest {
     requested: boolean;
     reason: string;
+    shipping: SampleShipping;
+    shipping_reason: string;
     rows: SampleRow[];
     template_found: boolean;
 }
@@ -312,6 +318,7 @@ export interface DraftPosition {
     // Marked done under «Zu prüfen»: the article text lacks mandatory lines, the position has no price.
     text_checked: boolean;
     price_checked: boolean;
+    checked_hints: string[];
 }
 
 // The header fields of the enventa offer (Kopfdaten): Liefertext 1 and 2, Zahlung, VK (Vertreter), ABW (Zuständig), Status and Lieferung.
@@ -463,6 +470,7 @@ export interface DraftPositionUpdate {
     margin_confirmed?: boolean;
     text_checked?: boolean;
     price_checked?: boolean;
+    checked_hints?: string[];
 }
 
 // «Anweisung an das Tool»: what the instruction did. The draft is saved already; changes lists what changed, rejected what the tool does
@@ -537,8 +545,9 @@ class QuoteDraftService extends ApiClient {
     }
 
     // The sample order to the sample store as an Outlook draft: filled with the quote's articles, or the empty template.
-    getSampleOrderEml(extractionId: string, filled: boolean): Promise<DownloadedFile> {
-        const params = new URLSearchParams({ filled: String(filled) });
+    getSampleOrderEml(extractionId: string, filled: boolean, shipping: SampleShipping, quantities: string[]): Promise<DownloadedFile> {
+        const params = new URLSearchParams({ filled: String(filled), shipping });
+        quantities.forEach((quantity) => params.append("quantities", quantity));
         return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/sample-order.eml?${params.toString()}`);
     }
 

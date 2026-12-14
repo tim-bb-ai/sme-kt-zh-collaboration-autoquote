@@ -69,6 +69,19 @@ const hasArticleText = (position: DraftPosition): boolean => {
 
 // Article positions whose text lacks one of the mandatory lines, with the labels missing. A following position of the same article
 // prints «wie oben» and is reported with the first one only.
+// The calculation's points to check per position (from the local extensions), with whether they are done.
+export const positionHints = (
+    draft: QuoteDraft,
+    calculation: Parameters<typeof positionsWithoutMargin>[1],
+): { position: DraftPosition; number: number; hint: string; isDone: boolean }[] =>
+    draft.positions.flatMap((position, index) => {
+        const line = calculation?.lines[index];
+        if (line === undefined || line.product_reference !== position.product_reference) {
+            return [];
+        }
+        return line.checks.map((hint) => ({ position, number: index + 1, hint, isDone: position.checked_hints.includes(hint) }));
+    });
+
 // Positions that stand with 0 in the quote until a price is set.
 export const positionsWithoutPrice = (draft: QuoteDraft): DraftPosition[] => draft.positions.filter((position) => draft.positions_without_price.includes(position.id));
 
@@ -77,7 +90,8 @@ export const openReviewCount = (draft: QuoteDraft, calculation: Parameters<typeo
     openReviewItems(draft.review_items).length +
     positionsWithoutPrice(draft).filter((position) => !position.price_checked).length +
     positionsWithoutMargin(draft, calculation).filter(({ position }) => !position.margin_confirmed).length +
-    positionsWithMissingLines(draft).filter(({ position }) => !position.text_checked).length;
+    positionsWithMissingLines(draft).filter(({ position }) => !position.text_checked).length +
+    positionHints(draft, calculation).filter(({ isDone }) => !isDone).length;
 
 export const positionsWithMissingLines = (draft: QuoteDraft): { position: DraftPosition; number: number; missing: MandatoryLabel[] }[] => {
     const seen = new Set<string>();
@@ -121,8 +135,15 @@ export const ReviewPanel: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ 
     const incomplete = positionsWithMissingLines(draft);
     const missingLines = incomplete.filter(({ position }) => !position.text_checked);
     const textDone = incomplete.filter(({ position }) => position.text_checked);
-    const openCount = open.length + withoutPrice.length + marginOpen.length + missingLines.length;
-    const doneCount = done.length + marginDone.length + priceDone.length + textDone.length;
+    const hints = positionHints(draft, calculation);
+    const hintsOpen = hints.filter(({ isDone }) => !isDone);
+    const hintsDone = hints.filter(({ isDone }) => isDone);
+    const setHintDone = (position: DraftPosition, hint: string, isDone: boolean) =>
+        void workspace.updatePosition(position.id, {
+            checked_hints: isDone ? [...position.checked_hints.filter((text) => text !== hint), hint] : position.checked_hints.filter((text) => text !== hint),
+        });
+    const openCount = open.length + withoutPrice.length + marginOpen.length + missingLines.length + hintsOpen.length;
+    const doneCount = done.length + marginDone.length + priceDone.length + textDone.length + hintsDone.length;
     const doneButton = (onClick: () => void) => (
         <button type="button" disabled={isSaving} onClick={onClick} className="cursor-pointer self-start text-xs underline underline-offset-2 hover:text-ink disabled:cursor-wait">
             {t("offer.review.markDone")}
@@ -184,6 +205,14 @@ export const ReviewPanel: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ 
                     {doneButton(() => void workspace.updatePosition(position.id, { text_checked: true }))}
                 </div>
             ))}
+            {hintsOpen.map(({ position, number, hint }) => (
+                <div key={`${position.id}-${hint}`} className="flex flex-col gap-1.5 text-sm">
+                    <p>
+                        <strong>{t("offer.review.hintTitle", { number, title: titleOf(position) })}</strong> {hint}
+                    </p>
+                    {doneButton(() => setHintDone(position, hint, true))}
+                </div>
+            ))}
             {open.map((item) => (
                 <ReviewEntry key={item.id} item={item} workspace={workspace} disabled={isSaving} />
             ))}
@@ -198,6 +227,12 @@ export const ReviewPanel: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ 
                                 `text-${position.id}`,
                                 t("offer.review.missingLinesDone", { number, title: titleOf(position), lines: missing.map((label) => `«${label}:»`).join(", ") }),
                                 () => void workspace.updatePosition(position.id, { text_checked: false }),
+                            ),
+                        )}
+                    {showDone &&
+                        hintsDone.map(({ position, number, hint }) =>
+                            doneEntry(`hint-${position.id}-${hint}`, `${t("offer.review.hintTitle", { number, title: titleOf(position) })} ${hint}`, () =>
+                                setHintDone(position, hint, false),
                             ),
                         )}
                     {showDone &&

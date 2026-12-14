@@ -190,6 +190,8 @@ export interface LineCalculation {
     quoted_margin_percent: number | null;
     // The Memo field of the P-Konfig, filled live by the local extensions (e.g. the CO2 of the calculation).
     memo: string;
+    // Points to check for this calculation (local extensions), shown under «Zu prüfen» until marked done.
+    checks: string[];
 }
 
 export interface QuoteCalculation {

@@ -3,6 +3,7 @@ import json
 import mimetypes
 import re
 from datetime import date
+from enum import StrEnum
 from pathlib import Path
 
 from loguru import logger
@@ -74,7 +75,28 @@ SAMPLE_LINK = re.compile(r"https?://[^\s<>\"']+")
 SAMPLE_SOURCES = (PositionSource.SHOP, PositionSource.CATALOGUE, PositionSource.URL, PositionSource.SUPPLIER_OFFER)
 # Without a colour of the position the store sends any colour (as the template's example has it).
 SAMPLE_ANY_COLOUR = "Egal"
-SAMPLE_COLLECTOR_MARK = "x"
+SAMPLE_MARK = "x"
+# One sample of each article unless the customer names a number (Tim, 14.12.2026: «pro zeile 1 per default»).
+SAMPLE_DEFAULT_QUANTITY = "1"
+# «je 2 Muster», «3 Musterexemplare», «2 Stück als Muster», «2 samples».
+SAMPLE_QUANTITY = re.compile(
+    r"\b(\d{1,3})\s*(?:stk\.?|stück|exemplare?|x)?\s*(?:als\s+)?(?:muster|musterexemplare?|samples?|échantillons?|campion[ei])\b",
+    re.IGNORECASE,
+)
+# The customer needs the samples quickly: express; otherwise at once (Tim, 14.12.2026: «per default sofort und wenn der kunde es
+# dringend braucht express»). Collected («Sammler») is the salesperson's choice when there is time.
+SAMPLE_URGENT_WORDS = re.compile(
+    r"\b(dringend\w*|eilig\w*|asap|so schnell wie möglich|schnellstmöglich|express|bis morgen|urgent\w*|au plus vite|urgente)\b",
+    re.IGNORECASE,
+)
+
+
+class SampleShipping(StrEnum):
+    COLLECTOR = "collector"
+    IMMEDIATE = "immediate"
+    EXPRESS = "express"
+
+
 GRAPHICS_FILE = "grafik.json"
 GRAPHIC_REQUEST_STANDARD = (
     "Standardanfrage: bitte je Artikel einen Layoutvorschlag mit dem Logo aus dem Anhang, in der üblichen Platzierung und Grösse "
@@ -328,21 +350,34 @@ class MailRequestController:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         texts = [f"{mail.subject}\n{mail.body}" for mail in extraction.mails if not self._is_own(mail.sender_email)]
         found = next((match.group(0) for text in texts if (match := SAMPLE_WORDS.search(text))), "")
+        urgent = next((match.group(0) for text in texts if (match := SAMPLE_URGENT_WORDS.search(text))), "")
         return SampleRequest(
             requested=bool(found),
             reason=f"«{found}» in der Kundenmail" if found else "",
+            shipping=SampleShipping.EXPRESS if urgent else SampleShipping.IMMEDIATE,
+            shipping_reason=f"«{urgent}» in der Kundenmail" if urgent else "",
             rows=self._sample_rows(extraction),
             template_found=self.sample_order_template is not None and self.sample_order_template.is_file(),
         )
 
     # The sample order to the sample store as an Outlook draft: filled with the articles of the quote, or the empty template for the
     # salesperson to fill in.
-    async def build_sample_order_eml(self, extraction_id: str, filled: bool) -> tuple[str, bytes]:
+    # The way of sending is marked with «x» in its column; quantities replace the rows' numbers in their order (the salesperson's input).
+    async def build_sample_order_eml(
+        self,
+        extraction_id: str,
+        filled: bool,
+        shipping: SampleShipping = SampleShipping.IMMEDIATE,
+        quantities: list[str] | None = None,
+    ) -> tuple[str, bytes]:
         if self.sample_order_template is None or not self.sample_order_template.is_file():
             raise NotFoundError("Sample order template", "musterbestellung.eml")
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         draft = extraction.draft
-        rows = self._sample_rows(extraction) if filled else []
+        rows = [_shipped(row, shipping) for row in self._sample_rows(extraction)] if filled else []
+        for index, quantity in enumerate((quantities or [])[: len(rows)]):
+            if quantity.strip():
+                rows[index] = rows[index].model_copy(update={"quantity": quantity.strip()})
         company = ((draft.customer.company or draft.customer_name) if draft is not None else "").strip()
         number = draft.number if draft is not None else ""
         subject = "Musterbestellung " + " · ".join(part for part in (company, f"Offerte {number}" if number else "") if part)
@@ -357,16 +392,20 @@ class MailRequestController:
         if draft is None:
             return []
         links = [link.rstrip(".,;)>") for mail in extraction.mails for link in SAMPLE_LINK.findall(mail.body)]
-        staff = self._staff_code(draft.header.sales_rep) or self._staff_of_mails(extraction)
+        # The salesperson of the quote's header, as the customer master has it: the sample order and the quote always name the same
+        # person (Tim, 14.12.2026): the staff code when the staff list knows the name, else the header's text as it stands.
+        staff = self._staff_code(draft.header.sales_rep) or draft.header.sales_rep.strip()
         reference = draft.customer.number or draft.number
+        texts = [mail.body for mail in extraction.mails if not self._is_own(mail.sender_email)]
+        quantity = next((match.group(1) for text in texts if (match := SAMPLE_QUANTITY.search(text))), SAMPLE_DEFAULT_QUANTITY)
         return [
             SampleRow(
                 supplier=self._sample_supplier(position),
+                quantity=quantity,
                 link=self._sample_link(position, links),
                 colour=position.color or SAMPLE_ANY_COLOUR,
                 staff=staff,
                 reference=reference,
-                collector=SAMPLE_COLLECTOR_MARK,
             )
             for position in draft.positions
             if position.type == QuoteLineType.PRODUCT
@@ -406,16 +445,6 @@ class MailRequestController:
         return next(
             (member.code for member in self.staff_directory.members() if wanted in (member.name.casefold(), member.code.casefold())), ""
         )
-
-    # Without a VK in the header: the colleague who forwarded the request or to whom the customer wrote (a personal address of the staff
-    # list, not a shared one such as info@).
-    def _staff_of_mails(self, extraction: Extraction) -> str:
-        if self.staff_directory is None:
-            return ""
-        by_email = {member.email.casefold(): member.code for member in self.staff_directory.members() if member.email}
-        addresses = [mail.sender_email for mail in extraction.mails if self._is_own(mail.sender_email)]
-        addresses += [address for mail in extraction.mails for address in mail.recipients]
-        return next((by_email[found] for address in addresses if (found := _address(address)) in by_email), "")
 
     async def _receive(self, file_name: str, data: bytes) -> ReceivedMail:
         try:
@@ -628,11 +657,13 @@ class SampleRequest(BaseModel):
     requested: bool
     # Why the tool thinks the customer asks for samples, e.g. «Muster» in the customer mail.
     reason: str = ""
+    # The way of sending the tool suggests, and why (e.g. «dringend» in the customer mail).
+    shipping: SampleShipping = SampleShipping.IMMEDIATE
+    shipping_reason: str = ""
     rows: list[SampleRow] = []
     template_found: bool = False
 
 
-# The bare address of «Name <name@firm.ch>» or «name@firm.ch», lower case.
-def _address(text: str) -> str:
-    found = re.search(r"[\w.+-]+@[\w.-]+", text)
-    return found.group(0).casefold() if found else ""
+def _shipped(row: SampleRow, shipping: SampleShipping) -> SampleRow:
+    column = {SampleShipping.COLLECTOR: "collector", SampleShipping.IMMEDIATE: "immediate", SampleShipping.EXPRESS: "express"}[shipping]
+    return row.model_copy(update={column: SAMPLE_MARK})

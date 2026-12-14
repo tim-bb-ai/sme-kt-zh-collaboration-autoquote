@@ -2,6 +2,7 @@ import json
 import math
 import re
 from collections.abc import Awaitable, Callable
+from datetime import date
 from pathlib import Path
 
 from loguru import logger
@@ -65,6 +66,14 @@ from auto_quote.utils.offer_text import FINISHING_LABEL, TEXTILE_SIZE_LABEL, cap
 
 # The shop counts its delivery days on the calendar (it skips holidays, not weekends), so a week has 7 of them.
 DAYS_PER_WEEK = 7
+WORKING_DAYS_PER_WEEK = 5
+PRODUCTION_WORD = "produktion"
+DATE_PATTERN = re.compile(r"\b(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{4})\b")
+CALENDAR_WEEK_PATTERN = re.compile(r"\bKW\s*(\d{1,2})\b", re.IGNORECASE)
+SPAN_PATTERN = re.compile(
+    r"(\d{1,3})\s*(?:(?:-|–|bis)\s*(\d{1,3}))?\s*(arbeitstage?n?|werktage?n?|working days?|business days?|tage?n?|days?|wochen|woche|weeks?)\b",
+    re.IGNORECASE,
+)
 NOTE_SHOP = "Onlineshop"
 NOTE_PRICE_LIST = "Preisliste"
 NOTE_CATALOGUE = "Katalog"
@@ -297,24 +306,46 @@ class QuoteDraftController:
     # the note gives the reason either way.
     def _with_delivery_suggestion(self, draft: QuoteDraft, options: ErpHeaderOptions) -> DraftHeader:
         header = draft.header
-        if self.onlineshop_controller is None or not options.delivery_text_rules:
+        if not options.delivery_text_rules:
             return header
-        longest: tuple[ShopDeliveryTime, DraftPosition] | None = None
+        # (days, reason) of every article; None where its delivery time is not known.
+        times: list[tuple[DraftPosition, tuple[int, str] | None]] = []
         for position in draft.positions:
-            if position.source != PositionSource.SHOP or not position.product_reference:
+            if position.type != QuoteLineType.PRODUCT or position.closing or position.ancillary_for:
                 continue
-            time = self.onlineshop_controller.delivery_time(
-                position.product_reference, position.quantity, position.finishing, position.finishing_sides
-            )
-            if time is not None and (longest is None or time.days > longest[0].days):
-                longest = (time, position)
-        if longest is None:
+            if position.source == PositionSource.SHOP and position.product_reference:
+                if self.onlineshop_controller is None:
+                    continue
+                time = self.onlineshop_controller.delivery_time(
+                    position.product_reference, position.quantity, position.finishing, position.finishing_sides
+                )
+                times.append((position, (time.days, _shop_reason(time, position)) if time is not None else None))
+            else:
+                # A supplier's own delivery time (offer, URL) where it gives one (Tim, 14.12.2026: «wenn man es sieht direkt diese
+                # nehmen wenn nicht bitte leerlassen und hinweisen»).
+                given = position.supplier_article.delivery_time.strip() if position.supplier_article is not None else ""
+                days = supplier_delivery_days(given, date.today())
+                reason = _supplier_reason(given, position)
+                if days is not None and PRODUCTION_WORD in given.casefold() and days < options.production_time_min_days:
+                    days = options.production_time_min_days
+                    reason += ", nur Produktionszeit"
+                times.append((position, (days, reason) if days is not None else None))
+        if not times:
             return header.model_copy(update={"delivery_text_note": ""})
-        time, position = longest
-        rule = next((rule for rule in options.delivery_text_rules if time.days <= rule.max_days), None)
-        if rule is None:
-            rule = options.delivery_text_rules[-1]
-        note = _delivery_note(time, position, rule.text)
+        unknown = [position for position, time in times if time is None]
+        if unknown:
+            names = ", ".join(_position_name(position) for position in unknown)
+            note = f"Lieferzeit unbekannt bei {names}: Liefertext 1 bitte selbst wählen."
+            if header.delivery_text_auto:
+                return header.model_copy(update={"delivery_text_1": "", "delivery_text_auto": False, "delivery_text_note": note})
+            return header.model_copy(update={"delivery_text_note": note})
+        days, reason = max((time for _, time in times if time is not None), key=lambda time: time[0])
+        rule = next((rule for rule in options.delivery_text_rules if days <= rule.max_days), options.delivery_text_rules[-1])
+        weeks = math.ceil(days / DAYS_PER_WEEK)
+        duration = (
+            "" if reason.endswith(", nur Produktionszeit") else f" = {_days(days)} (ca. {weeks} {'Woche' if weeks == 1 else 'Wochen'})"
+        )
+        note = f"{reason}{duration} → «{rule.text}»"
         if header.delivery_text_1 and not header.delivery_text_auto:
             return header.model_copy(update={"delivery_text_note": note})
         return header.model_copy(update={"delivery_text_1": rule.text, "delivery_text_auto": True, "delivery_text_note": note})
@@ -1493,17 +1524,51 @@ def _customer_from_quote(quote: Quote) -> DraftCustomer:
 
 # Why Liefertext 1 is what the tool picked, in the shop's terms, e.g. «Gemäss Shop (<article>, 250 Stk.): Lieferfrist 20 Tage +
 # Transport 3 Tage + Druck 5 Tage = 28 Tage (ca. 4 Wochen) → «…»».
-def _delivery_note(time: ShopDeliveryTime, position: DraftPosition, text: str) -> str:
+def _shop_reason(time: ShopDeliveryTime, position: DraftPosition) -> str:
     parts = [f"{'Shop-Standard' if time.default else 'Lieferfrist'} {_days(time.article_days)}"]
     if time.transport_days:
         parts.append(f"Transport {_days(time.transport_days)}")
     if time.print_days:
         parts.append(f"Druck {_days(time.print_days)}")
-    weeks = math.ceil(time.days / DAYS_PER_WEEK)
-    return (
-        f"Gemäss Shop ({position.product_reference}, {position.quantity:g} Stk.): {' + '.join(parts)} = {_days(time.days)} "
-        f"(ca. {weeks} {'Woche' if weeks == 1 else 'Wochen'}) → «{text}»"
-    )
+    return f"Gemäss Shop ({position.product_reference}, {position.quantity:g} Stk.): {' + '.join(parts)}"
+
+
+def _supplier_reason(given: str, position: DraftPosition) -> str:
+    return f"Gemäss Lieferant ({_position_name(position)}, {position.quantity:g} Stk.): «{given}»"
+
+
+def _position_name(position: DraftPosition) -> str:
+    title = position.description.strip().splitlines()[0] if position.description.strip() else ""
+    return position.product_reference or title or "Position ohne Nummer"
+
+
+# The supplier's delivery time as calendar days from today: the last future date it names (dispatch or delivery, «09-12-2026», «9.12.2026»,
+# «KW 12»), else the longest number of working days («10-12 Arbeitstage», five to a week), calendar days or weeks; None when it says
+# none of these.
+def supplier_delivery_days(text: str, today: date) -> int | None:
+    found: list[int] = []
+    for day, month, year in DATE_PATTERN.findall(text):
+        try:
+            found.append((date(int(year), int(month), int(day)) - today).days)
+        except ValueError:
+            continue
+    for week in CALENDAR_WEEK_PATTERN.findall(text):
+        year = today.year if int(week) >= today.isocalendar().week else today.year + 1
+        found.append((date.fromisocalendar(year, int(week), 5) - today).days)
+    # A date already past (an older offer) says nothing about today's order: then the durations count.
+    found = [days for days in found if days > 0]
+    if found:
+        return max(found)
+    for low, high, unit in SPAN_PATTERN.findall(text):
+        number = int(high or low)
+        word = unit.casefold()
+        if word.startswith(("woche", "week")):
+            found.append(number * DAYS_PER_WEEK)
+        elif word.startswith(("arbeitstag", "werktag", "working", "business")):
+            found.append(math.ceil(number * DAYS_PER_WEEK / WORKING_DAYS_PER_WEEK))
+        else:
+            found.append(number)
+    return max(found) if found else None
 
 
 def _days(days: int) -> str:

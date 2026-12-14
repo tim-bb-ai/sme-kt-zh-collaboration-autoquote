@@ -54,6 +54,10 @@ class LocalExtension:
     def memo(self, context: PositionContext, rows: list[CalculatedComponent]) -> str:
         return ""
 
+    # Points the salesperson should check for this calculation, shown under «Zu prüfen» (e.g. a cheaper transport than the chosen one).
+    def checks(self, context: PositionContext, rows: list[CalculatedComponent]) -> list[str]:
+        return []
+
     # True: the price of the position is the calculated price of its P-Konfig, as with rows the salesperson changed.
     def follows_rows(self, context: PositionContext) -> bool:
         return False
@@ -95,6 +99,9 @@ class Extensions:
     def memo(self, context: PositionContext, rows: list[CalculatedComponent]) -> str:
         texts = [_safe(lambda item=item: item.memo(context, rows), "") for item in self.items]
         return "\n".join(text.strip() for text in texts if text and text.strip())
+
+    def checks(self, context: PositionContext, rows: list[CalculatedComponent]) -> list[str]:
+        return [text for item in self.items for text in _safe(lambda item=item: item.checks(context, rows), []) if text.strip()]
 
     def follows_rows(self, context: PositionContext) -> bool:
         return any(_safe(lambda item=item: item.follows_rows(context), False) for item in self.items)

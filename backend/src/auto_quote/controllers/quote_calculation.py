@@ -60,6 +60,8 @@ MARGIN_CAP_SOURCES = (PositionSource.URL, PositionSource.SUPPLIER_OFFER)
 # Newly entered articles get an Importquote of their own (the shop's articles have theirs from the PIM).
 IMPORT_QUOTA_SOURCES = (PositionSource.CATALOGUE, PositionSource.URL, PositionSource.SUPPLIER_OFFER)
 IMPORT_QUOTA_LABEL = "IQ"
+# Between the note of purchasing and the lines of the extensions in the Memo field: two empty lines.
+MEMO_SEPARATOR = "\n\n\n"
 MARGIN_CAP_NOTE = "Margen-Obergrenze: LF {before:g} auf {after:g}"
 MARGIN_STEP_NOTE = " (Stufe bis CHF {up_to:g}: {percentage:g} %)"
 # The lowered LF has two decimals as in enventa (Tim, 09.12.2026), cut down so the margin never goes above the limit.
@@ -176,8 +178,29 @@ class QuoteCalculationController:
         if not closing and any(row.key == OWN_ROW_KEY and not row.edited for row in rows):
             cost_complete = False
         calculation = line_calculation(line, rows, note, cost_complete)
-        memo = self.extensions.memo(context, calculation.components) if not closing else ""
-        return calculation.model_copy(update={"memo": memo}) if memo else calculation
+        memo = self._memo(line, context, calculation.components) if not closing else ""
+        checks = self.extensions.checks(context, calculation.components) if not closing else []
+        return calculation.model_copy(update={"memo": memo, "checks": checks}) if memo or checks else calculation
+
+    # The Memo field of the P-Konfig (Tim, 14.12.2026): purchasing's P-Konfig note of the article (a shop article's from the export,
+    # any other article's from the supplier list), two empty lines, then what the local extensions add (e.g. the CO2 of the calculation).
+    def _memo(self, line: QuoteLine, context: PositionContext, rows: list[CalculatedComponent]) -> str:
+        parts = [self._purchasing_note(line, context.position, rows), self.extensions.memo(context, rows).strip()]
+        return MEMO_SEPARATOR.join(part for part in parts if part)
+
+    def _purchasing_note(self, line: QuoteLine, position: DraftPosition | None, rows: list[CalculatedComponent]) -> str:
+        if position is None or position.source == PositionSource.SHOP:
+            article = (
+                self.onlineshop_controller.article_for(line.product_reference or "") if self.onlineshop_controller is not None else None
+            )
+            return article.supplier_note.strip() if article is not None else ""
+        directory = self.supplier_article_controller.supplier_directory if self.supplier_article_controller is not None else None
+        if directory is None:
+            return ""
+        number = position.supplier_article.supplier_number.strip() if position.supplier_article is not None else ""
+        number = number or next((row.supplier.strip() for row in rows if row.group == ComponentGroup.ARTICLE and row.supplier.strip()), "")
+        supplier = directory.find(number) if number else None
+        return supplier.memo.strip() if supplier is not None else ""
 
     # Margen-Obergrenze (Tim, 08.12.2026): a new article whose calculated margin is above the limit set in the admin is sold at the
     # limit. The factor LF of its rows goes down by the same share, so the P-Konfig itself gives the price; rows with an LF of 1 or
