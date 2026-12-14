@@ -119,7 +119,9 @@ class UsageTracker:
         def since(start: date) -> UsageTotals:
             return self._totals((entry for entry in entries if _local_date(entry) >= start), prices, rate)
 
-        starts = _bucket_starts(period, today)
+        # The history starts with the first counted day (Tim, 14.12.2026): no empty periods from before the tracking.
+        first_day = min((_local_date(entry) for entry in entries), default=today)
+        starts = _bucket_starts(period, today, first_day)
         grouped: dict[date, list[UsageEntry]] = {start: [] for start in starts}
         for entry in entries:
             start = _period_start(period, _local_date(entry))
@@ -207,9 +209,10 @@ def _period_start(period: UsagePeriod, day: date) -> date:
     return day
 
 
-def _bucket_starts(period: UsagePeriod, today: date) -> list[date]:
+def _bucket_starts(period: UsagePeriod, today: date, first_day: date) -> list[date]:
     starts = [_period_start(period, today)]
-    while len(starts) < BUCKET_COUNTS[period]:
+    first_start = _period_start(period, first_day)
+    while len(starts) < BUCKET_COUNTS[period] and starts[-1] > first_start:
         previous = starts[-1] - timedelta(days=1)
         starts.append(_period_start(period, previous))
     return starts

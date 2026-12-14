@@ -67,7 +67,7 @@ class UsageOverview(BaseModel):
     today: UsageTotals
     this_week: UsageTotals
     this_month: UsageTotals
-    # Newest first; periods without calls are included so gaps are visible.
+    # Newest first, from the first counted day on; periods without calls in between are included so gaps are visible.
     buckets: list[UsageBucket]
     by_model: list[UsageModelTotals]
     usd_rate: float | None = None
