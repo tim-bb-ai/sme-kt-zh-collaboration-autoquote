@@ -12,6 +12,9 @@ from auto_quote.controllers.onlineshop import (
     FINISHING_SEPARATOR,
     FINISHING_TEXT_PREFIX,
     OnlineshopController,
+    picture_variant_numbers,
+    variant_attributes,
+    variant_colour_text,
     without_link_variants,
 )
 from auto_quote.controllers.quote import QuoteController
@@ -365,6 +368,7 @@ class QuoteDraftController:
                 for key, value in {
                     "number": found.number,
                     "company": found.company,
+                    "company_2": found.company_2,
                     "street": found.street,
                     "postal_city": found.postal_city,
                     "email": draft.customer.email or found.email,
@@ -1063,7 +1067,9 @@ class QuoteDraftController:
                     line,
                     _first(values, SIZE_FIELD_KEYS),
                     _first(values, COLOUR_FIELD_KEYS),
-                    without_link_variants(_first(values, ARTICLE_NUMBER_FIELD_KEYS), [mail.body for mail in extraction.mails]),
+                    without_link_variants(_first(values, ARTICLE_NUMBER_FIELD_KEYS), [mail.body for mail in extraction.mails])
+                    + " "
+                    + picture_variant_numbers([attachment.file_name for mail in extraction.mails for attachment in mail.attachments]),
                 )
                 for line in quote.lines
                 if line not in empty
@@ -1088,8 +1094,13 @@ class QuoteDraftController:
         # comes first; its colour may have another name in the request.
         shop = self.onlineshop_controller
         is_shop = product is not None and shop is not None and shop.find_article(product.product_reference) is not None
+        numbered = (
+            shop.numbered_variant(product.product_reference, f"{article_number} {line.details}")
+            if is_shop and product is not None and shop is not None
+            else None
+        )
         chosen = (
-            shop.numbered_colour(product.product_reference, f"{article_number} {line.details}")
+            (numbered.colour if numbered is not None else "")
             or shop.named_colour(product.product_reference, line.colour)
             or shop.named_colour(product.product_reference, _without_finishing(line.details))
             or shop.named_colour(product.product_reference, colour)
@@ -1112,7 +1123,11 @@ class QuoteDraftController:
             source=self._source(product),
             type=line.type,
             product_reference=line.product_reference,
-            description=_with_colour(offer_text(line.description), chosen),
+            # A variant named by its number shows all its colours and what its order number says (e.g. the refill colour).
+            description=_with_colour(
+                offer_text(_with_attributes(line.description, variant_attributes(numbered) if numbered is not None else [])),
+                variant_colour_text(numbered) if numbered is not None and numbered.colour == chosen else chosen,
+            ),
             details=line.details,
             color=chosen,
             quantity=line.quantity,
@@ -1306,6 +1321,13 @@ def _with_finishing_text(details: str, finishing_text: str, replace: bool) -> st
 
 # The article text with only the chosen colour in its colour line ("Farben: Rot, Blau" -> "Farben: Blau"); without a colour the text
 # stays as it is.
+# Attribute lines added to an article text where it has none of that label yet; offer_text puts them in the guide's order.
+def _with_attributes(description: str, attributes: list[str]) -> str:
+    present = {line.split(":", 1)[0].strip().casefold() for line in description.splitlines() if ":" in line}
+    added = [line for line in attributes if line.split(":", 1)[0].strip().casefold() not in present]
+    return "\n".join([description.rstrip("\n"), *added]) if added else description
+
+
 def _with_colour(description: str, colour: str) -> str:
     if not colour.strip():
         return description

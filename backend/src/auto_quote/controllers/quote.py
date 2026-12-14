@@ -41,6 +41,10 @@ COLOUR_COUNT = re.compile(r"\b\d+-farbig\b")
 # The model's own questions on what the tool settles below (number of print colours, a quantity under the minimum).
 COLOUR_QUESTION = re.compile(r"druckfarbe|farbig", re.IGNORECASE)
 MINIMUM_QUESTION = re.compile(r"mindest|mindermenge", re.IGNORECASE)
+# The model's own questions about a quantity the request does not name: the tool asks one of its own (Tim, 14.12.2026).
+QUANTITY_QUESTION = re.compile(r"menge|stückzahl|anzahl", re.IGNORECASE)
+# A line of the article text that tells the customer the minimum quantity («Hinweise: Mindestbestellmenge 500 Stück»).
+MINIMUM_NOTE_LINE = re.compile(r"^\s*hinweis\w*:\s*mindest[^\n]*\n?", re.IGNORECASE | re.MULTILINE)
 
 
 class QuoteController:
@@ -180,9 +184,10 @@ class QuoteController:
         lines: list[QuoteLine] = []
         questions = list(quote.questions_for_sales)
         notes = list(quote.customer_notes)
-        drop_colour_questions = drop_minimum_questions = False
+        drop_colour_questions = drop_minimum_questions = drop_quantity_questions = False
         for line in quote.lines:
             product = by_reference.get(line.product_reference or "")
+            description = line.description
             if line.type != QuoteLineType.PRODUCT or product is None or not shop.is_shop_article(product):
                 lines.append(line)
                 continue
@@ -202,11 +207,24 @@ class QuoteController:
             minimum = shop.minimum_quantity(product.product_reference, variant_text)
             if minimum and quantity < minimum:
                 drop_minimum_questions = True
-                questions.append(
-                    f"{title}: Kunde wünscht {quantity:g} Stk., im Onlineshop erst ab {minimum:g} Stk. bestellbar; "
-                    f"offeriert mit der Mindestmenge {minimum:g} Stk. Die Antwortmail sagt das dem Kunden."
-                )
-                notes.append(f"{title}: Mindestbestellmenge {minimum:g} Stück, darum offerieren wir {minimum:g} statt {quantity:g} Stück.")
+                if quantity <= 0:
+                    # No quantity in the request: the minimum quantity, and the salesperson asks the customer (Tim, 14.12.2026); the
+                    # quote itself says nothing about it.
+                    drop_quantity_questions = True
+                    details = MINIMUM_NOTE_LINE.sub("", details).rstrip("\n")
+                    description = MINIMUM_NOTE_LINE.sub("", description).rstrip("\n")
+                    questions.append(
+                        f"{title}: Keine Menge angefragt; offeriert mit der Mindestmenge {minimum:g} Stk. "
+                        "Bitte beim Kunden nachfragen (z. B. telefonisch)."
+                    )
+                else:
+                    questions.append(
+                        f"{title}: Kunde wünscht {quantity:g} Stk., im Onlineshop erst ab {minimum:g} Stk. bestellbar; "
+                        f"offeriert mit der Mindestmenge {minimum:g} Stk. Die Antwortmail sagt das dem Kunden."
+                    )
+                    notes.append(
+                        f"{title}: Mindestbestellmenge {minimum:g} Stück, darum offerieren wir {minimum:g} statt {quantity:g} Stück."
+                    )
                 quantity = minimum
             if (quantity, finishing) == (line.quantity, line.finishing):
                 lines.append(line.model_copy(update={"details": details}))
@@ -223,6 +241,7 @@ class QuoteController:
                     update={
                         "quantity": quantity,
                         "finishing": finishing,
+                        "description": description,
                         "details": details,
                         "unit_price": unit_price,
                         "total": round(unit_price * quantity, PRICE_DECIMALS),
@@ -234,6 +253,7 @@ class QuoteController:
             for question in quote.questions_for_sales
             if not (drop_colour_questions and COLOUR_QUESTION.search(question))
             and not (drop_minimum_questions and MINIMUM_QUESTION.search(question))
+            and not (drop_quantity_questions and QUANTITY_QUESTION.search(question))
         ]
         own_questions = questions[len(quote.questions_for_sales) :]
         return quote.model_copy(

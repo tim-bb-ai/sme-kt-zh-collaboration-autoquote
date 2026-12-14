@@ -55,6 +55,8 @@ class DraftCustomer(BaseModel):
     # The customer number of the ERP; typed in by hand for now (Tim, 30.11.2026), needed before the quote goes to the ERP.
     number: str = ""
     company: str = ""
+    # The second company line of the customer list (Firma 2), printed below the company when there is one (Tim, 14.12.2026).
+    company_2: str = ""
     contact: str = ""
     # The salutation line of the letter, e.g. "Guten Tag Herr Muster".
     salutation: str = ""
@@ -339,7 +341,13 @@ class QuoteDraft(BaseModel):
     def to_quote(self) -> Quote:
         lines = [position.to_quote_line() for position in self.positions]
         customer = self.customer
-        address = [customer.company, addressed_contact(customer.contact, customer.salutation), customer.street, customer.postal_city]
+        address = [
+            customer.company,
+            customer.company_2,
+            addressed_contact(customer.contact, customer.salutation),
+            customer.street,
+            customer.postal_city,
+        ]
         return Quote(
             customer=self.customer_name,
             title=self.title,
@@ -368,6 +376,7 @@ class QuoteDraft(BaseModel):
 class DraftCustomerUpdate(BaseModel):
     number: str | None = None
     company: str | None = None
+    company_2: str | None = None
     contact: str | None = None
     salutation: str | None = None
     street: str | None = None

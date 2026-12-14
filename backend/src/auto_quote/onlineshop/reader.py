@@ -31,6 +31,8 @@ ERP_DESIGNATION_FIELD = "Druckbezeichnung_eNVenta-de_CH"
 ERP_ARTICLE_PATTERN = re.compile(r"\d+_[A-Za-z0-9_.\-]+")
 DISCOUNT_GROUP_FAMILY = "rabattgruppe"
 SUPPLIER_FAMILY = "lieferant"
+# The export's colour fields of a variant: the main colour, then the colours of further parts (e.g. clip, button).
+COLOUR_SUFFIXES = ("", "_2", "_3")
 TECHNIQUE_LABEL_PREFIX = "Veredelung:"
 CSV_DELIMITER = ";"
 LANGUAGE_SUFFIX = "-de_CH"
@@ -177,6 +179,7 @@ def read_shop_export(product_file: Path, techniques_file: Path | None = None) ->
                 ShopVariant(
                     sku=variant["sku"],
                     colour=variant["colour"],
+                    colours=variant["colours"],
                     supplier_id=variant["supplier_id"],
                     order_number=variant["order_number"],
                     customs_tariff=variant["customs_tariff"],
@@ -387,6 +390,13 @@ def _slim_variant(record: dict[str, Any]) -> dict[str, Any]:
     return {
         "sku": record["sku"],
         "colour": _capitalise(_text(record.get(f"filter_color_original{LANGUAGE_SUFFIX}"))),
+        "colours": list(
+            dict.fromkeys(
+                colour
+                for suffix in COLOUR_SUFFIXES
+                if (colour := _capitalise(_text(record.get(f"filter_color_original{suffix}{LANGUAGE_SUFFIX}"))))
+            )
+        ),
         "material": _text(record.get(f"filter_material_original{LANGUAGE_SUFFIX}")),
         "supplier_id": _text(record.get("supplier_id")),
         "sales_tiers": _json_tiers(record.get("prices_sales")),

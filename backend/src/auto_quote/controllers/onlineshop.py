@@ -61,6 +61,9 @@ _NUMBER_TOKEN = re.compile(r"[^\s,;()\[\]«»\"'<>|/]+")
 # bb's own article numbers of the shop («100_02519»), also inside a shop link («…-100-02518?variant=100_02519»).
 _COLOUR_COUNT = re.compile(r"(\d+)-farbig")
 _SHOP_NUMBER = re.compile(r"(?<!\d)\d{3,4}[_-]\d{5}(?!\d)")
+_REFILL_COLOUR = re.compile(r"\bMine:\s*([A-Za-zÄÖÜäöü]+)")
+_REFILL_COLOURS = {"blue": "Blau", "black": "Schwarz", "red": "Rot", "green": "Grün"}
+PICTURE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 # The order number of a variant up to its colour or size: «AB1234-05», «1234.5678 Herren Hose ... - Grün / 114» -> «1234.5678».
 _ORDER_NUMBER_END = re.compile(r"\s+/\s+|\s+-\s+|:\s|\s")
 _SUPPLIER_PREFIX = re.compile(r"^\d+_")
@@ -285,10 +288,14 @@ class OnlineshopController:
 
     # The colour of the variant whose supplier article number the text names, "" if it names none of this article.
     def numbered_colour(self, product_reference: str, text: str) -> str:
+        variant = self.numbered_variant(product_reference, text)
+        return variant.colour if variant is not None else ""
+
+    # The variant of the article whose number (bb's or the supplier's) the text names, None if it names none.
+    def numbered_variant(self, product_reference: str, text: str) -> ShopVariant | None:
         article = self.find_article(product_reference)
         variant_sku = dict(self.articles_by_supplier_number(text)).get(product_reference.strip(), "") if article is not None else ""
-        variant = next((variant for variant in article.variants if variant.sku == variant_sku), None) if article is not None else None
-        return variant.colour if variant is not None else ""
+        return next((variant for variant in article.variants if variant.sku == variant_sku), None) if article is not None else None
 
     # The supplier article numbers of the variants the text names, with their colour, for the quote prompt: «AB1234-05 (Grau)».
     def named_supplier_numbers(self, product_reference: str, text: str) -> str:
@@ -469,6 +476,29 @@ class OnlineshopController:
 
 
 # The article numbers the model read, without a variant the mails name only in a shop link (see LINK_VARIANT).
+# The colours of a variant for the article text: a multi-coloured one with the main colour first, «Tannengrün/Gold» (guide: «Mehrfarbig:
+# Hauptfarbe zuerst, z.B. Schwarz/Grün»).
+def variant_colour_text(variant: ShopVariant) -> str:
+    return "/".join(variant.colours) if len(variant.colours) > 1 else variant.colour
+
+
+# Attribute lines of a chosen variant its supplier order number names, e.g. «Mine: BLAU 1.0 mm» -> «Minenfarbe: Blau» (guide: product
+# attributes like «Minenfarbe:» before «Verpackung:»).
+def variant_attributes(variant: ShopVariant) -> list[str]:
+    refill = _REFILL_COLOUR.search(variant.order_number)
+    if refill is None:
+        return []
+    word = refill.group(1).casefold()
+    return [f"Minenfarbe: {_REFILL_COLOURS.get(word, word.capitalize())}"]
+
+
+# The numbers of shop variants in the names of pictures a customer sends, e.g. a visualisation from the shop's configurator
+# «100_39166_100_39409_imageFront.jpg»: the customer shows the variant he wants (Tim, 14.12.2026).
+def picture_variant_numbers(file_names: list[str]) -> str:
+    pictures = [name for name in file_names if name.casefold().endswith(PICTURE_SUFFIXES)]
+    return " ".join(number for name in pictures for number in _SHOP_NUMBER.findall(name))
+
+
 def without_link_variants(numbers: str, texts: list[str]) -> str:
     linked = {match.group(1) for text in texts for match in LINK_VARIANT.finditer(text)}
     rest = " ".join(LINK_VARIANT.sub(" ", text) for text in texts).casefold()

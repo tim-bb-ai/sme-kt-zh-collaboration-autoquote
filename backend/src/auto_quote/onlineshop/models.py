@@ -50,6 +50,9 @@ class PrintPosition(BaseModel):
 class ShopVariant(BaseModel):
     sku: str
     colour: str = ""
+    # All colours of a multi-coloured variant, the main one first (filter_color_original, _2, _3 of the export: e.g. body, clip,
+    # button), without repeats; empty for older indexes.
+    colours: list[str] = []
     supplier_id: str = ""
     # The supplier's order number with its colour name, e.g. "1.3703 / style icon" (bestellnummer of the export).
     order_number: str = ""

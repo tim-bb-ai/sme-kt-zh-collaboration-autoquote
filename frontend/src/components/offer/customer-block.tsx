@@ -24,6 +24,7 @@ const SEARCH_DELAY_MS = 250;
 // Ordered so that the long fields (company, salutation, street) get two of the four columns.
 const FIELDS: { key: keyof DraftCustomer; wide?: boolean }[] = [
     { key: "company", wide: true },
+    { key: "company_2", wide: true },
     { key: "contact" },
     { key: "salutation", wide: true },
     { key: "email" },
@@ -133,6 +134,7 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
             customer: filled({
                 number: found.number,
                 company: found.company,
+                company_2: found.company_2,
                 street: found.street,
                 postal_city: [found.postal_code, found.city].filter((part) => part !== "").join(" "),
                 phone: found.phone || found.mobile,

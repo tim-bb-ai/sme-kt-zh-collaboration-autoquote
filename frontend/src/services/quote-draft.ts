@@ -272,6 +272,7 @@ export interface ReviewItem {
 export interface DraftCustomer {
     number: string;
     company: string;
+    company_2: string;
     contact: string;
     salutation: string;
     street: string;

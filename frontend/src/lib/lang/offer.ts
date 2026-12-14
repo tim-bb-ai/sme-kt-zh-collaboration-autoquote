@@ -190,6 +190,7 @@ export const offerEn = {
         fields: {
             number: "Customer number",
             company: "Company",
+            company_2: "Company line 2",
             contact: "Contact person",
             salutation: "Salutation",
             street: "Street",
@@ -654,6 +655,7 @@ export const offerDe: typeof offerEn = {
         fields: {
             number: "Kundennummer",
             company: "Firma",
+            company_2: "Firma 2",
             contact: "Kontaktperson",
             salutation: "Briefanrede",
             street: "Strasse",
