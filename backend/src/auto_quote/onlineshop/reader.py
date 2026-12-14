@@ -1,4 +1,5 @@
 import csv
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +27,8 @@ from auto_quote.onlineshop.models import (
 
 ARTICLE_FAMILY_PREFIX = "article_"
 TECHNIQUE_FAMILY = "drucktechnik"
+ERP_DESIGNATION_FIELD = "Druckbezeichnung_eNVenta-de_CH"
+ERP_ARTICLE_PATTERN = re.compile(r"\d+_[A-Za-z0-9_.\-]+")
 DISCOUNT_GROUP_FAMILY = "rabattgruppe"
 SUPPLIER_FAMILY = "lieferant"
 TECHNIQUE_LABEL_PREFIX = "Veredelung:"
@@ -216,6 +219,7 @@ def read_shop_export(product_file: Path, techniques_file: Path | None = None) ->
             transport_route=head["transport_route"],
             erp_supplier_number=head["erp_supplier_number"],
             compensated=head["compensated"],
+            lead_times=head.get("lead_times", []),
         )
         texts[sku] = ArticleText(
             name=head["name"],
@@ -257,6 +261,7 @@ def read_techniques(techniques_file: Path) -> dict[str, PrintTechnique]:
                 setup_currency=(row.get("drucktechnik_setupkosten_currency") or "CHF").strip() or "CHF",
                 setup_sales=_number(row.get("drucktechnik_setupkosten_sales")),
                 supplier=(row.get("supplier") or "").strip(),
+                erp_article=_erp_article(row.get(ERP_DESIGNATION_FIELD)),
             )
     return techniques
 
@@ -276,14 +281,7 @@ def _json_technique(record: dict[str, Any]) -> PrintTechnique | None:
         for item in record.get("drucktechnik_preise") or []
         if isinstance(item, dict)
     ]
-    lead_times = sorted(
-        (
-            LeadTime(from_quantity=_number(item.get("ab")), days=_number(item.get("tage")))
-            for item in record.get("lieferzeit_drucktechnik") or []
-            if isinstance(item, dict) and item.get("tage") not in (None, "")
-        ),
-        key=lambda lead_time: lead_time.from_quantity,
-    )
+    lead_times = _lead_times(record.get("lieferzeit_drucktechnik"), "ab", "tage")
     return PrintTechnique(
         code=code,
         label=label.removeprefix(TECHNIQUE_LABEL_PREFIX).strip(),
@@ -296,7 +294,27 @@ def _json_technique(record: dict[str, Any]) -> PrintTechnique | None:
         setup_sales=_number(record.get("drucktechnik_setupkosten_sales")),
         supplier=_text(record.get("supplier")),
         lead_times=lead_times,
+        erp_article=_erp_article(record.get(ERP_DESIGNATION_FIELD)),
     )
+
+
+# Working days from a quantity on, as the export lists them (print techniques: «ab»/«tage», articles: «from»/«days»).
+def _lead_times(items: Any, from_key: str, days_key: str) -> list[LeadTime]:
+    return sorted(
+        (
+            LeadTime(from_quantity=_number(item.get(from_key)), days=_number(item.get(days_key)))
+            for item in items or []
+            if isinstance(item, dict) and item.get(days_key) not in (None, "")
+        ),
+        key=lambda lead_time: lead_time.from_quantity,
+    )
+
+
+# The technique's ERP designation is its article number when it is a single code like «<supplier>_s1_sd_2»; a text such as «<supplier>·Prägung»
+# only describes it.
+def _erp_article(value: Any) -> str:
+    text = _text(value)
+    return text if ERP_ARTICLE_PATTERN.fullmatch(text) else ""
 
 
 def _discount_steps(items: Any) -> list[DiscountStep]:
@@ -351,6 +369,7 @@ def _slim_head(record: dict[str, Any]) -> dict[str, Any]:
         "erp_supplier_number": _text(record.get("lieferantennr_enventa")),
         "compensated": record.get("already_compensated") == 1,
         "stock_kept": record.get("lagerverwaltung") == 1,
+        "lead_times": _lead_times(record.get("lieferfristen"), "from", "days"),
     }
 
 

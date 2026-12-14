@@ -766,6 +766,12 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                         <p className="break-words whitespace-pre-line">{note.memo}</p>
                                     </section>
                                 ))}
+                                {calculation !== null && calculation.memo !== "" && (
+                                    <Panel className="text-sm">
+                                        <PanelLabel className="mb-2">{t("offer.configurator.memo")}</PanelLabel>
+                                        <p className="whitespace-pre-line">{calculation.memo}</p>
+                                    </Panel>
+                                )}
                                 {calculation !== null && calculation.note !== "" && (
                                     <Panel className="text-sm">
                                         <PanelLabel className="mb-2">{t("offer.configurator.notes")}</PanelLabel>

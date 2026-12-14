@@ -188,6 +188,8 @@ export interface LineCalculation {
     calculated_margin_percent: number | null;
     quoted_margin: number | null;
     quoted_margin_percent: number | null;
+    // The Memo field of the P-Konfig, filled live by the local extensions (e.g. the CO2 of the calculation).
+    memo: string;
 }
 
 export interface QuoteCalculation {

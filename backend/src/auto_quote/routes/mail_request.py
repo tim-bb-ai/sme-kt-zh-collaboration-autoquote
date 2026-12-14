@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 from pydantic import BaseModel
 
 from auto_quote.auth.auth_provider import AuthProvider, User
-from auto_quote.controllers.mail_request import EML_MEDIA_TYPE, MailRequestController
+from auto_quote.controllers.mail_request import EML_MEDIA_TYPE, MailRequestController, SampleRequest
 from auto_quote.models.extraction import Extraction, ReplyLanguage, SalesAnswersInput
 from auto_quote.models.received_mail import AttachmentUpdate
 from auto_quote.routes.paths import ApiPaths
@@ -69,6 +69,17 @@ def create_mail_request_router(mail_request_controller: MailRequestController, a
     @router.get(ApiPaths.EXTRACTION_GRAPHIC_REQUEST_EML)
     async def get_graphic_request_eml(extraction_id: str, designer: str, user: CurrentUser, standard: bool = False) -> Response:
         file_name, data = await mail_request_controller.build_graphic_request_eml(extraction_id, designer, standard)
+        return Response(content=data, media_type=EML_MEDIA_TYPE, headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
+
+    # Whether the customer asks for samples, with the rows the sample order would get (Tim, 14.12.2026).
+    @router.get(ApiPaths.EXTRACTION_SAMPLE_REQUEST)
+    async def get_sample_request(extraction_id: str, user: CurrentUser) -> SampleRequest:
+        return await mail_request_controller.sample_request(extraction_id)
+
+    # The sample order to the sample store as an Outlook draft: filled with the quote's articles, or the empty template.
+    @router.get(ApiPaths.EXTRACTION_SAMPLE_ORDER_EML)
+    async def get_sample_order_eml(extraction_id: str, user: CurrentUser, filled: bool = True) -> Response:
+        file_name, data = await mail_request_controller.build_sample_order_eml(extraction_id, filled)
         return Response(content=data, media_type=EML_MEDIA_TYPE, headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
 
     return router

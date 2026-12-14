@@ -148,6 +148,8 @@ class HandoverPosition(BaseModel):
     formula_price: float | None
     cost_price: float | None
     margin_percent: float | None
+    # The Memo field of the P-Konfig as the tool shows it (see LineCalculation.memo); empty: none.
+    memo: str = ""
     components: list[HandoverComponent]
 
 

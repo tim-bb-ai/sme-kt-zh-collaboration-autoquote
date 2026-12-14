@@ -23,6 +23,26 @@ export const AttachmentCategories = {
 
 export type AttachmentCategory = (typeof AttachmentCategories)[keyof typeof AttachmentCategories];
 
+// One sample as the sample store's template has the columns.
+export interface SampleRow {
+    supplier: string;
+    quantity: string;
+    link: string;
+    colour: string;
+    staff: string;
+    reference: string;
+    collector: string;
+    immediate: string;
+    express: string;
+}
+
+export interface SampleRequest {
+    requested: boolean;
+    reason: string;
+    rows: SampleRow[];
+    template_found: boolean;
+}
+
 export interface GraphicDesigner {
     code: string;
     name: string;
@@ -303,6 +323,9 @@ export interface DraftHeader {
     handler: string;
     status: string;
     delivery_terms: string;
+    // Liefertext 1 as the tool picked it from the shop's delivery time, and why; the pick follows the positions until one is chosen.
+    delivery_text_auto: boolean;
+    delivery_text_note: string;
 }
 
 // The choices of the header fields; bb's lists live only in the local data/kopfdaten.json.
@@ -506,6 +529,17 @@ class QuoteDraftService extends ApiClient {
     getGraphicRequestEml(extractionId: string, designer: string, standard: boolean): Promise<DownloadedFile> {
         const params = new URLSearchParams({ designer, standard: String(standard) });
         return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/graphic-request.eml?${params.toString()}`);
+    }
+
+    // Whether the customer asks for samples, with the rows the sample order would get (Tim, 14.12.2026).
+    getSampleRequest(extractionId: string): Promise<SampleRequest> {
+        return this.get<SampleRequest>(`${EXTRACTIONS_PATH}/${extractionId}/sample-request`);
+    }
+
+    // The sample order to the sample store as an Outlook draft: filled with the quote's articles, or the empty template.
+    getSampleOrderEml(extractionId: string, filled: boolean): Promise<DownloadedFile> {
+        const params = new URLSearchParams({ filled: String(filled) });
+        return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/sample-order.eml?${params.toString()}`);
     }
 
     getQuotePdf(extractionId: string): Promise<DownloadedFile> {

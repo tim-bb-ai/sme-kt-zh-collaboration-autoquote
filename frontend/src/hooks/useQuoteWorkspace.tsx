@@ -50,6 +50,8 @@ export interface QuoteWorkspace {
     downloadReplyMail: () => Promise<void>;
     // The request for layout proposals to a graphic designer as an Outlook draft, with the logos attached.
     downloadGraphicRequest: (designer: string, standard: boolean) => Promise<void>;
+    // The sample order to the sample store as an Outlook draft, filled with the quote's articles or as the empty template.
+    downloadSampleOrder: (filled: boolean) => Promise<void>;
     // Hands the quote over to enventa; true when the package was written.
     handOver: (confirm: HandoverConfirmation) => Promise<boolean>;
     // Loads the draft and its calculation again, e.g. after a page of a local extension changed a position.
@@ -274,6 +276,19 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         [extraction, runTask],
     );
 
+    const downloadSampleOrder = useCallback(
+        async (filled: boolean) => {
+            if (extraction === null) {
+                return;
+            }
+            await runTask(WorkspaceTasks.PREPARING_MAIL, async () => {
+                const file = await quoteDraftService.getSampleOrderEml(extraction.id, filled);
+                downloadFile(file.blob, file.fileName);
+            });
+        },
+        [extraction, runTask],
+    );
+
     const handOver = useCallback(
         async (confirm: HandoverConfirmation): Promise<boolean> => {
             if (extraction === null) {
@@ -341,6 +356,7 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         openPdf,
         downloadReplyMail,
         downloadGraphicRequest,
+        downloadSampleOrder,
         handOver,
         reload: () => save((id) => quoteDraftService.getDraft(id)),
     };

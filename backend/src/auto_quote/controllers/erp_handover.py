@@ -242,6 +242,7 @@ class ErpHandoverController:
             formula_price=position.formula_price,
             cost_price=line.cost_price if line is not None else None,
             margin_percent=line.quoted_margin_percent if line is not None else None,
+            memo=line.memo if line is not None else "",
             components=[
                 HandoverComponent(
                     position=component.position,

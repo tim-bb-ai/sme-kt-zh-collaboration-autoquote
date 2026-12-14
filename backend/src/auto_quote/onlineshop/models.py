@@ -34,6 +34,9 @@ class PrintTechnique(BaseModel):
     supplier: str = ""
     # Working days the print takes, from a quantity on (lieferzeit_drucktechnik); empty when the export has none.
     lead_times: list[LeadTime] = []
+    # The ERP article of the technique where the export names one: its ERP designation is then a single code (<number>_…), not a text
+    # with spaces or separators. Empty when the ERP has no article of its own for it.
+    erp_article: str = ""
 
 
 class PrintPosition(BaseModel):
@@ -102,6 +105,8 @@ class ShopArticle(BaseModel):
     # Delivery of the PIM: the shortest delivery time in working days (lieferfrist_min) and the transport time (laufzeit_transport).
     delivery_days: float | None = None
     transport_days: float | None = None
+    # The supplier's delivery time in working days from a quantity on (lieferfristen), without the transport.
+    lead_times: list[LeadTime] = []
     # Codes of the PIM for the transport calculation: material (materialcode_bb) and transport route (transport_route).
     material_code: str = ""
     transport_route: str = ""
@@ -221,3 +226,14 @@ class ShopImportResult(BaseModel):
     kept_products: int
     removed_products: int
     warnings: list[str]
+
+
+# The delivery time the shop shows for an article, in days: the supplier's time for the quantity plus the transport, then the longest
+# print time for the quantity. The shop adds them to tomorrow's date skipping only holidays, so they count as calendar days. «default»
+# when the PIM has no usable time and the shop's default applies.
+class ShopDeliveryTime(BaseModel):
+    days: int
+    article_days: int
+    transport_days: int = 0
+    print_days: int = 0
+    default: bool = False

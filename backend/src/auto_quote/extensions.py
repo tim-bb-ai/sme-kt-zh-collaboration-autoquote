@@ -50,6 +50,10 @@ class LocalExtension:
     def adjust_rows(self, context: PositionContext, rows: list[CalculatedComponent]) -> list[CalculatedComponent]:
         return rows
 
+    # Text for the Memo field of the P-Konfig, worked out with the final rows (e.g. a figure of the calculation); empty: none.
+    def memo(self, context: PositionContext, rows: list[CalculatedComponent]) -> str:
+        return ""
+
     # True: the price of the position is the calculated price of its P-Konfig, as with rows the salesperson changed.
     def follows_rows(self, context: PositionContext) -> bool:
         return False
@@ -87,6 +91,10 @@ class Extensions:
         for item in self.items:
             rows = _safe(lambda item=item, rows=rows: item.adjust_rows(context, rows), rows)
         return rows
+
+    def memo(self, context: PositionContext, rows: list[CalculatedComponent]) -> str:
+        texts = [_safe(lambda item=item: item.memo(context, rows), "") for item in self.items]
+        return "\n".join(text.strip() for text in texts if text and text.strip())
 
     def follows_rows(self, context: PositionContext) -> bool:
         return any(_safe(lambda item=item: item.follows_rows(context), False) for item in self.items)

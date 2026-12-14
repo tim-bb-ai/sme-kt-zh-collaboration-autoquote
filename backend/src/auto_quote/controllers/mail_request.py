@@ -1,12 +1,15 @@
 import asyncio
 import json
 import mimetypes
+import re
 from datetime import date
 from pathlib import Path
 
 from loguru import logger
+from pydantic import BaseModel
 
 from auto_quote.controllers.extraction import ExtractionController
+from auto_quote.controllers.onlineshop import OnlineshopController
 from auto_quote.controllers.staff_directory import StaffDirectory, StaffMember
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType
@@ -17,6 +20,7 @@ from auto_quote.mail.attachments import classify_by_rule, read_attachment_text, 
 from auto_quote.mail.logo_colours import count_logo_colours, logo_colours_line
 from auto_quote.mail.logo_links import download_logo, find_logo_links
 from auto_quote.mail.reader import IncomingMail, MailReadError, read_mail
+from auto_quote.mail.sample_order import SampleOrderTemplateError, SampleRow, fill_sample_order
 from auto_quote.mail.writer import OutgoingAttachment, build_draft_eml, reply_subject, split_subject
 from auto_quote.models.extraction import (
     Extraction,
@@ -29,6 +33,7 @@ from auto_quote.models.extraction import (
     get_latest_quote,
 )
 from auto_quote.models.quote import QuoteLanguage, QuoteLineType
+from auto_quote.models.quote_draft import DraftPosition, PositionSource
 from auto_quote.models.received_mail import AttachmentCategory, CategorySource, ReceivedAttachment, ReceivedMail
 from auto_quote.utils.follow_up_prompt import remove_placeholder_lines
 from auto_quote.utils.ids import generate_id
@@ -58,6 +63,18 @@ EML_MEDIA_TYPE = "message/rfc822"
 # The graphic designers of the staff list: area or function names graphics (Tim, 10.12.2026: the request for layout proposals goes to
 # one of them).
 GRAPHICS_WORDS = ("graphic", "grafik")
+# A customer asking for samples (Tim, 14.12.2026): «Muster», «Musteranfrage», «sample», «échantillon», «campione»; not a placeholder
+# name such as «Frau Muster» or «Muster AG».
+SAMPLE_WORDS = re.compile(
+    r"(?<!frau )(?<!herr )(?<!max )\b(muster|mustern|musteranfrage|musterbestellung|musterexemplare?|samples?|échantillons?|campion[ei])\b"
+    r"(?!-)(?! ag\b)(?! gmbh\b)",
+    re.IGNORECASE,
+)
+SAMPLE_LINK = re.compile(r"https?://[^\s<>\"']+")
+SAMPLE_SOURCES = (PositionSource.SHOP, PositionSource.CATALOGUE, PositionSource.URL, PositionSource.SUPPLIER_OFFER)
+# Without a colour of the position the store sends any colour (as the template's example has it).
+SAMPLE_ANY_COLOUR = "Egal"
+SAMPLE_COLLECTOR_MARK = "x"
 GRAPHICS_FILE = "grafik.json"
 GRAPHIC_REQUEST_STANDARD = (
     "Standardanfrage: bitte je Artikel einen Layoutvorschlag mit dem Logo aus dem Anhang, in der üblichen Platzierung und Grösse "
@@ -104,6 +121,10 @@ class MailRequestController:
         translation_controller: TranslationController | None = None,
         # bb's staff list: the graphic designers a request for layout proposals can go to; None: no such request.
         staff_directory: StaffDirectory | None = None,
+        # The sample store's mail template (.eml, local only); None or a missing file: no sample order.
+        sample_order_template: Path | None = None,
+        # The shop's master data for the supplier number of a sample; None: the article number's prefix.
+        onlineshop_controller: OnlineshopController | None = None,
     ):
         self.extraction_controller = extraction_controller
         self.translation_controller = translation_controller
@@ -113,6 +134,8 @@ class MailRequestController:
         self.document_readers = document_readers
         self.own_mail_domains = own_mail_domains or []
         self.staff_directory = staff_directory
+        self.sample_order_template = sample_order_template
+        self.onlineshop_controller = onlineshop_controller
 
     async def create_from_mail(self, file_name: str, data: bytes, reply_language: ReplyLanguage) -> Extraction:
         mail = await self._receive(file_name, data)
@@ -299,6 +322,100 @@ class MailRequestController:
             to_name=designer.name, to_email=designer.email, subject=subject.strip(), body="\n".join(lines) + "\n", attachments=attachments
         )
         return f"Layoutvorschlag{f'_{number}' if number else ''}_{date.today():%Y-%m-%d}.eml", eml
+
+    # Whether the customer asks for samples, and the rows the sample order would have (Tim, 14.12.2026).
+    async def sample_request(self, extraction_id: str) -> SampleRequest:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        texts = [f"{mail.subject}\n{mail.body}" for mail in extraction.mails if not self._is_own(mail.sender_email)]
+        found = next((match.group(0) for text in texts if (match := SAMPLE_WORDS.search(text))), "")
+        return SampleRequest(
+            requested=bool(found),
+            reason=f"«{found}» in der Kundenmail" if found else "",
+            rows=self._sample_rows(extraction),
+            template_found=self.sample_order_template is not None and self.sample_order_template.is_file(),
+        )
+
+    # The sample order to the sample store as an Outlook draft: filled with the articles of the quote, or the empty template for the
+    # salesperson to fill in.
+    async def build_sample_order_eml(self, extraction_id: str, filled: bool) -> tuple[str, bytes]:
+        if self.sample_order_template is None or not self.sample_order_template.is_file():
+            raise NotFoundError("Sample order template", "musterbestellung.eml")
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        draft = extraction.draft
+        rows = self._sample_rows(extraction) if filled else []
+        company = ((draft.customer.company or draft.customer_name) if draft is not None else "").strip()
+        number = draft.number if draft is not None else ""
+        subject = "Musterbestellung " + " · ".join(part for part in (company, f"Offerte {number}" if number else "") if part)
+        try:
+            eml = fill_sample_order(self.sample_order_template.read_bytes(), rows, subject.strip())
+        except SampleOrderTemplateError as e:
+            raise ConflictError(str(e)) from e
+        return f"Musterbestellung{f'_{number}' if number else ''}_{date.today():%Y-%m-%d}.eml", eml
+
+    def _sample_rows(self, extraction: Extraction) -> list[SampleRow]:
+        draft = extraction.draft
+        if draft is None:
+            return []
+        links = [link.rstrip(".,;)>") for mail in extraction.mails for link in SAMPLE_LINK.findall(mail.body)]
+        staff = self._staff_code(draft.header.sales_rep) or self._staff_of_mails(extraction)
+        reference = draft.customer.number or draft.number
+        return [
+            SampleRow(
+                supplier=self._sample_supplier(position),
+                link=self._sample_link(position, links),
+                colour=position.color or SAMPLE_ANY_COLOUR,
+                staff=staff,
+                reference=reference,
+                collector=SAMPLE_COLLECTOR_MARK,
+            )
+            for position in draft.positions
+            if position.type == QuoteLineType.PRODUCT
+            and not position.closing
+            and not position.ancillary_for
+            and position.source in SAMPLE_SOURCES
+            and (position.product_reference or position.supplier_article is not None)
+        ]
+
+    def _sample_supplier(self, position: DraftPosition) -> str:
+        if position.supplier_article is not None and position.supplier_article.supplier_number:
+            return position.supplier_article.supplier_number
+        reference = (position.product_reference or "").strip()
+        article = self.onlineshop_controller.find_article(reference) if self.onlineshop_controller is not None and reference else None
+        if article is not None and article.erp_supplier_number:
+            return article.erp_supplier_number
+        return reference.split("_")[0] if "_" in reference else ""
+
+    # The customer's own link to the article (shop links carry the number as «140-00343» or «variant=140_00344»), else the article's
+    # shop page, else the maker's page of a supplier article.
+    def _sample_link(self, position: DraftPosition, links: list[str]) -> str:
+        reference = (position.product_reference or "").strip()
+        if reference:
+            forms = {reference, reference.replace("_", "-")}
+            found = next((link for link in links if any(form in link for form in forms)), "")
+            if found:
+                return found
+            shop_link = self.onlineshop_controller.product_link(reference, position.color) if self.onlineshop_controller is not None else ""
+            if shop_link:
+                return shop_link
+        return position.supplier_article.url if position.supplier_article is not None else ""
+
+    def _staff_code(self, name: str) -> str:
+        if not name.strip() or self.staff_directory is None:
+            return ""
+        wanted = name.strip().casefold()
+        return next(
+            (member.code for member in self.staff_directory.members() if wanted in (member.name.casefold(), member.code.casefold())), ""
+        )
+
+    # Without a VK in the header: the colleague who forwarded the request or to whom the customer wrote (a personal address of the staff
+    # list, not a shared one such as info@).
+    def _staff_of_mails(self, extraction: Extraction) -> str:
+        if self.staff_directory is None:
+            return ""
+        by_email = {member.email.casefold(): member.code for member in self.staff_directory.members() if member.email}
+        addresses = [mail.sender_email for mail in extraction.mails if self._is_own(mail.sender_email)]
+        addresses += [address for mail in extraction.mails for address in mail.recipients]
+        return next((by_email[found] for address in addresses if (found := _address(address)) in by_email), "")
 
     async def _receive(self, file_name: str, data: bytes) -> ReceivedMail:
         try:
@@ -505,3 +622,17 @@ def _sales_answers_text(answers: list[SalesAnswer]) -> str:
     lines = [f"{SALES_ANSWERS_HEADING} (vom Kunden telefonisch oder mündlich erhalten, gelten wie eine Antwort des Kunden) ==="]
     lines += [f"{answer.label}: {answer.value.strip()}" for answer in answers]
     return "\n".join(lines)
+
+
+class SampleRequest(BaseModel):
+    requested: bool
+    # Why the tool thinks the customer asks for samples, e.g. «Muster» in the customer mail.
+    reason: str = ""
+    rows: list[SampleRow] = []
+    template_found: bool = False
+
+
+# The bare address of «Name <name@firm.ch>» or «name@firm.ch», lower case.
+def _address(text: str) -> str:
+    found = re.search(r"[\w.+-]+@[\w.-]+", text)
+    return found.group(0).casefold() if found else ""

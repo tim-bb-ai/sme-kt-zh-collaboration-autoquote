@@ -314,6 +314,8 @@ mail_request_controller = MailRequestController(
     own_mail_domains=own_mail_domains,
     translation_controller=translation_controller,
     staff_directory=staff_directory,
+    sample_order_template=DATA_FOLDER / "vorlagen" / "musterbestellung.eml",
+    onlineshop_controller=onlineshop_controller,
 )
 app.include_router(create_mail_request_router(mail_request_controller=mail_request_controller, auth_provider=auth_provider))
 

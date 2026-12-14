@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
-import { FileText, LoaderCircle, Mail, Palette, Plus, RotateCcw, Send, X } from "lucide-react";
+import { FileText, LoaderCircle, Mail, PackageOpen, Palette, Plus, RotateCcw, Send, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ActionButton, PanelLabel, formatChf } from "@/components/offer/fields";
 import { ClosingSection } from "@/components/offer/closing-section";
@@ -16,6 +16,7 @@ import { TotalBar } from "@/components/offer/total-bar";
 import { TranslationPanel } from "@/components/offer/translation-panel";
 import { ErpHandoverDialog } from "@/components/offer/erp-handover-dialog";
 import { GraphicRequestDialog } from "@/components/offer/graphic-request-dialog";
+import { SampleOrderDialog } from "@/components/offer/sample-order-dialog";
 import { usePublishOpenRun } from "@/hooks/useOpenRun";
 import { useQuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 import { PositionSources, QuoteCurrencies } from "@/services/quote-draft";
@@ -47,6 +48,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
     const [isAdding, setIsAdding] = useState(false);
     const [isConfirmingReset, setIsConfirmingReset] = useState(false);
     const [isRequestingGraphic, setIsRequestingGraphic] = useState(false);
+    const [isOrderingSamples, setIsOrderingSamples] = useState(false);
     const [isHandingOver, setIsHandingOver] = useState(false);
 
     // Every info under «Zu prüfen» counts until it is resolved or marked done (Tim, 10.12.2026).
@@ -144,6 +146,10 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                     <ActionButton onClick={() => setIsRequestingGraphic(true)} disabled={extraction === null} title={t("offer.graphic.hint")}>
                         <Palette />
                         {t("offer.graphic.button")}
+                    </ActionButton>
+                    <ActionButton onClick={() => setIsOrderingSamples(true)} disabled={extraction === null} title={t("offer.samples.hint")}>
+                        <PackageOpen />
+                        {t("offer.samples.button")}
                     </ActionButton>
                     <ActionButton onClick={() => void workspace.downloadReplyMail()} disabled={extraction === null}>
                         <Mail />
@@ -252,6 +258,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
             )}
             {isHandingOver && <ErpHandoverDialog workspace={workspace} onClose={() => setIsHandingOver(false)} />}
             {isRequestingGraphic && <GraphicRequestDialog workspace={workspace} onClose={() => setIsRequestingGraphic(false)} />}
+            {isOrderingSamples && <SampleOrderDialog workspace={workspace} onClose={() => setIsOrderingSamples(false)} />}
             {isConfirmingReset && (
                 <ConfirmDialog
                     title={t("offer.positions.resetTitle")}

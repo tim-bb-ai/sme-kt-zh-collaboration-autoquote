@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,7 +13,17 @@ from auto_quote.models.product import Product, ProductDatabase, ProductInput
 from auto_quote.models.quote_calculation import CalculatedComponent
 from auto_quote.onlineshop.catalogue import build_shop_product, format_finishings, is_shop_product
 from auto_quote.onlineshop.live import LiveShopPrices
-from auto_quote.onlineshop.models import ExchangeRates, ImportedShopFile, ShopArticle, ShopConfig, ShopImportResult, ShopIndex, ShopVariant
+from auto_quote.onlineshop.models import (
+    ExchangeRates,
+    ImportedShopFile,
+    LeadTime,
+    ShopArticle,
+    ShopConfig,
+    ShopDeliveryTime,
+    ShopImportResult,
+    ShopIndex,
+    ShopVariant,
+)
 from auto_quote.onlineshop.pricing import ShopPricing, finishing_positions, price_configuration, sales_exchange_rate
 from auto_quote.onlineshop.reader import read_shop_export
 from auto_quote.onlineshop.search import (
@@ -38,6 +49,9 @@ PRODUCT_EXPORT_PATTERN = "export_*.json"
 LINK_VARIANT = re.compile(r"[?&]variant=([\w-]+)", re.IGNORECASE)
 TECHNIQUES_PATTERN = "Drucktechniken*.csv"
 FINISHING_SEPARATOR = "+"
+# The shop's configurator: under 3 days of the supplier and transport it takes 20 (its default).
+SHOP_MINIMUM_DELIVERY_DAYS = 3
+SHOP_DEFAULT_DELIVERY_DAYS = 20
 FINISHING_TEXT_PREFIX = "Veredelung: "
 _FINISHING_PART = re.compile(r"veredelung\s*\d*\s*:", re.IGNORECASE)
 _ARTICLE_NUMBER = re.compile(r"[^0-9a-z]")
@@ -215,6 +229,24 @@ class OnlineshopController:
     def find_article(self, product_reference: str) -> ShopArticle | None:
         return self.get_index().articles.get(product_reference.strip())
 
+    # The article's page in the shop (Tim, 14.12.2026: every shop article has one). The export has no link field, but the shop builds
+    # it from the German name and the number: «Tasse aus Keramik 300 ml» 140_00343 → /shop/tasse-aus-keramik-300-ml-140-00343, with
+    # the variant of the colour (else the main variant) as ?variant=. Checked against the shop: a wrong name gives a 404.
+    def product_link(self, product_reference: str, colour: str = "") -> str:
+        reference = product_reference.strip()
+        article = self.find_article(reference)
+        if article is None:
+            article = next((item for item in self.get_index().articles.values() if any(v.sku == reference for v in item.variants)), None)
+        if article is None or not article.name.strip():
+            return ""
+        wanted = colour.strip().casefold()
+        variant = next((v.sku for v in article.variants if v.sku == reference), "") or next(
+            (v.sku for v in article.variants if wanted and v.colour.strip().casefold() == wanted), ""
+        )
+        variant = variant or article.main_variant or article.sku
+        base = self.get_config().shop_url.rstrip("/")
+        return f"{base}/shop/{shop_slug(article.name)}-{article.sku.replace('_', '-')}?variant={variant}"
+
     def is_shop_article(self, product: Product) -> bool:
         return self.find_article(product.product_reference) is not None
 
@@ -360,6 +392,29 @@ class OnlineshopController:
         pricing = self._price(product_reference, quantity, finishing, finishing_sides, details)
         return pricing.warnings if pricing is not None else []
 
+    # The delivery time the shop's configurator shows (Tim, 14.12.2026: the tool picks the Liefertext, the salesperson confirms):
+    # the supplier's longest time reached by the quantity plus the transport, the shop's default when that is under 3 days,
+    # then the longest print time reached by the quantity of the chosen techniques.
+    def delivery_time(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int) -> ShopDeliveryTime | None:
+        article = self.find_article(product_reference)
+        if article is None:
+            return None
+        transport = int(article.transport_days or 0)
+        article_days = _days_for(article.lead_times, quantity)
+        default = article_days + transport < SHOP_MINIMUM_DELIVERY_DAYS
+        if default:
+            article_days, transport = SHOP_DEFAULT_DELIVERY_DAYS, 0
+        techniques = self.get_index().techniques
+        codes = _technique_codes(finishing, finishing_sides)
+        print_days = max((_days_for(techniques[code].lead_times, quantity) for code in codes if code in techniques), default=0)
+        return ShopDeliveryTime(
+            days=article_days + transport + print_days,
+            article_days=article_days,
+            transport_days=transport,
+            print_days=print_days,
+            default=default,
+        )
+
     def calculate(
         self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str = ""
     ) -> ShopLineCalculation | None:
@@ -425,6 +480,11 @@ def _finishing_texts(details: str, count: int) -> list[str]:
 
 
 # "1238_tampondruck_r2_1" with 2 sides is the same technique on two positions; "a+b" are two positions with different techniques.
+# The longest of the working days whose quantity the order reaches (the shop takes the maximum, not the last tier).
+def _days_for(lead_times: list[LeadTime], quantity: float) -> int:
+    return max((int(lead_time.days) for lead_time in lead_times if quantity >= lead_time.from_quantity), default=0)
+
+
 def _technique_codes(finishing: str, finishing_sides: int) -> list[str]:
     codes = [code.strip() for code in finishing.split(FINISHING_SEPARATOR) if code.strip()]
     if len(codes) == 1 and finishing_sides > 1:
@@ -516,3 +576,12 @@ def _supplier_article_key(supplier_id: str) -> str:
     supplier, _, number = supplier_id.partition("_")
     digits = _ARTICLE_NUMBER.sub("", number.casefold()).rstrip("0")
     return f"{supplier}|{digits}" if supplier and digits else ""
+
+
+# The shop's form of a name in its links: lower case, umlauts as ae/oe/ue, every other run of signs one hyphen.
+def shop_slug(name: str) -> str:
+    text = name.casefold()
+    for umlaut, spelled in (("ä", "ae"), ("ö", "oe"), ("ü", "ue")):
+        text = text.replace(umlaut, spelled)
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", text).strip("-")

@@ -78,6 +78,16 @@ class DraftHeader(BaseModel):
     # Status of the offer (Offen, Erhalten, Verloren ...) and Lieferung (Frei Haus, nach Aufwand) as enventa has them (Tim, 07.12.2026).
     status: str = ""
     delivery_terms: str = ""
+    # Liefertext 1 as the tool picked it from the shop's delivery time (Tim, 14.12.2026: the salesperson only confirms); it follows the
+    # positions until the salesperson chooses a text. The note says why, so nobody has to look it up in the shop.
+    delivery_text_auto: bool = False
+    delivery_text_note: str = ""
+
+
+# A Liefertext for delivery times up to a number of days (calendar days, as the shop counts them); the first rule that fits wins.
+class DeliveryTextRule(BaseModel):
+    max_days: int
+    text: str
 
 
 # The choices of the header fields as enventa offers them. bb's lists are internal (names, its own carrier customer number): they live
@@ -97,6 +107,8 @@ class ErpHeaderOptions(BaseModel):
     staff_codes: dict[str, str] = {}
     default_delivery_text_1: str = ""
     default_delivery_text_2: str = ""
+    # Liefertext 1 by the shop's delivery time of the positions; set only in the local data/kopfdaten.json, without rules no pick.
+    delivery_text_rules: list[DeliveryTextRule] = []
     # bb's rule (Tim, 01.12.2026): without terms of the customer, 30 days net.
     default_payment_terms: str = "30 Tage netto"
     # enventa's choices for the status of an offer and the delivery terms (Tim, 07.12.2026); by rule a new quote is «Erhalten» with
@@ -159,6 +171,10 @@ class SetupArticleRule(BaseModel):
 
 class PkonfigArticles(BaseModel):
     articles: list[PkonfigArticle] = []
+    # The Importquote (IQ) of a newly entered article (price list, URL, supplier offer) by the ERP number of its supplier, where the
+    # supplier's shop articles share one; any other supplier gets the default (Tim, 14.12.2026). Values only in the local file.
+    import_quotas: dict[str, float] = {}
+    default_import_quota: float = 1.0
     # Categories of the online shop that hold food, as the export names them; a category counts when it starts with one of these
     # (e.g. a main category and the code of its subcategories). Only in the local file.
     food_categories: list[str] = []

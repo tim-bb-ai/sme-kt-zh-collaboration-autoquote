@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -14,6 +15,8 @@ from auto_quote.controllers.onlineshop import (
 )
 from auto_quote.controllers.quote import QuoteController
 from auto_quote.controllers.quote_calculation import (
+    IMPORT_QUOTA_LABEL,
+    IMPORT_QUOTA_SOURCES,
     OWN_ROW_KEY,
     AncillaryCharge,
     QuoteCalculationController,
@@ -32,6 +35,7 @@ from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
 from auto_quote.models.quote_calculation import CalculatedComponent, CalculationComponent, ComponentGroup, LineCalculation
 from auto_quote.models.quote_draft import (
     DraftCustomer,
+    DraftHeader,
     DraftInstruction,
     DraftPosition,
     DraftPositionInput,
@@ -51,6 +55,7 @@ from auto_quote.models.quote_draft import (
     ReviewKind,
     SupplierNote,
 )
+from auto_quote.onlineshop.models import ShopDeliveryTime
 from auto_quote.onlineshop.search import ShopArticleOptions, ShopSearchResult
 from auto_quote.price_lists.calculation import apply_component_edits
 from auto_quote.utils.ids import generate_id
@@ -58,6 +63,8 @@ from auto_quote.utils.json_schema import build_strict_object
 from auto_quote.utils.offer_text import FINISHING_LABEL, TEXTILE_SIZE_LABEL, capitalised_line, offer_text
 
 
+# The shop counts its delivery days on the calendar (it skips holidays, not weekends), so a week has 7 of them.
+DAYS_PER_WEEK = 7
 NOTE_SHOP = "Onlineshop"
 NOTE_PRICE_LIST = "Preisliste"
 NOTE_CATALOGUE = "Katalog"
@@ -275,7 +282,7 @@ class QuoteDraftController:
     # Header fields left empty get the defaults (payment terms 30 days net, the usual delivery texts); shown, saved with the next change.
     def _with_header_defaults(self, draft: QuoteDraft) -> QuoteDraft:
         options = self.get_header_options()
-        header = draft.header
+        header = self._with_delivery_suggestion(draft, options)
         defaults = {
             "delivery_text_1": header.delivery_text_1 or options.default_delivery_text_1,
             "delivery_text_2": header.delivery_text_2 or options.default_delivery_text_2,
@@ -284,6 +291,33 @@ class QuoteDraftController:
             "delivery_terms": header.delivery_terms or options.default_delivery_terms,
         }
         return draft.model_copy(update={"header": header.model_copy(update=defaults)})
+
+    # Liefertext 1 from the shop's delivery time (Tim, 14.12.2026): the longest of the shop positions decides, the rules of the local
+    # header options turn its days into a text. The tool's pick follows the positions until the salesperson chooses a text;
+    # the note gives the reason either way.
+    def _with_delivery_suggestion(self, draft: QuoteDraft, options: ErpHeaderOptions) -> DraftHeader:
+        header = draft.header
+        if self.onlineshop_controller is None or not options.delivery_text_rules:
+            return header
+        longest: tuple[ShopDeliveryTime, DraftPosition] | None = None
+        for position in draft.positions:
+            if position.source != PositionSource.SHOP or not position.product_reference:
+                continue
+            time = self.onlineshop_controller.delivery_time(
+                position.product_reference, position.quantity, position.finishing, position.finishing_sides
+            )
+            if time is not None and (longest is None or time.days > longest[0].days):
+                longest = (time, position)
+        if longest is None:
+            return header.model_copy(update={"delivery_text_note": ""})
+        time, position = longest
+        rule = next((rule for rule in options.delivery_text_rules if time.days <= rule.max_days), None)
+        if rule is None:
+            rule = options.delivery_text_rules[-1]
+        note = _delivery_note(time, position, rule.text)
+        if header.delivery_text_1 and not header.delivery_text_auto:
+            return header.model_copy(update={"delivery_text_note": note})
+        return header.model_copy(update={"delivery_text_1": rule.text, "delivery_text_auto": True, "delivery_text_note": note})
 
     # A draft without customer number takes the customer of the list that fits the request (CustomerDirectory.match), as choosing it in
     # the customer field does: number, company and address from the list; e-mail and phone of the request stay, they are the contact's.
@@ -360,7 +394,11 @@ class QuoteDraftController:
         if draft_update.customer is not None:
             changes["customer"] = draft.customer.model_copy(update=draft_update.customer.model_dump(exclude_none=True))
         if draft_update.header is not None:
-            changes["header"] = draft.header.model_copy(update=draft_update.header.model_dump(exclude_none=True))
+            header_changes = draft_update.header.model_dump(exclude_none=True)
+            if "delivery_text_1" in header_changes:
+                # The salesperson chose Liefertext 1: it stays, the tool no longer picks it.
+                header_changes["delivery_text_auto"] = False
+            changes["header"] = draft.header.model_copy(update=header_changes)
         saved = await self._save(extraction_id, draft.model_copy(update=changes), positions_changed=False)
         # Another language: the texts are translated right away, so the PDF preview that follows is quick.
         if self.translation_controller is not None and draft_update.language is not None and draft_update.language != draft.language:
@@ -1088,9 +1126,16 @@ class QuoteDraftController:
             # The position of the one-off costs stays right below its article, also with an article number of the closing lines.
             priced = priced.model_copy(update={"closing": False, "source": PositionSource.MANUAL})
         follows = self.calculation_controller is not None and self.calculation_controller.follows_extension(priced)
+        calculation = None
+        if not follows and priced.source in IMPORT_QUOTA_SOURCES and not priced.closing and not priced.ancillary_for:
+            # A new article whose supplier has an Importquote above 1 (Tim, 14.12.2026) is sold at the P-Konfig's price, as in the ERP.
+            calculation = self._calculation(priced)
+            follows = calculation is not None and any(
+                row.group == ComponentGroup.ARTICLE and row.factors.get(IMPORT_QUOTA_LABEL, 1.0) != 1.0 for row in calculation.components
+            )
         if not priced.component_edits and not priced.ancillary_shown and not follows:
             return priced
-        calculation = self._calculation(priced)
+        calculation = calculation or self._calculation(priced)
         if calculation is None or calculation.calculated_price is None:
             return priced
         note = (
@@ -1444,3 +1489,22 @@ def _customer_from_quote(quote: Quote) -> DraftCustomer:
         street=lines[0] if len(lines) >= 2 else "",
         postal_city=lines[-1] if lines else "",
     )
+
+
+# Why Liefertext 1 is what the tool picked, in the shop's terms, e.g. «Gemäss Shop (<article>, 250 Stk.): Lieferfrist 20 Tage +
+# Transport 3 Tage + Druck 5 Tage = 28 Tage (ca. 4 Wochen) → «…»».
+def _delivery_note(time: ShopDeliveryTime, position: DraftPosition, text: str) -> str:
+    parts = [f"{'Shop-Standard' if time.default else 'Lieferfrist'} {_days(time.article_days)}"]
+    if time.transport_days:
+        parts.append(f"Transport {_days(time.transport_days)}")
+    if time.print_days:
+        parts.append(f"Druck {_days(time.print_days)}")
+    weeks = math.ceil(time.days / DAYS_PER_WEEK)
+    return (
+        f"Gemäss Shop ({position.product_reference}, {position.quantity:g} Stk.): {' + '.join(parts)} = {_days(time.days)} "
+        f"(ca. {weeks} {'Woche' if weeks == 1 else 'Wochen'}) → «{text}»"
+    )
+
+
+def _days(days: int) -> str:
+    return f"{days} {'Tag' if days == 1 else 'Tage'}"

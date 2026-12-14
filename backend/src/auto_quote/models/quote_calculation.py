@@ -105,6 +105,8 @@ class LineCalculation(BaseModel):
     calculated_margin_percent: float | None = None
     quoted_margin: float | None = None
     quoted_margin_percent: float | None = None
+    # The Memo field of the P-Konfig, filled live by the local extensions (e.g. the CO2 of the calculation); handed over to the ERP.
+    memo: str = ""
 
 
 class QuoteCalculation(BaseModel):

@@ -57,6 +57,9 @@ ABOVE_STEPS_WARNING = "Nebenkosten über der höchsten Stufe: EK als VP übernom
 ANCILLARY_LABEL = "Nebenkosten"
 # Margen-Obergrenze (Tim, 08.12.2026): it applies to articles entered new, from a URL or a supplier offer, only.
 MARGIN_CAP_SOURCES = (PositionSource.URL, PositionSource.SUPPLIER_OFFER)
+# Newly entered articles get an Importquote of their own (the shop's articles have theirs from the PIM).
+IMPORT_QUOTA_SOURCES = (PositionSource.CATALOGUE, PositionSource.URL, PositionSource.SUPPLIER_OFFER)
+IMPORT_QUOTA_LABEL = "IQ"
 MARGIN_CAP_NOTE = "Margen-Obergrenze: LF {before:g} auf {after:g}"
 MARGIN_STEP_NOTE = " (Stufe bis CHF {up_to:g}: {percentage:g} %)"
 # The lowered LF has two decimals as in enventa (Tim, 09.12.2026), cut down so the margin never goes above the limit.
@@ -159,8 +162,11 @@ class QuoteCalculationController:
         settings = self._pkonfig_articles()
         closing = position is not None and position.closing
         rows = self._erp_references(list(components), line.quantity, settings) or _own_row(line, closing)
+        if position is not None and position.source in IMPORT_QUOTA_SOURCES:
+            rows = [_with_import_quota(row, settings, line.quantity) for row in rows]
         rows += self._automatic_rows(line, rows, settings, position)
-        rows = self.extensions.adjust_rows(PositionContext(line=line, position=position), rows)
+        context = PositionContext(line=line, position=position)
+        rows = self.extensions.adjust_rows(context, rows)
         if position is not None and not closing and position.source in MARGIN_CAP_SOURCES:
             rows = self._with_margin_cap(rows, line.quantity)
         rows = apply_component_edits(rows, edits, line.quantity)
@@ -169,7 +175,9 @@ class QuoteCalculationController:
         # The row of its own has no EK until the salesperson enters one: until then the cost and the margin are not known.
         if not closing and any(row.key == OWN_ROW_KEY and not row.edited for row in rows):
             cost_complete = False
-        return line_calculation(line, rows, note, cost_complete)
+        calculation = line_calculation(line, rows, note, cost_complete)
+        memo = self.extensions.memo(context, calculation.components) if not closing else ""
+        return calculation.model_copy(update={"memo": memo}) if memo else calculation
 
     # Margen-Obergrenze (Tim, 08.12.2026): a new article whose calculated margin is above the limit set in the admin is sold at the
     # limit. The factor LF of its rows goes down by the same share, so the P-Konfig itself gives the price; rows with an LF of 1 or
@@ -246,6 +254,10 @@ class QuoteCalculationController:
                     changes["note"] = f"{ABOVE_STEPS_NOTE}; {row.note}".strip("; ")
             elif row.reference.endswith(HANDLING_SUFFIX) and settings.handling_article:
                 changes = {"reference": settings.handling_article}
+            elif row.group == ComponentGroup.FINISHING and (article := self._technique_erp_article(row)):
+                # A shop technique the ERP has as an article of its own (its ERP designation in the export is an article number) is
+                # named with it instead of the general finishing article (Tim, 14.12.2026).
+                changes = {"reference": article}
             elif row.group == ComponentGroup.FINISHING and self._is_own_technique(row):
                 # A shop technique the company keeps itself (not from a supplier's data feed) is an ERP article of its own: its code
                 # stays in the P-Konfig instead of the general finishing article (Tim, 11.12.2026).
@@ -275,6 +287,12 @@ class QuoteCalculationController:
         text = row.label.casefold()
         rule = next((rule for rule in settings.finishing_rules if any(word.casefold() in text for word in rule.words)), None)
         return rule.article if rule is not None else settings.finishing_article
+
+    def _technique_erp_article(self, row: CalculatedComponent) -> str:
+        if self.onlineshop_controller is None:
+            return ""
+        technique = self.onlineshop_controller.get_index().techniques.get(row.reference)
+        return technique.erp_article if technique is not None else ""
 
     def _is_shop_technique(self, row: CalculatedComponent) -> bool:
         return self.onlineshop_controller is not None and row.reference in self.onlineshop_controller.get_index().techniques
@@ -493,6 +511,16 @@ def _capped(rows: list[CalculatedComponent], limit: float | None, quantity: floa
     share = (target - (price - scaled_price)) / scaled_price
     pieces = decimal(quantity) if quantity > 0 else Decimal(1)
     return [_with_factor_share(row, share, pieces, step_note) if _scalable(row) else row for row in rows]
+
+
+# The Importquote of a newly entered article's row (Tim, 14.12.2026): set by itself, the supplier's where its shop articles share one,
+# else the default; a row that has one (e.g. changed in the P-Konfig) keeps it. Like LF it goes into the gross price, as in the ERP.
+def _with_import_quota(row: CalculatedComponent, settings: PkonfigArticles, quantity: float) -> CalculatedComponent:
+    if row.group != ComponentGroup.ARTICLE or SUPPLIER_FACTOR_LABEL not in row.factors or IMPORT_QUOTA_LABEL in row.factors:
+        return row
+    quota = settings.import_quotas.get(row.supplier.strip(), settings.default_import_quota)
+    component = CalculationComponent(**row.model_dump(include=set(CalculationComponent.model_fields)))
+    return calculate_component(component.model_copy(update={"factors": {**row.factors, IMPORT_QUOTA_LABEL: quota}}), decimal(quantity or 1))
 
 
 # The sales value of a position: the price of all its rows per piece times the quantity.

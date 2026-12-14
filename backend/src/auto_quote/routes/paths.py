@@ -25,6 +25,8 @@ class ApiPaths:
     EXTRACTION_ATTACHMENT = f"{EXTRACTION}/attachments/{{attachment_id}}"
     EXTRACTION_FOLLOW_UP_EML = f"{EXTRACTION}/follow-up.eml"
     EXTRACTION_GRAPHIC_REQUEST_EML = f"{EXTRACTION}/graphic-request.eml"
+    EXTRACTION_SAMPLE_REQUEST = f"{EXTRACTION}/sample-request"
+    EXTRACTION_SAMPLE_ORDER_EML = f"{EXTRACTION}/sample-order.eml"
     GRAPHIC_DESIGNERS = f"{API}/graphic-designers"
     QUOTE_DRAFT = f"{EXTRACTION}/draft"
     QUOTE_HEADER_OPTIONS = f"{API}/quote-header-options"

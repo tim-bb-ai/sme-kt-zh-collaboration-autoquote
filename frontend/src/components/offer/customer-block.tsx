@@ -36,8 +36,10 @@ const FIELDS: { key: keyof DraftCustomer; wide?: boolean }[] = [
 // VK and ABW offer only the people of bb's areas Sales and Order Processing, found also by their short sign (Tim, 02.12.2026).
 // Lieferung takes only enventa's choices (Tim, 07.12.2026). The status of the offer is not shown: it is set by itself (the default of
 // the header options) and changes later in enventa (Tim, 08.12.2026).
+type HeaderTextField = Exclude<keyof DraftHeader, "delivery_text_auto" | "delivery_text_note">;
+
 const HEADER_FIELDS: {
-    key: keyof DraftHeader;
+    key: HeaderTextField;
     options: (options: ErpHeaderOptions) => string[];
     wide?: boolean;
     staff?: boolean;
@@ -101,7 +103,7 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
     const customer = draft.customer;
     const staffAliases = codesByName(headerOptions.staff_codes);
     const save = (key: keyof DraftCustomer) => (value: string) => void workspace.updateDraft({ customer: { [key]: value } });
-    const saveHeader = (key: keyof DraftHeader) => (value: string) => void workspace.updateDraft({ header: { [key]: value } });
+    const saveHeader = (key: HeaderTextField) => (value: string) => void workspace.updateDraft({ header: { [key]: value } });
 
     const suggest = (key: keyof DraftCustomer) => (text: string) => {
         window.clearTimeout(searchTimer.current);
@@ -227,19 +229,40 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                         className="sm:col-span-2 lg:col-span-4"
                         inputClassName="font-semibold"
                     />
-                    {HEADER_FIELDS.map((field) => (
-                        <ComboField
-                            key={field.key}
-                            label={t(`offer.customer.headerFields.${field.key}`)}
-                            value={draft.header[field.key]}
-                            options={field.options(headerOptions)}
-                            onCommit={saveHeader(field.key)}
-                            chooseLabel={t("offer.customer.chooseOption")}
-                            aliases={field.staff === true ? staffAliases : undefined}
-                            onlyOptions={field.staff === true || field.fixed === true}
-                            className={field.wide === true ? "sm:col-span-2" : undefined}
-                        />
-                    ))}
+                    {HEADER_FIELDS.map((field) => {
+                        const combo = (
+                            <ComboField
+                                key={field.key}
+                                label={t(`offer.customer.headerFields.${field.key}`)}
+                                value={draft.header[field.key]}
+                                options={field.options(headerOptions)}
+                                onCommit={saveHeader(field.key)}
+                                chooseLabel={t("offer.customer.chooseOption")}
+                                aliases={field.staff === true ? staffAliases : undefined}
+                                onlyOptions={field.staff === true || field.fixed === true}
+                                className={field.wide === true ? "sm:col-span-2" : undefined}
+                            />
+                        );
+                        // Liefertext 1 with the reason of the tool's pick (Tim, 14.12.2026: the salesperson only confirms it).
+                        if (field.key !== "delivery_text_1" || draft.header.delivery_text_note === "") {
+                            return combo;
+                        }
+                        return (
+                            <div key={field.key} className="flex flex-col gap-1 sm:col-span-2">
+                                <ComboField
+                                    label={t(`offer.customer.headerFields.${field.key}`)}
+                                    value={draft.header.delivery_text_1}
+                                    options={field.options(headerOptions)}
+                                    onCommit={saveHeader(field.key)}
+                                    chooseLabel={t("offer.customer.chooseOption")}
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                    {draft.header.delivery_text_auto ? t("offer.customer.deliveryPicked") : ""}
+                                    {draft.header.delivery_text_note}
+                                </p>
+                            </div>
+                        );
+                    })}
                 </div>
             </div>
         </section>
