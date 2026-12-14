@@ -22,6 +22,8 @@ BRAND_PREFIX = "000"
 TYPE_SUFFIX = "00000"
 # An alternative costs at most this factor more or less than the article it replaces.
 PRICE_CLASS_FACTOR = 2.0
+# How much the price difference counts against the words in common when ranking similar articles.
+PRICE_DISTANCE_WEIGHT = 0.3
 # Articles the customer cannot order in the requested quantity (below the minimum) count less.
 BELOW_MINIMUM_FACTOR = 0.5
 
@@ -129,7 +131,8 @@ class ShopSearch:
             _result(self.index.articles[reference], quantity, "passt zu: " + ", ".join(words[:4])) for _, reference, words in scored[:limit]
         ]
 
-    # Articles of the same type (deepest shop category) in the same price class, closest in price first.
+    # Articles of the same type (deepest shop category) in the same price class; the most words in common with the article (names
+    # weigh more) and the closest price first (Tim, 14.12.2026: the two most similar articles, not only the closest price).
     def similar(self, reference: str, quantity: float, limit: int) -> list[ShopSearchResult]:
         article = self.index.articles.get(reference)
         if article is None:
@@ -141,6 +144,7 @@ class ShopSearch:
         types = [category for category in categories if category.split("_")[0].endswith(TYPE_SUFFIX)]
         target = max(types or categories)
         price = _price(article, quantity)
+        names, all_words = self.words.get(reference, (set(), set()))
         candidates = []
         for other_reference, other in self.index.articles.items():
             if other_reference == reference or target not in other.categories:
@@ -148,14 +152,18 @@ class ShopSearch:
             other_price = _price(other, quantity)
             if price and other_price and not (price / PRICE_CLASS_FACTOR <= other_price <= price * PRICE_CLASS_FACTOR):
                 continue
-            distance = abs(math.log(other_price / price)) if price and other_price else 1.0
+            other_names, other_words = self.words.get(other_reference, (set(), set()))
+            common = NAME_WEIGHT * len(names & other_names) + len(all_words & other_words)
+            total = NAME_WEIGHT * len(names | other_names) + len(all_words | other_words)
+            price_distance = abs(math.log(other_price / price)) if price and other_price else 1.0
+            distance = (1 - common / total if total else 1.0) + PRICE_DISTANCE_WEIGHT * price_distance
             if not _orderable(other, quantity):
                 distance += 1.0
             candidates.append((distance, other_reference))
         candidates.sort()
         label = _label(target)
         return [
-            _result(self.index.articles[other], quantity, f"gleiche Kategorie ({label}), ähnlicher Preis")
+            _result(self.index.articles[other], quantity, f"gleiche Kategorie ({label}), ähnliche Beschreibung und Preis")
             for _, other in candidates[:limit]
         ]
 

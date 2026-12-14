@@ -16,7 +16,7 @@ from auto_quote.models.document_file import DocumentFileStorage
 from auto_quote.models.extraction import ExtractedField, SimilarDocument
 from auto_quote.models.indexed_document import DocumentCategory
 from auto_quote.models.product import Product, ProductDatabase
-from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
+from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType, ShopAlert
 from auto_quote.models.quote_configuration import QuoteConfigurationDatabase
 from auto_quote.onlineshop.catalogue import is_shop_product
 from auto_quote.utils.offer_text import finishing_with_positions
@@ -168,8 +168,28 @@ class QuoteController:
         except ValidationError as e:
             logger.error(f"Error parsing the quote returned by the model: {e}")
             raise LLMResponseError("The model returned a quote that does not match the build_quote tool") from e
-        new_quote = self._with_shop_rules(new_quote, message, products)
+        new_quote = await self._with_alternatives(self._with_shop_rules(new_quote, message, products), quote)
         return self.quote_completer(new_quote, quote) if self.quote_completer is not None else new_quote
+
+    # The pop-up of articles the customer cannot get as asked gets the two most similar shop articles; an adjustment keeps the alerts
+    # of the quote it replaces for articles still in it (its quantity is already the minimum, so the rule does not find them again).
+    async def _with_alternatives(self, quote: Quote, previous: Quote | None) -> Quote:
+        if self.onlineshop_controller is None:
+            return quote
+        references = {line.product_reference for line in quote.lines}
+        found = {alert.product_reference for alert in quote.shop_alerts}
+        kept = [
+            alert
+            for alert in (previous.shop_alerts if previous is not None else [])
+            if alert.product_reference in references and alert.product_reference not in found
+        ]
+        alerts = []
+        for alert in [*quote.shop_alerts, *kept]:
+            if not alert.alternatives:
+                alternatives = await self.onlineshop_controller.alternatives(alert.product_reference, alert.quantity)
+                alert = alert.model_copy(update={"alternatives": alternatives})
+            alerts.append(alert)
+        return quote.model_copy(update={"shop_alerts": alerts})
 
     # Shop articles follow the shop (Tim, 10.12.2026, R01): a quantity below the shop's minimum is quoted with the minimum, told to sales
     # and to the customer; a print gets as many colours as the customer's logos have, when the article offers that.
@@ -184,6 +204,7 @@ class QuoteController:
         lines: list[QuoteLine] = []
         questions = list(quote.questions_for_sales)
         notes = list(quote.customer_notes)
+        alerts: list[ShopAlert] = []
         drop_colour_questions = drop_minimum_questions = drop_quantity_questions = False
         for line in quote.lines:
             product = by_reference.get(line.product_reference or "")
@@ -205,6 +226,16 @@ class QuoteController:
                 details, shop.finishing_positions(product.product_reference, finishing, line.finishing_sides, variant_text)
             )
             minimum = shop.minimum_quantity(product.product_reference, variant_text)
+            reasons = []
+            if minimum and 0 < quantity < minimum:
+                reasons.append(f"Gewünscht sind {quantity:g} Stk., im Onlineshop ist der Artikel erst ab {minimum:g} Stk. bestellbar.")
+            shortage = shop.stock_shortage(product.product_reference, quantity, line.colour, variant_text)
+            if shortage:
+                reasons.append(f"Nicht genug an Lager für {quantity:g} Stk.: {shortage}.")
+            if reasons:
+                alerts.append(
+                    ShopAlert(product_reference=product.product_reference, title=title, quantity=quantity, reason=" ".join(reasons))
+                )
             if minimum and quantity < minimum:
                 drop_minimum_questions = True
                 if quantity <= 0:
@@ -262,6 +293,7 @@ class QuoteController:
                 "total": round(sum(line.total for line in lines), PRICE_DECIMALS),
                 "questions_for_sales": [*model_questions, *own_questions],
                 "customer_notes": notes,
+                "shop_alerts": alerts,
             }
         )
 

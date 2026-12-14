@@ -53,6 +53,28 @@ class MissingProduct(BaseModel):
     quantity: float = 0
 
 
+# A shop article offered instead (ShopAlert): name, shop price for the customer's quantity, minimum quantity, stock and shop link.
+class ShopAlternative(BaseModel):
+    product_reference: str
+    name: str
+    price: float | None = None
+    min_quantity: float | None = None
+    stock: str = ""
+    link: str = ""
+    reason: str = ""
+
+
+# A shop article the customer cannot get as asked: a quantity below the shop's minimum, or more than the supplier has in stock
+# where the PIM keeps the stock. The view shows it as a pop-up with the reason and the two most similar articles (Tim, 14.12.2026).
+class ShopAlert(BaseModel):
+    product_reference: str
+    title: str
+    # The quantity the customer asked for.
+    quantity: float = 0
+    reason: str
+    alternatives: list[ShopAlternative] = []
+
+
 class Quote(BaseModel):
     customer: str
     title: str
@@ -85,3 +107,5 @@ class Quote(BaseModel):
     questions_for_sales: list[str] = []
     # Not printed: what the reply mail tells the customer about the quote, e.g. that it is made for the shop's minimum quantity.
     customer_notes: list[str] = []
+    # Not printed: shop articles the customer cannot get as asked, shown to the salesperson as a pop-up.
+    shop_alerts: list[ShopAlert] = []

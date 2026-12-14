@@ -353,6 +353,26 @@ export interface ErpHeaderOptions {
     delivery_terms: string[];
 }
 
+// A shop article offered instead (ShopAlert): shop price for the customer's quantity, minimum quantity, stock text and shop link.
+export interface ShopAlternative {
+    product_reference: string;
+    name: string;
+    price: number | null;
+    min_quantity: number | null;
+    stock: string;
+    link: string;
+    reason: string;
+}
+
+// A shop article the customer cannot get as asked (below the minimum quantity, not enough in stock), shown once as a pop-up.
+export interface ShopAlert {
+    product_reference: string;
+    title: string;
+    quantity: number;
+    reason: string;
+    alternatives: ShopAlternative[];
+}
+
 export interface QuoteDraft {
     number: string;
     customer: DraftCustomer;
@@ -368,6 +388,8 @@ export interface QuoteDraft {
     // Texts of the customer documents translated by the model, per language: German text to translated text.
     translations: Partial<Record<QuoteLanguage, Record<string, string>>>;
     review_items: ReviewItem[];
+    // Missing in drafts of a backend that does not know the pop-up yet.
+    shop_alerts?: ShopAlert[];
     // Handovers to enventa, oldest first.
     erp_handovers: HandoverRecord[];
     outdated: boolean;

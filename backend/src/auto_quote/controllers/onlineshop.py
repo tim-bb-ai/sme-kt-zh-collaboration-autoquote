@@ -10,6 +10,7 @@ from loguru import logger
 
 from auto_quote.errors import ConfigurationFileError
 from auto_quote.models.product import Product, ProductDatabase, ProductInput
+from auto_quote.models.quote import ShopAlternative
 from auto_quote.models.quote_calculation import CalculatedComponent
 from auto_quote.onlineshop.catalogue import build_shop_product, format_finishings, is_shop_product
 from auto_quote.onlineshop.live import LiveShopPrices
@@ -24,7 +25,7 @@ from auto_quote.onlineshop.models import (
     ShopIndex,
     ShopVariant,
 )
-from auto_quote.onlineshop.pricing import ShopPricing, finishing_positions, price_configuration, sales_exchange_rate
+from auto_quote.onlineshop.pricing import ShopPricing, finishing_positions, price_configuration, sales_exchange_rate, stock_text
 from auto_quote.onlineshop.reader import read_shop_export
 from auto_quote.onlineshop.search import (
     ShopArticleInfo,
@@ -51,6 +52,9 @@ TECHNIQUES_PATTERN = "Drucktechniken*.csv"
 FINISHING_SEPARATOR = "+"
 # The shop's configurator: under 3 days of the supplier and transport it takes 20 (its default).
 SHOP_MINIMUM_DELIVERY_DAYS = 3
+# Alternatives for an article the customer cannot get as asked: the two most similar of the closest candidates (Tim, 14.12.2026).
+ALTERNATIVE_COUNT = 2
+ALTERNATIVE_CANDIDATES = 20
 SHOP_DEFAULT_DELIVERY_DAYS = 20
 FINISHING_TEXT_PREFIX = "Veredelung: "
 _FINISHING_PART = re.compile(r"veredelung\s*\d*\s*:", re.IGNORECASE)
@@ -196,6 +200,53 @@ class OnlineshopController:
 
     async def similar(self, product_reference: str, quantity: float, limit: int) -> list[ShopSearchResult]:
         return (await self._get_search()).similar(product_reference.strip(), quantity, limit)
+
+    # The most similar articles (same type, closest price) the customer can get as asked: from the minimum quantity on and, where the
+    # PIM keeps the stock, enough in stock; when fewer fit, the closest of the others fill up.
+    async def alternatives(self, product_reference: str, quantity: float, limit: int = ALTERNATIVE_COUNT) -> list[ShopAlternative]:
+        found = await self.similar(product_reference, quantity, ALTERNATIVE_CANDIDATES)
+
+        def fits(result: ShopSearchResult) -> bool:
+            below_minimum = bool(result.min_quantity) and 0 < quantity < (result.min_quantity or 0)
+            return not below_minimum and not self.stock_shortage(result.product_reference, quantity)
+
+        chosen = [result for result in found if fits(result)][:limit]
+        chosen += [result for result in found if result not in chosen][: limit - len(chosen)]
+        return [
+            ShopAlternative(
+                product_reference=result.product_reference,
+                name=result.name,
+                price=result.price,
+                min_quantity=result.min_quantity,
+                stock=self._stock_of(result.product_reference),
+                link=self.product_link(result.product_reference),
+                reason=result.reason,
+            )
+            for result in chosen
+        ]
+
+    # More than the supplier has, where the PIM keeps the stock: stock plus the next incoming quantity of the variant the text names
+    # (else of the colour, else of the best variant) below the quantity. The stock text, or "" when there is enough or no stock is kept.
+    def stock_shortage(self, product_reference: str, quantity: float, colour: str = "", text: str = "") -> str:
+        article = self.find_article(product_reference)
+        if article is None or quantity <= 0 or not article.variants:
+            return ""
+        named = self.numbered_variant(product_reference, text) if text else None
+        coloured = [variant for variant in article.variants if colour and variant.colour.casefold() == colour.strip().casefold()]
+        variants = [named] if named is not None else coloured or article.variants
+        if any(variant.stock is None for variant in variants):
+            return ""
+        best = max(variants, key=lambda variant: (variant.stock or 0) + (variant.stock_incoming or 0))
+        if (best.stock or 0) + (best.stock_incoming or 0) >= quantity:
+            return ""
+        return stock_text(self.get_index(), best)
+
+    # The stock of the variant with the most pieces (in stock and incoming), where the PIM keeps the stock.
+    def _stock_of(self, product_reference: str) -> str:
+        article = self.find_article(product_reference)
+        kept = [variant for variant in article.variants if variant.stock is not None] if article is not None else []
+        best = max(kept, key=lambda variant: (variant.stock or 0) + (variant.stock_incoming or 0), default=None)
+        return stock_text(self.get_index(), best) if best is not None else ""
 
     async def _get_search(self) -> ShopSearch:
         index = self.get_index()

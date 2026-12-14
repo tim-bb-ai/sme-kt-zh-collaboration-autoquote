@@ -1070,6 +1070,7 @@ class QuoteDraftController:
             review_items.append(ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=REVIEW_SALUTATION))
         return QuoteDraft(
             customer_notes=list(quote.customer_notes),
+            shop_alerts=list(quote.shop_alerts),
             number=quote.number,
             customer=customer.model_copy(update=filled),
             review_items=review_items,

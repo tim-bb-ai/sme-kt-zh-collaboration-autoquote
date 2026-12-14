@@ -17,6 +17,7 @@ import { TranslationPanel } from "@/components/offer/translation-panel";
 import { ErpHandoverDialog } from "@/components/offer/erp-handover-dialog";
 import { GraphicRequestDialog } from "@/components/offer/graphic-request-dialog";
 import { SampleOrderDialog } from "@/components/offer/sample-order-dialog";
+import { ShopAlertDialog } from "@/components/offer/shop-alert-dialog";
 import { usePublishOpenRun } from "@/hooks/useOpenRun";
 import { useQuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 import { PositionSources, QuoteCurrencies } from "@/services/quote-draft";
@@ -259,6 +260,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
             {isHandingOver && <ErpHandoverDialog workspace={workspace} onClose={() => setIsHandingOver(false)} />}
             {isRequestingGraphic && <GraphicRequestDialog workspace={workspace} onClose={() => setIsRequestingGraphic(false)} />}
             {isOrderingSamples && <SampleOrderDialog workspace={workspace} onClose={() => setIsOrderingSamples(false)} />}
+            {extraction !== null && draft !== null && (draft.shop_alerts ?? []).length > 0 && <ShopAlertDialog extractionId={extraction.id} alerts={draft.shop_alerts ?? []} />}
             {isConfirmingReset && (
                 <ConfirmDialog
                     title={t("offer.positions.resetTitle")}

@@ -3,7 +3,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field, computed_field
 
-from auto_quote.models.quote import Quote, QuoteCurrency, QuoteLanguage, QuoteLine, QuoteLineType
+from auto_quote.models.quote import Quote, QuoteCurrency, QuoteLanguage, QuoteLine, QuoteLineType, ShopAlert
 from auto_quote.models.quote_calculation import CalculationComponent, ComponentGroup, LineCalculation
 from auto_quote.models.supplier_article import SupplierArticleData
 from auto_quote.onlineshop.search import ShopArticleInfo, ShopSearchResult
@@ -320,6 +320,8 @@ class QuoteDraft(BaseModel):
     review_items: list[ReviewItem] = []
     # Where the quote differs from the request, for the reply mail (Quote.customer_notes).
     customer_notes: list[str] = []
+    # Shop articles the customer cannot get as asked, with two alternatives (Quote.shop_alerts); shown once as a pop-up.
+    shop_alerts: list[ShopAlert] = []
     # Handovers to the ERP (enventa), oldest first; each is a folder the RPA robot reads (see ErpHandoverController).
     erp_handovers: list[HandoverRecord] = []
     # Set when the model adjusted the quote after the draft was made: the draft is made again from the adjusted quote the next time it
@@ -358,6 +360,7 @@ class QuoteDraft(BaseModel):
             language=self.language,
             currency=self.currency,
             customer_notes=self.customer_notes,
+            shop_alerts=self.shop_alerts,
             company=customer.company,
             contact=customer.contact,
             salutation=customer.salutation,
