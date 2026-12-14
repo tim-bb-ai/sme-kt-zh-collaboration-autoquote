@@ -145,7 +145,9 @@ class TemplateQuoteRenderer(QuoteRenderer):
         self._signature = [quote.sales_contact[0], quote.sales_function] if quote.sales_contact else [self.template.signature]
         # Cost lines per article and separators as the ERP prints them (utils/line_order.py).
         template = self.template
-        lines = arranged_lines(quote.lines, template.closing_line_prefixes, template.article_cost_prefixes, template.separator_text)
+        lines = arranged_lines(
+            quote.lines, template.closing_line_prefixes, template.article_cost_prefixes, template.separator_text, template.other_cost_words
+        )
         quote = quote.model_copy(update={"lines": lines})
         pages = self._lay_out(quote=quote, issue_date=self.template.test.issue_date or issue_date)
         buffer = BytesIO()

@@ -111,6 +111,8 @@ REVIEW_GRAPHIC_LINE = (
 )
 # A free line for graphic or layout proposals: bb makes them free of charge, so they are no position (Tim, 10.12.2026, R01).
 _GRAPHIC_LINE = re.compile(r"grafik|graphic|layout|gestaltungsvorschl|visualisierung|druckvorschau|mockup|mock-up", re.IGNORECASE)
+REFILL_LINE = re.compile(r"^\s*Minenfarbe:", re.MULTILINE)
+REFILL_QUESTION = re.compile(r"minen?farbe|\bmine\b", re.IGNORECASE)
 # Free lines the model sometimes makes from a rule or a word of the request instead of an article: an article number alone
 # (e.g. «123_ABC_000») or customs, which the calculation adds itself.
 _REFERENCE_ONLY = re.compile(r"^\d{3,}_\w+$")
@@ -343,10 +345,9 @@ class QuoteDraftController:
             return header.model_copy(update={"delivery_text_note": note})
         days, reason = max((time for _, time in times if time is not None), key=lambda time: time[0])
         rule = next((rule for rule in options.delivery_text_rules if days <= rule.max_days), options.delivery_text_rules[-1])
-        weeks = math.ceil(days / DAYS_PER_WEEK)
-        duration = (
-            "" if reason.endswith(", nur Produktionszeit") else f" = {_days(days)} (ca. {weeks} {'Woche' if weeks == 1 else 'Wochen'})"
-        )
+        # The rule's limit instead of the weeks: «21 Tage (ca. 3 Wochen) → ca. 4 bis 6 Wochen» read like a mistake (Tim, 14.12.2026).
+        limit = f"Regel bis {_days(rule.max_days)}" if days <= rule.max_days else f"mehr als {_days(rule.max_days)}"
+        duration = "" if reason.endswith(", nur Produktionszeit") else f" = {_days(days)}, {limit}"
         note = f"{reason}{duration} → «{rule.text}»"
         if header.delivery_text_1 and not header.delivery_text_auto:
             return header.model_copy(update={"delivery_text_note": note})
@@ -1027,8 +1028,24 @@ class QuoteDraftController:
         if quote is None:
             return QuoteDraft(customer=from_request, review_items=review_items)
         empty = [line for line in quote.lines if _is_empty_line(line) or _is_graphic_line(line)]
+        positions = [
+            await self._position_from_line(
+                line,
+                _first(values, SIZE_FIELD_KEYS),
+                _first(values, COLOUR_FIELD_KEYS),
+                without_link_variants(_first(values, ARTICLE_NUMBER_FIELD_KEYS), [mail.body for mail in extraction.mails])
+                + " "
+                + picture_variant_numbers([attachment.file_name for mail in extraction.mails for attachment in mail.attachments]),
+                "\n".join(mail.body for mail in extraction.mails),
+            )
+            for line in quote.lines
+            if line not in empty
+        ]
+        # The tool writes the refill colours itself (all of them, or the one the request names): no question about it (Tim, 14.12.2026).
+        refill_written = any(REFILL_LINE.search(position.description) for position in positions)
+        questions = [question for question in quote.questions_for_sales if not (refill_written and REFILL_QUESTION.search(question))]
         review_items = [
-            *[ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=question) for question in quote.questions_for_sales],
+            *[ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=question) for question in questions],
             *[await self._missing_product_item(product.description, product.quantity) for product in quote.missing_products],
             *[
                 ReviewItem(
@@ -1061,19 +1078,7 @@ class QuoteDraftController:
             scope_of_work=quote.scope_of_work,
             terms=quote.terms,
             language=quote.language,
-            positions=[
-                await self._position_from_line(
-                    line,
-                    _first(values, SIZE_FIELD_KEYS),
-                    _first(values, COLOUR_FIELD_KEYS),
-                    without_link_variants(_first(values, ARTICLE_NUMBER_FIELD_KEYS), [mail.body for mail in extraction.mails])
-                    + " "
-                    + picture_variant_numbers([attachment.file_name for mail in extraction.mails for attachment in mail.attachments]),
-                    "\n".join(mail.body for mail in extraction.mails),
-                )
-                for line in quote.lines
-                if line not in empty
-            ],
+            positions=positions,
         )
 
     async def _missing_product_item(self, description: str, quantity: float) -> ReviewItem:

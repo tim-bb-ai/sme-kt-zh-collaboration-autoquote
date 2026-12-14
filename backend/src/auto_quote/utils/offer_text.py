@@ -336,8 +336,8 @@ _SIDES_PART = re.compile(r"^(\d+-seitig|auf\s.+)$", re.IGNORECASE)
 _PLACE_PREPOSITION = re.compile(r"^auf\s+", re.IGNORECASE)
 
 
-# The finishing line says where the print goes, as the ERP writes it (Tim, 10.12.2026: «Tampondruck auf Schaft, 2-farbig»): the
-# technique, «auf» and the print positions the pricing chose, then colours and logo. «1-seitig» and a position the model wrote give
+# The finishing line says where the print goes, as the guide writes it (Tim, 14.12.2026: «Technik, Position, Anzahl Farben, «Logo»-Logo»,
+# e.g. «Gravur, auf Schaft, «bb»-Logo»): the technique, «, auf» and the print positions the pricing chose, then colours and logo. «1-seitig» and a position the model wrote give
 # way to them. Without exactly one finishing line or without positions the details stay as they are.
 def finishing_with_positions(details: str, positions: list[str]) -> str:
     places = list(dict.fromkeys(_PLACE_PREPOSITION.sub("", place.strip()) for place in positions if place.strip()))
@@ -350,7 +350,7 @@ def finishing_with_positions(details: str, positions: list[str]) -> str:
     if not technique:
         return details
     rest = [part for part in parts[1:] if part and not _SIDES_PART.match(part)]
-    line = f"{FINISHING_LABEL}: {technique} auf {' und '.join(places)}" + "".join(f", {part}" for part in rest)
+    line = f"{FINISHING_LABEL}: {technique}, auf {' und '.join(places)}" + "".join(f", {part}" for part in rest)
     return "\n".join(line if index == found[0] else text for index, text in enumerate(lines))
 
 

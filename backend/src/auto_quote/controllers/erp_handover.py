@@ -70,6 +70,7 @@ class ErpHandoverController:
         # Order of the positions and separator text lines as the quote prints them (QuoteTemplate, utils/line_order.py).
         closing_prefixes: list[str] | None = None,
         cost_prefixes: list[str] | None = None,
+        other_cost_words: list[str] | None = None,
         separator_text: str = "",
         divers_articles: DiversArticles | None = None,
         extensions: Extensions | None = None,
@@ -88,6 +89,7 @@ class ErpHandoverController:
         self.text_line = text_line
         self.closing_prefixes = closing_prefixes or []
         self.cost_prefixes = cost_prefixes or []
+        self.other_cost_words = other_cost_words or []
         self.separator_text = separator_text
         self.divers_articles = divers_articles or DiversArticles()
         self.extensions = extensions or Extensions()
@@ -197,7 +199,7 @@ class ErpHandoverController:
     def _arranged(self, lines: list[QuoteLine], positions: list[HandoverPosition]) -> tuple[list[HandoverPosition], dict[int, int]]:
         ordered: list[HandoverPosition] = []
         numbers: dict[int, int] = {}
-        for index in arrange_lines(lines, self.closing_prefixes, self.cost_prefixes):
+        for index in arrange_lines(lines, self.closing_prefixes, self.cost_prefixes, self.other_cost_words):
             if index is None:
                 if self.separator_text.strip():
                     ordered.append(_text_position(0, self.separator_text.strip()))

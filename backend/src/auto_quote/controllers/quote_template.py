@@ -47,7 +47,9 @@ class QuoteTemplateController:
     # The articles first with their cost lines, the other closing lines (sample, postage) last, whatever order the model or the
     # line type gave (utils/line_order.py); separators are added only when the quote is printed or handed over.
     def _order_lines(self, lines: list[QuoteLine]) -> list[QuoteLine]:
-        return arranged_lines(lines, self.template.closing_line_prefixes, self.template.article_cost_prefixes)
+        return arranged_lines(
+            lines, self.template.closing_line_prefixes, self.template.article_cost_prefixes, other_words=self.template.other_cost_words
+        )
 
     # Provisional bb scheme (Tim, 30.11.2026): YYMMDD followed by the three-digit count of the day, e.g. 261130001 for the first quote
     # on 30.11.2026 (a 1000th quote on one day would get four digits), behind the template's prefix: the tool's numbers stay apart

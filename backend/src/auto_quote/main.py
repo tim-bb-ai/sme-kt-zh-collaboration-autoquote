@@ -295,6 +295,7 @@ erp_handover_controller = ErpHandoverController(
     text_line=quote_template.notice if quote_template_file.is_file() else "",
     closing_prefixes=closing_line_prefixes,
     cost_prefixes=quote_template.article_cost_prefixes if quote_template_file.is_file() else [],
+    other_cost_words=quote_template.other_cost_words if quote_template_file.is_file() else [],
     separator_text=quote_template.separator_text if quote_template_file.is_file() else "",
     divers_articles=DiversArticles.model_validate_json(DIVERS_ARTICLES_FILE.read_text(encoding="utf-8"))
     if DIVERS_ARTICLES_FILE.is_file()

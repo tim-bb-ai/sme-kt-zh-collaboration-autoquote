@@ -20,13 +20,19 @@ def _starts_with(line: QuoteLine, prefixes: list[str]) -> bool:
 # last article; when they differ or cost something, each block of articles is followed by its own cost lines and a separator (None here). All
 # other closing lines (sample, postage ...) come last in the order of their prefixes. Lines without a matching prefix are
 # articles and keep their order. Returns indexes into lines; None marks a separator.
-def arrange_lines(lines: list[QuoteLine], closing_prefixes: list[str], cost_prefixes: list[str]) -> list[int | None]:
+def arrange_lines(
+    lines: list[QuoteLine], closing_prefixes: list[str], cost_prefixes: list[str], other_words: list[str] | None = None
+) -> list[int | None]:
     blocks: list[_Block] = []
     tail: list[int] = []
+    others: set[int] = set()
     for index, line in enumerate(lines):
         if line.type == QuoteLineType.TEXT:
             continue
-        if _starts_with(line, cost_prefixes):
+        if _is_other_cost(line, other_words or []):
+            others.add(index)
+            tail.append(index)
+        elif _starts_with(line, cost_prefixes):
             if not blocks:
                 blocks.append(_Block())
             blocks[-1].costs.append(index)
@@ -37,7 +43,10 @@ def arrange_lines(lines: list[QuoteLine], closing_prefixes: list[str], cost_pref
                 blocks.append(_Block())
             blocks[-1].articles.append(index)
 
-    def rank(index: int) -> int:
+    # Guide order: articles, sample, ancillary costs, other costs, postage; other costs go before the last closing prefix.
+    def rank(index: int) -> float:
+        if index in others:
+            return len(closing_prefixes) - 1.5
         reference = lines[index].product_reference or ""
         return next((number for number, prefix in enumerate(closing_prefixes) if prefix and reference.startswith(prefix)), 0)
 
@@ -69,6 +78,13 @@ def arrange_lines(lines: list[QuoteLine], closing_prefixes: list[str], cost_pref
     return arranged + tail
 
 
+def _is_other_cost(line: QuoteLine, words: list[str]) -> bool:
+    if line.product_reference or not words:
+        return False
+    title = line.description.strip().splitlines()[0].casefold() if line.description.strip() else ""
+    return any(word.casefold() in title for word in words if word)
+
+
 def _is_finished(line: QuoteLine) -> bool:
     return bool(line.finishing.strip()) or f"{FINISHING_LABEL}:" in f"{line.description}\n{line.details}"
 
@@ -89,9 +105,11 @@ def _once(lines: list[QuoteLine], indexes: list[int]) -> list[int]:
 
 # The arranged lines; a separator becomes a text line with the given text, or is left out without one. Cost lines that are the
 # same for all articles appear once.
-def arranged_lines(lines: list[QuoteLine], closing_prefixes: list[str], cost_prefixes: list[str], separator: str = "") -> list[QuoteLine]:
+def arranged_lines(
+    lines: list[QuoteLine], closing_prefixes: list[str], cost_prefixes: list[str], separator: str = "", other_words: list[str] | None = None
+) -> list[QuoteLine]:
     result = []
-    for index in arrange_lines(lines, closing_prefixes, cost_prefixes):
+    for index in arrange_lines(lines, closing_prefixes, cost_prefixes, other_words):
         if index is not None:
             result.append(lines[index])
         elif separator:

@@ -217,6 +217,9 @@ class QuoteTemplate(BaseModel):
     # Cost lines of an article (e.g. print costs included): they stay below the articles they belong to; the same price-free cost
     # lines for all articles appear once, others per block of articles with a separator line (utils/line_order.py).
     article_cost_prefixes: list[str] = []
+    # Words of other costs (guide: «sonstige», e.g. a surcharge for air freight, assembly): a line without a catalogue reference whose
+    # first line has one of them comes after the other closing lines and before the last closing prefix (postage).
+    other_cost_words: list[str] = []
     # Text of the separator line; without it no separator is printed.
     separator_text: str = ""
     numbering: TemplateNumbering = TemplateNumbering()
