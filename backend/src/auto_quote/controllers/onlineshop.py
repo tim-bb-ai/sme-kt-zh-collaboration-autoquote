@@ -63,6 +63,9 @@ _COLOUR_COUNT = re.compile(r"(\d+)-farbig")
 _SHOP_NUMBER = re.compile(r"(?<!\d)\d{3,4}[_-]\d{5}(?!\d)")
 _REFILL_COLOUR = re.compile(r"\bMine:\s*([A-Za-zÄÖÜäöü]+)")
 _REFILL_COLOURS = {"blue": "Blau", "black": "Schwarz", "red": "Rot", "green": "Grün"}
+# A refill colour the request names: «blaue Mine», «Mine schwarz», «schwarzschreibend», «Minenfarbe: Blau».
+_REFILL_NAMED = r"\b{stem}\w*[\s-]*(?:mine|schreibend)|\bmine\w*\s*:?\s*(?:in\s+)?{stem}"
+_REFILL_STEMS = {"Blau": "blau", "Schwarz": "schwarz", "Rot": "rot", "Grün": "gr(?:ü|ue)n"}
 PICTURE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 # The order number of a variant up to its colour or size: «AB1234-05», «1234.5678 Herren Hose ... - Grün / 114» -> «1234.5678».
 _ORDER_NUMBER_END = re.compile(r"\s+/\s+|\s+-\s+|:\s|\s")
@@ -292,6 +295,14 @@ class OnlineshopController:
         return variant.colour if variant is not None else ""
 
     # The variant of the article whose number (bb's or the supplier's) the text names, None if it names none.
+    # The refill colour line of a shop article (see refill_attributes); the variants of the chosen colour when there is one.
+    def refill_attributes(self, product_reference: str, colour: str, request: str) -> list[str]:
+        article = self.find_article(product_reference)
+        if article is None:
+            return []
+        variants = [variant for variant in article.variants if colour and variant.colour == colour] or article.variants
+        return refill_attributes(variants, request)
+
     def numbered_variant(self, product_reference: str, text: str) -> ShopVariant | None:
         article = self.find_article(product_reference)
         variant_sku = dict(self.articles_by_supplier_number(text)).get(product_reference.strip(), "") if article is not None else ""
@@ -482,14 +493,28 @@ def variant_colour_text(variant: ShopVariant) -> str:
     return "/".join(variant.colours) if len(variant.colours) > 1 else variant.colour
 
 
-# Attribute lines of a chosen variant its supplier order number names, e.g. «Mine: BLAU 1.0 mm» -> «Minenfarbe: Blau» (guide: product
-# attributes like «Minenfarbe:» before «Verpackung:»).
-def variant_attributes(variant: ShopVariant) -> list[str]:
+# The refill colours of a pen as an attribute line (guide: «Minenfarbe:» before «Verpackung:»), from the order numbers of its variants
+# («Mine: BLAU 1.0 mm»). A picture never shows the refill, so all colours the variants offer stand there, «Minenfarbe: Blau oder
+# Schwarz», unless the request names one of them (Tim, 14.12.2026). Empty for articles without refill colours.
+def refill_attributes(variants: list[ShopVariant], request: str) -> list[str]:
+    colours = list(dict.fromkeys(colour for variant in variants if (colour := _refill_colour(variant))))
+    if not colours:
+        return []
+    named = [
+        colour
+        for colour in colours
+        if re.search(_REFILL_NAMED.format(stem=_REFILL_STEMS.get(colour, colour.casefold())), request, re.IGNORECASE)
+    ]
+    shown = named if len(named) == 1 else colours
+    return [f"Minenfarbe: {', '.join(shown[:-1])} oder {shown[-1]}" if len(shown) > 1 else f"Minenfarbe: {shown[0]}"]
+
+
+def _refill_colour(variant: ShopVariant) -> str:
     refill = _REFILL_COLOUR.search(variant.order_number)
     if refill is None:
-        return []
+        return ""
     word = refill.group(1).casefold()
-    return [f"Minenfarbe: {_REFILL_COLOURS.get(word, word.capitalize())}"]
+    return _REFILL_COLOURS.get(word, word.capitalize())
 
 
 # The numbers of shop variants in the names of pictures a customer sends, e.g. a visualisation from the shop's configurator

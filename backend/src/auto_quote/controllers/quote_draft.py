@@ -13,7 +13,6 @@ from auto_quote.controllers.onlineshop import (
     FINISHING_TEXT_PREFIX,
     OnlineshopController,
     picture_variant_numbers,
-    variant_attributes,
     variant_colour_text,
     without_link_variants,
 )
@@ -1070,6 +1069,7 @@ class QuoteDraftController:
                     without_link_variants(_first(values, ARTICLE_NUMBER_FIELD_KEYS), [mail.body for mail in extraction.mails])
                     + " "
                     + picture_variant_numbers([attachment.file_name for mail in extraction.mails for attachment in mail.attachments]),
+                    "\n".join(mail.body for mail in extraction.mails),
                 )
                 for line in quote.lines
                 if line not in empty
@@ -1087,7 +1087,9 @@ class QuoteDraftController:
         )
 
     # The position keeps the line's price as its formula price, so the draft prints exactly the quote it was made from.
-    async def _position_from_line(self, line: QuoteLine, sizes: str = "", colour: str = "", article_number: str = "") -> DraftPosition:
+    async def _position_from_line(
+        self, line: QuoteLine, sizes: str = "", colour: str = "", article_number: str = "", request: str = ""
+    ) -> DraftPosition:
         product = await self.quote_controller.find_product(line.product_reference) if line.product_reference else None
         # A shop article in the colour the line or the request names: that variant, and the text names only that colour (test case
         # 08.12.2026: the text listed all twelve colours of the pen). The variant of a supplier article number the request names
@@ -1125,7 +1127,14 @@ class QuoteDraftController:
             product_reference=line.product_reference,
             # A variant named by its number shows all its colours and what its order number says (e.g. the refill colour).
             description=_with_colour(
-                offer_text(_with_attributes(line.description, variant_attributes(numbered) if numbered is not None else [])),
+                offer_text(
+                    _with_attributes(
+                        line.description,
+                        shop.refill_attributes(product.product_reference, chosen, request)
+                        if is_shop and product is not None and shop is not None
+                        else [],
+                    )
+                ),
                 variant_colour_text(numbered) if numbered is not None and numbered.colour == chosen else chosen,
             ),
             details=line.details,
