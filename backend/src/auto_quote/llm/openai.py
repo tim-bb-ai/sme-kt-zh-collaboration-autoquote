@@ -5,6 +5,7 @@ from loguru import logger
 from openai import AsyncOpenAI, OpenAIError, omit
 from openai.types.responses import Response, ResponseFunctionToolCall
 
+from auto_quote.controllers.usage import UsageTracker
 from auto_quote.errors import LLMResponseError
 from auto_quote.llm.llm import LLM, LLMMessage
 
@@ -12,9 +13,10 @@ from auto_quote.llm.llm import LLM, LLMMessage
 class OpenAILLM(LLM):
     """Works with any server implementing the OpenAI Responses API (OpenAI, Ollama, …) by changing the base url."""
 
-    def __init__(self, base_url: str | None, api_key: str, model: str):
+    def __init__(self, base_url: str | None, api_key: str, model: str, usage_tracker: UsageTracker | None = None):
         self.client = AsyncOpenAI(base_url=base_url, api_key=api_key)
         self.model = model
+        self.usage_tracker = usage_tracker
 
     async def generate_text(self, messages: list[LLMMessage]) -> str:
         response = await self._create_response(messages=messages, text_config=None)
@@ -58,7 +60,7 @@ class OpenAILLM(LLM):
     ) -> Response:
         input_messages = [_input_message(message) for message in messages]
         try:
-            return await self.client.responses.create(
+            response = await self.client.responses.create(
                 model=self.model,
                 input=input_messages,
                 text=text_config if text_config is not None else omit,
@@ -71,6 +73,19 @@ class OpenAILLM(LLM):
         except OpenAIError as e:
             logger.error(f"Error generating a response with {self.model}: {e}")
             raise LLMResponseError(f"Model {self.model} could not generate a response") from e
+        self._record_usage(response)
+        return response
+
+    def _record_usage(self, response: Response) -> None:
+        if self.usage_tracker is None or response.usage is None:
+            return
+        usage = response.usage
+        self.usage_tracker.record(
+            model=response.model or self.model,
+            input_tokens=usage.input_tokens,
+            cached_input_tokens=usage.input_tokens_details.cached_tokens if usage.input_tokens_details else 0,
+            output_tokens=usage.output_tokens,
+        )
 
     def _get_output_text(self, response: Response) -> str:
         if not response.output_text:

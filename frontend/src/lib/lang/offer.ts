@@ -4,6 +4,13 @@ export const offerEn = {
     title: "New quote",
     newRun: "Start a new quote",
     error: "That did not work: {{message}}",
+    apiCost: {
+        label: "AI costs",
+        calls_one: "{{count}} model call",
+        calls_other: "{{count}} model calls",
+        tokens: "{{input}} tokens in, {{output}} out",
+        missingPrice: "no price set for {{models}} (admin, AI costs)",
+    },
     toolbar: {
         number: "Quote {{number}}",
         saving: "Saving…",
@@ -436,6 +443,13 @@ export const offerDe: typeof offerEn = {
     title: "Neue Offerte",
     newRun: "Neue Offerte beginnen",
     error: "Das hat nicht geklappt: {{message}}",
+    apiCost: {
+        label: "KI-Kosten",
+        calls_one: "{{count}} KI-Aufruf",
+        calls_other: "{{count}} KI-Aufrufe",
+        tokens: "{{input}} Tokens rein, {{output}} raus",
+        missingPrice: "kein Preis für {{models}} hinterlegt (Admin, KI-Kosten)",
+    },
     toolbar: {
         number: "Offerte {{number}}",
         saving: "Wird gespeichert…",

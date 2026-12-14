@@ -27,6 +27,7 @@ from auto_quote.controllers.supplier_article import SupplierArticleController
 from auto_quote.controllers.supplier_directory import SupplierDirectory
 from auto_quote.controllers.supplier_discounts import SupplierDiscounts
 from auto_quote.controllers.translation import TranslationController
+from auto_quote.controllers.usage import UsageTracker
 from auto_quote.documents.reader.document_reader import DocumentType
 from auto_quote.documents.reader.docx import DOCXDocumentReader
 from auto_quote.documents.reader.pdf import PDFDocumentReader
@@ -59,6 +60,7 @@ from auto_quote.routes.quote_calculation import create_quote_calculation_router
 from auto_quote.routes.quote_draft import create_quote_draft_router
 from auto_quote.routes.supplier_article import create_supplier_article_router
 from auto_quote.routes.translation import create_translation_router
+from auto_quote.routes.usage import UsageScopeMiddleware, create_usage_router
 from auto_quote.server import create_app
 
 
@@ -132,8 +134,16 @@ branding_font_files = (
 
 llm_base_url = os.getenv("LLM_BASE_URL") or None
 llm_api_key = os.environ["LLM_API_KEY"]
-llm = OpenAILLM(base_url=llm_base_url, api_key=llm_api_key, model=os.environ["LLM_MODEL"])
-embedding_model = OpenAIEmbeddingModel(base_url=llm_base_url, api_key=llm_api_key, model=os.environ["EMBEDDING_MODEL"])
+# Tokens of every model call per quote run, priced with the list prices set in the admin; both files stay in the local data folder.
+usage_tracker = UsageTracker(
+    usage_file=DATA_FOLDER / "api_kosten.jsonl",
+    prices_file=DATA_FOLDER / "api_preise.json",
+    usd_rate=lambda: onlineshop_controller.get_config().exchange_rates.get("USD"),
+)
+llm = OpenAILLM(base_url=llm_base_url, api_key=llm_api_key, model=os.environ["LLM_MODEL"], usage_tracker=usage_tracker)
+embedding_model = OpenAIEmbeddingModel(
+    base_url=llm_base_url, api_key=llm_api_key, model=os.environ["EMBEDDING_MODEL"], usage_tracker=usage_tracker
+)
 
 # One reader per supported document type; files of any other type are ignored.
 document_readers = {DocumentType.PDF: PDFDocumentReader(), DocumentType.DOCX: DOCXDocumentReader(), DocumentType.TXT: TXTDocumentReader()}
@@ -209,6 +219,8 @@ app = create_app(
     product_controller=product_controller,
     auth_provider=auth_provider,
 )
+app.add_middleware(UsageScopeMiddleware, usage_tracker=usage_tracker)
+app.include_router(create_usage_router(usage_tracker=usage_tracker, auth_provider=auth_provider))
 # Articles that are neither in the shop nor in a price list: read by the model from a supplier's page and screenshots or from a
 # supplier's offer. The files and the supplier factors (LF) stay in the data folder, outside the repository; see SupplierArticleController.
 supplier_article_controller = SupplierArticleController(

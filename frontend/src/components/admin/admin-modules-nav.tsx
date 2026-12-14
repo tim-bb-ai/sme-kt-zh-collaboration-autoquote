@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { FunctionComponent } from "react";
 import { Link } from "@tanstack/react-router";
-import { CalculatorIcon, FilesIcon, ListChecksIcon, MailIcon, PackageIcon, PresentationIcon } from "lucide-react";
+import { CalculatorIcon, CoinsIcon, FilesIcon, ListChecksIcon, MailIcon, PackageIcon, PresentationIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { setDemoMode, useDemoMode } from "@/hooks/useDemoMode";
@@ -17,6 +17,7 @@ const ADMIN_MODULES = [
     { to: "/admin/antwortmail", icon: MailIcon, labelKey: "replyMail", tileClassName: "bg-bb-gelb" },
     { to: "/admin/mailangaben", icon: ListChecksIcon, labelKey: "mailDetails", tileClassName: "bg-bb-lachs" },
     { to: "/admin/dokumente", icon: FilesIcon, labelKey: "documentSlots", tileClassName: "bg-bb-grau-hell" },
+    { to: "/admin/kosten", icon: CoinsIcon, labelKey: "apiCosts", tileClassName: "bg-bb-blau" },
 ] as const;
 
 export const AdminModulesNav: FunctionComponent = () => {

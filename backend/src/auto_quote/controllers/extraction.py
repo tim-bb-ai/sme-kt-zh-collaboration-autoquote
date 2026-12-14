@@ -19,6 +19,7 @@ from auto_quote.controllers.quote_draft import (
 from auto_quote.controllers.retrieval import RetrievalController
 from auto_quote.controllers.staff_directory import StaffDirectory
 from auto_quote.controllers.translation import TranslationController
+from auto_quote.controllers.usage import assign_run
 from auto_quote.errors import ConflictError, LLMResponseError, MissingQuoteError
 from auto_quote.extensions import Extensions
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
@@ -121,7 +122,12 @@ class ExtractionController:
             quote=quote,
         )
         extraction_result = ExtractionResult(fields=extracted_fields, similar_documents=similar_documents, quote=quote, follow_up=follow_up)
-        return await self.extraction_database.create_extraction(extraction_input=extraction_input, extraction_result=extraction_result)
+        extraction = await self.extraction_database.create_extraction(
+            extraction_input=extraction_input, extraction_result=extraction_result
+        )
+        # The model calls that built the run count for it.
+        assign_run(extraction.id)
+        return extraction
 
     # A further customer mail (e.g. the answer to the follow-up) continues the run: the details are read again from the whole message,
     # and a quote is built once nothing required is missing. An existing quote and the draft stay as they are; the salesperson adjusts

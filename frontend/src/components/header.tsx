@@ -2,13 +2,16 @@ import type { FunctionComponent } from "react";
 import { Link } from "@tanstack/react-router";
 import { FileTextIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { ApiCostBadge } from "@/components/offer/api-cost-badge";
 import { APP_CONFIG } from "@/config";
+import { useOpenRun } from "@/hooks/useOpenRun";
 
 const NAV_LINK_CLASS_NAME =
     "inline-flex h-10 items-center gap-2 rounded-md px-4 text-sm font-semibold text-bb-grau-dunkel transition-colors hover:bg-surface hover:text-ink data-[status=active]:bg-ink data-[status=active]:text-white [&_svg]:size-4";
 
 export const Header: FunctionComponent = () => {
     const { t } = useTranslation();
+    const openRun = useOpenRun();
 
     return (
         <header className="border-b border-border bg-white">
@@ -22,6 +25,7 @@ export const Header: FunctionComponent = () => {
                     </span>
                 </Link>
                 <nav aria-label={t("header.mainNavigation")} className="ml-auto flex items-center gap-1.5">
+                    {openRun !== null && <ApiCostBadge extractionId={openRun.extractionId} isBusy={openRun.isBusy} />}
                     <Link to="/offerte" className={NAV_LINK_CLASS_NAME}>
                         <FileTextIcon aria-hidden="true" />
                         {t("navigation.offer")}

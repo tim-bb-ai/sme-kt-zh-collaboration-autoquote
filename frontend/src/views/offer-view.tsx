@@ -16,6 +16,7 @@ import { TotalBar } from "@/components/offer/total-bar";
 import { TranslationPanel } from "@/components/offer/translation-panel";
 import { ErpHandoverDialog } from "@/components/offer/erp-handover-dialog";
 import { GraphicRequestDialog } from "@/components/offer/graphic-request-dialog";
+import { usePublishOpenRun } from "@/hooks/useOpenRun";
 import { useQuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 import { PositionSources, QuoteCurrencies } from "@/services/quote-draft";
 import { QuoteLanguages } from "@/services/extraction";
@@ -41,6 +42,8 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
     const { t } = useTranslation();
     const workspace = useQuoteWorkspace(extractionId, onRunCreated);
     const { extraction, draft, calculation, task, isSaving, error } = workspace;
+    // The top bar shows the AI costs of this run (Tim, 14.12.2026).
+    usePublishOpenRun(extraction?.id ?? null, isSaving || task !== null);
     const [isAdding, setIsAdding] = useState(false);
     const [isConfirmingReset, setIsConfirmingReset] = useState(false);
     const [isRequestingGraphic, setIsRequestingGraphic] = useState(false);
@@ -63,7 +66,8 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
             {/* The view keeps the bb CI's white ground instead of the app's background. */}
             <div aria-hidden="true" className="fixed inset-0 -z-10 bg-white" />
             <header className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border bg-white/95 px-4 py-3 backdrop-blur sm:-mx-10 sm:px-10">
-                <div className="min-w-0 flex-1">
+                {/* The title keeps a readable width; the buttons move to the next line instead of squeezing it. */}
+                <div className="min-w-0 flex-[1_1_22rem]">
                     <div className="flex flex-wrap items-baseline gap-x-3">
                         <h1 className="text-2xl font-bold">{draft?.title || firstMail?.subject || t("offer.title")}</h1>
                         {draft !== null && draft.number !== "" && <span className="text-sm text-muted-foreground">{t("offer.toolbar.number", { number: draft.number })}</span>}
