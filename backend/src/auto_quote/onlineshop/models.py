@@ -214,6 +214,9 @@ class ShopConfig(BaseModel):
     live_prices: bool = True
     shop_url: str = "https://bbtrading.ch"
     live_cache_minutes: float = 60
+    # The smallest total in CHF a position is quoted with when the request names no quantity (see OnlineshopController.quote_quantities).
+    # The company's value lives only in the local konfiguration.json.
+    minimum_position_total: float = 0
     note: str = ""
 
 

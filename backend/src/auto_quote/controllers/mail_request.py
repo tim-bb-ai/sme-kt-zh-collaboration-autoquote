@@ -518,7 +518,7 @@ class MailRequestController:
         reference = draft.customer.number or draft.number
         texts = [mail.body for mail in extraction.mails if not self._is_own(mail.sender_email)]
         quantity = next((match.group(1) for text in texts if (match := SAMPLE_QUANTITY.search(text))), SAMPLE_DEFAULT_QUANTITY)
-        return [
+        rows = [
             SampleRow(
                 supplier=self._sample_supplier(position),
                 quantity=quantity,
@@ -534,6 +534,8 @@ class MailRequestController:
             and position.source in SAMPLE_SOURCES
             and (position.product_reference or position.supplier_article is not None)
         ]
+        # An article quoted in several quantities is one sample.
+        return [row for index, row in enumerate(rows) if row not in rows[:index]]
 
     def _sample_supplier(self, position: DraftPosition) -> str:
         if position.supplier_article is not None and position.supplier_article.supplier_number:

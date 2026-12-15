@@ -73,7 +73,8 @@ class QuoteController:
         self.price_list_controller = price_list_controller
         self.onlineshop_controller = onlineshop_controller
 
-    # quantity_missing: the request names no quantity, so shop articles are quoted with their minimum quantity.
+    # quantity_missing: the request names no quantity, so shop articles are quoted with the shop's smallest quantity and the next larger
+    # ones (see OnlineshopController.quote_quantities).
     async def build_quote(
         self,
         message: str,
@@ -229,6 +230,8 @@ class QuoteController:
         notes = list(quote.customer_notes)
         alerts: list[ShopAlert] = []
         drop_colour_questions = drop_minimum_questions = drop_quantity_questions = False
+        # Versions of an article that already stand in their quantities (see quote_quantities): the model may have written several.
+        in_quantities: set[tuple[str, str, str, str]] = set()
         for line in quote.lines:
             product = by_reference.get(line.product_reference or "")
             description = line.description
@@ -261,49 +264,52 @@ class QuoteController:
                 alerts.append(
                     ShopAlert(product_reference=product.product_reference, title=title, quantity=quantity, reason=" ".join(reasons))
                 )
-            if minimum and quantity < minimum:
+            quantities = [quantity]
+            if minimum and quantity <= 0:
+                # No quantity in the request: the shop's smallest quantity and the next larger ones, each its own position, and the
+                # salesperson asks the customer (Tim, 14. and 15.12.2026); the quote itself says nothing about it.
+                drop_minimum_questions = drop_quantity_questions = True
+                details = MINIMUM_NOTE_LINE.sub("", details).rstrip("\n")
+                description = MINIMUM_NOTE_LINE.sub("", description).rstrip("\n")
+                version = (product.product_reference, line.colour, finishing, " ".join(details.split()))
+                if version in in_quantities:
+                    continue
+                in_quantities.add(version)
+                quantities = shop.quote_quantities(product.product_reference, finishing, line.finishing_sides, variant_text) or [minimum]
+                price = self._price_line(product, minimum, finishing, line.finishing_sides, variant_text) or 0
+                least = shop.get_config().minimum_position_total
+                questions.append(_quantity_question(title, quantities, minimum, least if round(price * minimum, 2) < least else 0))
+            elif minimum and quantity < minimum:
                 drop_minimum_questions = True
-                if quantity <= 0:
-                    # No quantity in the request: the minimum quantity, and the salesperson asks the customer (Tim, 14.12.2026); the
-                    # quote itself says nothing about it.
-                    drop_quantity_questions = True
-                    details = MINIMUM_NOTE_LINE.sub("", details).rstrip("\n")
-                    description = MINIMUM_NOTE_LINE.sub("", description).rstrip("\n")
-                    questions.append(
-                        f"{title}: Keine Menge angefragt; offeriert mit der Mindestmenge {minimum:g} Stk. "
-                        "Bitte beim Kunden nachfragen (z. B. telefonisch)."
-                    )
-                else:
-                    questions.append(
-                        f"{title}: Kunde wünscht {quantity:g} Stk., im Onlineshop erst ab {minimum:g} Stk. bestellbar; "
-                        f"offeriert mit der Mindestmenge {minimum:g} Stk. Die Antwortmail sagt das dem Kunden."
-                    )
-                    notes.append(
-                        f"{title}: Mindestbestellmenge {minimum:g} Stück, darum offerieren wir {minimum:g} statt {quantity:g} Stück."
-                    )
-                quantity = minimum
-            if (quantity, finishing) == (line.quantity, line.finishing):
+                questions.append(
+                    f"{title}: Kunde wünscht {quantity:g} Stk., im Onlineshop erst ab {minimum:g} Stk. bestellbar; "
+                    f"offeriert mit der Mindestmenge {minimum:g} Stk. Die Antwortmail sagt das dem Kunden."
+                )
+                notes.append(f"{title}: Mindestbestellmenge {minimum:g} Stück, darum offerieren wir {minimum:g} statt {quantity:g} Stück.")
+                quantities = [minimum]
+            if (quantities, finishing) == ([line.quantity], line.finishing):
                 lines.append(line.model_copy(update={"description": description, "details": details}))
                 continue
             before = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, variant_text)
-            after = self._price_line(product, quantity, finishing, line.finishing_sides, variant_text)
-            if after is None:
-                lines.append(line)
-                continue
-            # Keeps an extra margin the line had over the shop price.
-            unit_price = round(after * (line.unit_price / before if before else 1.0), PRICE_DECIMALS)
-            lines.append(
-                line.model_copy(
-                    update={
-                        "quantity": quantity,
-                        "finishing": finishing,
-                        "description": description,
-                        "details": details,
-                        "unit_price": unit_price,
-                        "total": round(unit_price * quantity, PRICE_DECIMALS),
-                    }
+            for quantity in quantities:
+                after = self._price_line(product, quantity, finishing, line.finishing_sides, variant_text)
+                if after is None:
+                    lines.append(line)
+                    break
+                # Keeps an extra margin the line had over the shop price.
+                unit_price = round(after * (line.unit_price / before if before else 1.0), PRICE_DECIMALS)
+                lines.append(
+                    line.model_copy(
+                        update={
+                            "quantity": quantity,
+                            "finishing": finishing,
+                            "description": description,
+                            "details": details,
+                            "unit_price": unit_price,
+                            "total": round(unit_price * quantity, PRICE_DECIMALS),
+                        }
+                    )
                 )
-            )
         model_questions = [
             question
             for question in quote.questions_for_sales
@@ -385,3 +391,17 @@ class QuoteController:
                 continue
             offer_texts.append(f"### {similar_document.file_name}\n{offer_text}")
         return "\n\n".join(offer_texts) or NO_SIMILAR_OFFERS
+
+
+# What the salesperson reads when the request names no quantity: the quantities quoted, and why they start above the shop's minimum:
+# least is the smallest total of a position when the minimum stays below it, 0 when the finishing needs more pieces.
+def _quantity_question(title: str, quantities: list[float], minimum: float, least: float) -> str:
+    texts = [f"{quantity:g}" for quantity in quantities]
+    listed = " und ".join([", ".join(texts[:-1]), texts[-1]]) if len(texts) > 1 else texts[0]
+    if quantities[0] == minimum:
+        start = "ab der Mindestmenge im Onlineshop"
+    elif least:
+        start = f"die Mindestmenge im Onlineshop, {minimum:g} Stk., liegt unter CHF {least:g} Totalwert"
+    else:
+        start = f"der Artikel hat im Onlineshop die Mindestmenge {minimum:g} Stk., diese Veredelung erst ab {quantities[0]:g} Stk."
+    return f"{title}: Keine Menge angefragt; offeriert mit {listed} Stk. ({start}). Bitte beim Kunden nachfragen (z. B. telefonisch)."

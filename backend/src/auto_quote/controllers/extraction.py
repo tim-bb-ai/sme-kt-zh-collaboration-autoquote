@@ -120,7 +120,7 @@ class ExtractionController:
         return extraction
 
     # A quote is only worth building once every required detail is known; until then the follow-up asks for them. When only the quantity
-    # is missing, shop articles are quoted with their minimum quantity and the salesperson asks the customer (Tim, 14.12.2026); without
+    # is missing, shop articles are quoted with the shop's smallest quantities and the salesperson asks the customer (Tim, 14.12.2026); without
     # a shop article there is no such quantity, and the follow-up asks for it. Returns what is still missing, the documents and the quote.
     async def _build_quote(
         self, message: str, extracted_fields: list[ExtractedField]

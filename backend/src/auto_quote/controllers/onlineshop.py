@@ -4,6 +4,7 @@ import re
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
+from math import ceil
 from pathlib import Path
 
 from loguru import logger
@@ -63,6 +64,8 @@ FINISHING_SEPARATOR = "+"
 _CODE_BREAK = re.compile(r"\+(?=\s*\d+_)")
 # The shop's configurator: under 3 days of the supplier and transport it takes 20 (its default).
 SHOP_MINIMUM_DELIVERY_DAYS = 3
+# How many larger quantity steps are quoted next to the first one when the request names no quantity (Tim, 15.12.2026).
+FURTHER_QUANTITIES = 3
 # Alternatives for an article the customer cannot get as asked: the two most similar of the closest candidates (Tim, 14.12.2026).
 ALTERNATIVE_COUNT = 2
 ALTERNATIVE_CANDIDATES = 20
@@ -447,6 +450,41 @@ class OnlineshopController:
         live = self._live_prices(config).get(article, variant, config.live_cache_minutes) if config.live_prices else None
         tiers = live.article_tiers if live is not None and live.article_tiers is not None else variant.sales_tiers
         return tiers[0].from_quantity if tiers else 0
+
+    # The quantities quoted when the request names none (Tim, 15.12.2026): the shop's minimum quantity, or the first quantity step from
+    # which the position reaches minimum_position_total, then the next larger steps of the article. A finishing the shop sells only from
+    # a larger quantity on raises the minimum. Where no step reaches the total, the quantity that does is quoted; empty without steps.
+    def quote_quantities(self, product_reference: str, finishing: str, finishing_sides: int, details: str = "") -> list[float]:
+        article = self.find_article(product_reference)
+        if article is None:
+            return []
+        variant = _choose_variant(article, details)
+        config = self.get_config()
+        live = self._live_prices(config).get(article, variant, config.live_cache_minutes) if config.live_prices else None
+        tiers = live.article_tiers if live is not None and live.article_tiers is not None else variant.sales_tiers
+        if not tiers:
+            return []
+        techniques = self.get_index().techniques
+        minimum = tiers[0].from_quantity
+        for code in _technique_codes(finishing, finishing_sides):
+            technique = techniques.get(code)
+            live_technique = live.techniques.get(code) if live is not None else None
+            steps = live_technique.tiers if live_technique is not None else technique.sales_tiers if technique is not None else []
+            minimum = max(minimum, steps[0].from_quantity if steps else 0)
+        quantities = sorted({minimum, *(tier.from_quantity for tier in tiers if tier.from_quantity > minimum)})
+
+        def total(quantity: float) -> float:
+            return round((self.price(product_reference, quantity, finishing, finishing_sides, details) or 0) * quantity, 2)
+
+        first = next((index for index, quantity in enumerate(quantities) if total(quantity) >= config.minimum_position_total), None)
+        if first is not None:
+            return quantities[first : first + 1 + FURTHER_QUANTITIES]
+        largest = quantities[-1]
+        reached = total(largest)
+        while 0 < reached < config.minimum_position_total:
+            largest = max(largest + 1, ceil(config.minimum_position_total / (reached / largest)))
+            reached = total(largest)
+        return [float(largest)]
 
     # The same finishing with another number of print colours («1-farbig» → «2-farbig») where the article offers it, e.g. for the
     # colours of the customer's logo (Tim, 10.12.2026); a finishing without colours or without that option stays.
