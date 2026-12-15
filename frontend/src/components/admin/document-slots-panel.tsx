@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import type { FunctionComponent } from "react";
 import { DownloadIcon, FileIcon, LoaderCircleIcon, RotateCcwIcon, UploadIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
+import { tileColour } from "@/components/admin/tile-colours";
 import { Button } from "@/components/ui/button";
 import { extensionsService } from "@/services/extensions";
 import type { DocumentSlotStatus } from "@/services/extensions";
@@ -53,10 +55,11 @@ export const DocumentSlotsPanel: FunctionComponent = () => {
                 <p className="text-sm text-muted-foreground">{t("admin.documentSlots.none")}</p>
             ) : (
                 <div className="flex flex-col gap-3">
-                    {documents.map((document) => (
+                    {documents.map((document, index) => (
                         <DocumentRow
                             key={document.id}
                             document={document}
+                            tileClassName={tileColour(index)}
                             isBusy={busy === document.id}
                             onReplace={(file) =>
                                 void run(document.id, () => extensionsService.replaceDocument(document.id, file), t("admin.documentSlots.replaced", { name: document.label }))
@@ -74,12 +77,13 @@ export const DocumentSlotsPanel: FunctionComponent = () => {
 
 interface RowProps {
     document: DocumentSlotStatus;
+    tileClassName: string;
     isBusy: boolean;
     onReplace: (file: File) => void;
     onRestore: (version: string) => void;
 }
 
-const DocumentRow: FunctionComponent<RowProps> = ({ document, isBusy, onReplace, onRestore }) => {
+const DocumentRow: FunctionComponent<RowProps> = ({ document, tileClassName, isBusy, onReplace, onRestore }) => {
     const { t } = useTranslation();
     const input = useRef<HTMLInputElement>(null);
     const [showArchive, setShowArchive] = useState(false);
@@ -87,7 +91,7 @@ const DocumentRow: FunctionComponent<RowProps> = ({ document, isBusy, onReplace,
     return (
         <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
             <div className="flex flex-wrap items-start gap-3">
-                <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-md bg-bb-grau-hell text-ink">
+                <span aria-hidden="true" className={cn("flex size-9 shrink-0 items-center justify-center rounded-md text-ink", tileClassName)}>
                     <FileIcon className="size-[1.15rem]" />
                 </span>
                 <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-0.5">

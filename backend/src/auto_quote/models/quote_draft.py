@@ -105,6 +105,8 @@ class ErpHeaderOptions(BaseModel):
     handler_areas: list[str] = ["Order Processing"]
     sales_reps: list[str] = []
     handlers: list[str] = []
+    # Everyone in the staff list: the VK has to be one of them (StaffDirectory.lacks_sales_rep); empty without a list, no check then.
+    people: list[str] = []
     # enventa's short signs of the people (Sachbearbeiter in the customer list, e.g. "QX") to their names, for ABW.
     staff_codes: dict[str, str] = {}
     default_delivery_text_1: str = ""
@@ -148,6 +150,8 @@ class PkonfigArticle(BaseModel):
     # Takes the LF of the position's article (for shop articles VP ÷ EK of the shop export) instead of factors["LF"], which then
     # only counts for positions without an article row (Tim, 02.12.2026).
     article_lf: bool = False
+    # A factor of its own with the sales rate, as calculated handling rows have it (see CalculationComponent.fixed_factor).
+    fixed_factor: bool = False
     note: str = ""
     # Added to the P-Konfig without the salesperson (Tim, 03.12.2026: e.g. myclimate and «nicht vorkalkulierte Kosten» in every
     # P-Konfig, customs only for food); the salesperson can still change the row.
@@ -471,6 +475,8 @@ class PositionConfigurationRequest(BaseModel):
     quantity: float | None = Field(default=None, gt=0)
     finishing: str | None = None
     finishing_sides: int | None = Field(default=None, ge=0)
+    # The addition as it stands in the open P-Konfig: the finishing line is written into this text.
+    details: str | None = None
     # The rows changed or added in the open P-Konfig, not saved yet.
     component_edits: list[CalculationComponent] | None = None
 
@@ -494,6 +500,8 @@ class PositionConfiguration(BaseModel):
     # «Neu generieren»: the article text with the chosen colour, and the details with the chosen finishing.
     suggested_description: str = ""
     suggested_details: str = ""
+    # The details after a change of the finishing: the P-Konfig shows them at once (Tim, 15.12.2026).
+    finishing_details: str = ""
     # The supplier list's notes on the position's suppliers (article supplier, finishers).
     supplier_notes: list[SupplierNote] = []
 

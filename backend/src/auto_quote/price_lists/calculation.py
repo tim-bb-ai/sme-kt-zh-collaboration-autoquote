@@ -37,8 +37,10 @@ def calculate_component(component: CalculationComponent, quantity: Decimal) -> C
         gross_price = given_price / quantity if component.flat else given_price
     else:
         gross_price = purchase_price_per_unit
-        for factor in component.factors.values():
-            gross_price *= decimal(factor)
+        for name, factor in component.factors.items():
+            # A row with a factor of its own is sold at the sales rate; its cost price keeps the purchase rate.
+            is_sales_rate = name == EXCHANGE_RATE_LABEL and component.fixed_factor and component.sales_exchange_rate is not None
+            gross_price *= decimal(component.sales_exchange_rate if is_sales_rate else factor)
     gross_price_per_unit = gross_price
     sales_price_per_unit = gross_price_per_unit * (1 - decimal(component.discount_percent) / HUNDRED)
     exchange_rate = component.factors.get(EXCHANGE_RATE_LABEL)

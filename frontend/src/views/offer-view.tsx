@@ -15,7 +15,6 @@ import { SourceDialog, SourceTabKeys } from "@/components/offer/source-dialog";
 import { TotalBar } from "@/components/offer/total-bar";
 import { TranslationPanel } from "@/components/offer/translation-panel";
 import { ErpHandoverDialog } from "@/components/offer/erp-handover-dialog";
-import { GraphicRequestDialog } from "@/components/offer/graphic-request-dialog";
 import { SampleOrderDialog } from "@/components/offer/sample-order-dialog";
 import { ShopAlertDialog } from "@/components/offer/shop-alert-dialog";
 import { usePublishOpenRun } from "@/hooks/useOpenRun";
@@ -48,7 +47,6 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
     usePublishOpenRun(extraction?.id ?? null, isSaving || task !== null);
     const [isAdding, setIsAdding] = useState(false);
     const [isConfirmingReset, setIsConfirmingReset] = useState(false);
-    const [isRequestingGraphic, setIsRequestingGraphic] = useState(false);
     const [isOrderingSamples, setIsOrderingSamples] = useState(false);
     const [isHandingOver, setIsHandingOver] = useState(false);
 
@@ -144,9 +142,9 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                         <FileText />
                         {t("offer.toolbar.pdf")}
                     </ActionButton>
-                    <ActionButton onClick={() => setIsRequestingGraphic(true)} disabled={extraction === null} title={t("offer.graphic.hint")}>
+                    <ActionButton onClick={() => void workspace.downloadLayoutProject()} disabled={extraction === null} title={t("offer.layout.hint")}>
                         <Palette />
-                        {t("offer.graphic.button")}
+                        {t("offer.layout.button")}
                     </ActionButton>
                     <ActionButton onClick={() => setIsOrderingSamples(true)} disabled={extraction === null} title={t("offer.samples.hint")}>
                         <PackageOpen />
@@ -258,7 +256,6 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                 />
             )}
             {isHandingOver && <ErpHandoverDialog workspace={workspace} onClose={() => setIsHandingOver(false)} />}
-            {isRequestingGraphic && <GraphicRequestDialog workspace={workspace} onClose={() => setIsRequestingGraphic(false)} />}
             {isOrderingSamples && <SampleOrderDialog workspace={workspace} onClose={() => setIsOrderingSamples(false)} />}
             {extraction !== null && draft !== null && (draft.shop_alerts ?? []).length > 0 && <ShopAlertDialog extractionId={extraction.id} alerts={draft.shop_alerts ?? []} />}
             {isConfirmingReset && (

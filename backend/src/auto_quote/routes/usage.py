@@ -2,7 +2,8 @@ import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from auto_quote.auth.auth_provider import AuthProvider, User
 from auto_quote.controllers.usage import UsageTracker, start_scope
@@ -15,6 +16,8 @@ USAGE_PRICES = f"{USAGE}/prices"
 USAGE_RUN = f"{USAGE}/extractions/{{extraction_id}}"
 RUN_PATH = re.compile(rf"^{re.escape(ApiPaths.EXTRACTIONS)}/([^/]+)")
 NEW_RUN_SEGMENTS = {"from-mail"}
+# On every answer the model was used for: the number of calls. The view reads the costs of the run again when it sees it.
+MODEL_CALLS_HEADER = "X-Model-Calls"
 
 
 def create_usage_router(usage_tracker: UsageTracker, auth_provider: AuthProvider) -> APIRouter:
@@ -41,7 +44,10 @@ def create_usage_router(usage_tracker: UsageTracker, auth_provider: AuthProvider
 
 
 class UsageScopeMiddleware:
-    """Collects the model calls of each request and writes them with the run of its path (/extractions/{id}/…) when it ends."""
+    """Collects the model calls of each request and writes them with the run of its path (/extractions/{id}/…).
+
+    They are written before the answer goes out, so the costs the view reads next already contain them, whatever the request was for.
+    """
 
     def __init__(self, app: ASGIApp, usage_tracker: UsageTracker):
         self.app = app
@@ -54,7 +60,16 @@ class UsageScopeMiddleware:
         match = RUN_PATH.match(scope.get("path", ""))
         extraction_id = match.group(1) if match is not None and match.group(1) not in NEW_RUN_SEGMENTS else None
         usage_scope = start_scope(extraction_id)
+
+        async def send_with_usage(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                count = self.usage_tracker.flush(usage_scope)
+                if count:
+                    MutableHeaders(scope=message)[MODEL_CALLS_HEADER] = str(count)
+            await send(message)
+
         try:
-            await self.app(scope, receive, send)
+            await self.app(scope, receive, send_with_usage)
         finally:
             self.usage_tracker.flush(usage_scope)
+            usage_scope.is_closed = True

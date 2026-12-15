@@ -1,10 +1,10 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
-from pydantic import BaseModel
 
 from auto_quote.auth.auth_provider import AuthProvider, User
-from auto_quote.controllers.mail_request import EML_MEDIA_TYPE, MailRequestController, SampleRequest, SampleShipping
+from auto_quote.controllers.mail_request import EML_MEDIA_TYPE, MailRequestController, SampleOrderLink, SampleRequest, SampleShipping
+from auto_quote.controllers.user_profile import UserProfileController
 from auto_quote.models.extraction import Extraction, ReplyLanguage, SalesAnswersInput
 from auto_quote.models.received_mail import AttachmentUpdate
 from auto_quote.routes.paths import ApiPaths
@@ -13,7 +13,9 @@ from auto_quote.routes.paths import ApiPaths
 SCRIPTABLE_TYPES = {"image/svg+xml", "text/html", "application/xhtml+xml", "text/xml", "application/xml"}
 
 
-def create_mail_request_router(mail_request_controller: MailRequestController, auth_provider: AuthProvider) -> APIRouter:
+def create_mail_request_router(
+    mail_request_controller: MailRequestController, user_profile_controller: UserProfileController, auth_provider: AuthProvider
+) -> APIRouter:
     router = APIRouter()
     CurrentUser = Annotated[User, Depends(auth_provider.get_current_user)]
 
@@ -24,7 +26,8 @@ def create_mail_request_router(mail_request_controller: MailRequestController, a
         file: Annotated[UploadFile, File()],
         reply_language: Annotated[ReplyLanguage, Form()] = ReplyLanguage.SAME_AS_MESSAGE,
     ) -> Extraction:
-        return await mail_request_controller.create_from_mail(file.filename or "mail.msg", await file.read(), reply_language)
+        created_by = user_profile_controller.get_profile(user.id).name
+        return await mail_request_controller.create_from_mail(file.filename or "mail.msg", await file.read(), reply_language, created_by)
 
     # A further mail of the customer, e.g. the answer to the follow-up, continues the run.
     @router.post(ApiPaths.EXTRACTION_MAILS)
@@ -61,15 +64,12 @@ def create_mail_request_router(mail_request_controller: MailRequestController, a
         file_name, data = await mail_request_controller.build_follow_up_eml(extraction_id)
         return Response(content=data, media_type=EML_MEDIA_TYPE, headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
 
-    # The graphic designers a request for layout proposals can go to: short sign and name.
-    @router.get(ApiPaths.GRAPHIC_DESIGNERS)
-    async def get_graphic_designers(user: CurrentUser) -> list[GraphicDesigner]:
-        return [GraphicDesigner(code=member.code, name=member.name) for member in mail_request_controller.graphic_designers()]
-
-    @router.get(ApiPaths.EXTRACTION_GRAPHIC_REQUEST_EML)
-    async def get_graphic_request_eml(extraction_id: str, designer: str, user: CurrentUser, standard: bool = False) -> Response:
-        file_name, data = await mail_request_controller.build_graphic_request_eml(extraction_id, designer, standard)
-        return Response(content=data, media_type=EML_MEDIA_TYPE, headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
+    # The project for layout proposals as a JSON file for an AI assistant connected to the CRM (Tim, 15.12.2026).
+    @router.get(ApiPaths.EXTRACTION_LAYOUT_PROJECT)
+    async def get_layout_project(extraction_id: str, user: CurrentUser) -> Response:
+        file_name, data = await mail_request_controller.build_layout_project(extraction_id)
+        headers = {"Content-Disposition": f'attachment; filename="{file_name}"'}
+        return Response(content=data, media_type="application/json", headers=headers)
 
     # Whether the customer asks for samples, with the rows the sample order would get (Tim, 14.12.2026).
     @router.get(ApiPaths.EXTRACTION_SAMPLE_REQUEST)
@@ -88,12 +88,18 @@ def create_mail_request_router(mail_request_controller: MailRequestController, a
         file_name, data = await mail_request_controller.build_sample_order_eml(extraction_id, filled, shipping, quantities)
         return Response(content=data, media_type=EML_MEDIA_TYPE, headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
 
+    # The same order as a mailto link: it opens as a new mail in the salesperson's mail program (Tim, 15.12.2026).
+    @router.get(ApiPaths.EXTRACTION_SAMPLE_ORDER_LINK)
+    async def get_sample_order_link(
+        extraction_id: str,
+        user: CurrentUser,
+        filled: bool = True,
+        shipping: SampleShipping = SampleShipping.IMMEDIATE,
+        quantities: Annotated[list[str] | None, Query()] = None,
+    ) -> SampleOrderLink:
+        return await mail_request_controller.build_sample_order_mailto(extraction_id, filled, shipping, quantities)
+
     return router
-
-
-class GraphicDesigner(BaseModel):
-    code: str
-    name: str
 
 
 def _quote(file_name: str) -> str:

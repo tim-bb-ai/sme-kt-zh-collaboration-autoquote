@@ -20,6 +20,7 @@ class OpenAIEmbeddingModel(EmbeddingModel):
         except OpenAIError as e:
             logger.error(f"Error computing embeddings with {self.model}: {e}")
             raise LLMResponseError(f"Model {self.model} could not compute embeddings") from e
-        if self.usage_tracker is not None and response.usage is not None:
-            self.usage_tracker.record(model=response.model or self.model, input_tokens=response.usage.prompt_tokens)
+        if self.usage_tracker is not None:
+            tokens = response.usage.prompt_tokens if response.usage is not None else 0
+            self.usage_tracker.record(model=response.model or self.model, input_tokens=tokens)
         return [item.embedding for item in sorted(response.data, key=lambda item: item.index)]

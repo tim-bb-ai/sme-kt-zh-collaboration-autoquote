@@ -24,6 +24,7 @@ export const WorkspaceTasks = {
     TRANSLATING: "translating",
     PREPARING_PDF: "preparingPdf",
     PREPARING_MAIL: "preparingMail",
+    PREPARING_LAYOUT: "preparingLayout",
 } as const;
 
 export type WorkspaceTask = (typeof WorkspaceTasks)[keyof typeof WorkspaceTasks];
@@ -57,10 +58,11 @@ export interface QuoteWorkspace {
     setReviewItemResolved: (itemId: string, resolved: boolean) => Promise<void>;
     openPdf: () => Promise<void>;
     downloadReplyMail: () => Promise<void>;
-    // The request for layout proposals to a graphic designer as an Outlook draft, with the logos attached.
-    downloadGraphicRequest: (designer: string, standard: boolean) => Promise<void>;
-    // The sample order to the sample store as an Outlook draft, filled with the quote's articles or as the empty template.
-    downloadSampleOrder: (filled: boolean, shipping: SampleShipping, quantities: string[]) => Promise<void>;
+    // The project for layout proposals as a JSON file for the AI assistant that creates it in the CRM.
+    downloadLayoutProject: () => Promise<void>;
+    // Opens the sample order as a new mail to the sample store, filled with the quote's articles or empty; with too many samples for a
+    // mailto link, it comes as an Outlook draft (.eml).
+    openSampleOrder: (filled: boolean, shipping: SampleShipping, quantities: string[]) => Promise<void>;
     // Hands the quote over to enventa; true when the package was written.
     handOver: (confirm: HandoverConfirmation) => Promise<boolean>;
     // Loads the draft and its calculation again, e.g. after a page of a local extension changed a position.
@@ -272,25 +274,27 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         });
     }, [extraction, runTask]);
 
-    const downloadGraphicRequest = useCallback(
-        async (designer: string, standard: boolean) => {
-            if (extraction === null) {
-                return;
-            }
-            await runTask(WorkspaceTasks.PREPARING_MAIL, async () => {
-                const file = await quoteDraftService.getGraphicRequestEml(extraction.id, designer, standard);
-                downloadFile(file.blob, file.fileName);
-            });
-        },
-        [extraction, runTask],
-    );
+    const downloadLayoutProject = useCallback(async () => {
+        if (extraction === null) {
+            return;
+        }
+        await runTask(WorkspaceTasks.PREPARING_LAYOUT, async () => {
+            const file = await quoteDraftService.getLayoutProject(extraction.id);
+            downloadFile(file.blob, file.fileName);
+        });
+    }, [extraction, runTask]);
 
-    const downloadSampleOrder = useCallback(
+    const openSampleOrder = useCallback(
         async (filled: boolean, shipping: SampleShipping, quantities: string[]) => {
             if (extraction === null) {
                 return;
             }
             await runTask(WorkspaceTasks.PREPARING_MAIL, async () => {
+                const link = await quoteDraftService.getSampleOrderLink(extraction.id, filled, shipping, quantities);
+                if (link.url !== "") {
+                    window.location.href = link.url;
+                    return;
+                }
                 const file = await quoteDraftService.getSampleOrderEml(extraction.id, filled, shipping, quantities);
                 downloadFile(file.blob, file.fileName);
             });
@@ -364,8 +368,8 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         setReviewItemResolved: (itemId, resolved) => save((id) => quoteDraftService.updateReviewItem(id, itemId, resolved)),
         openPdf,
         downloadReplyMail,
-        downloadGraphicRequest,
-        downloadSampleOrder,
+        downloadLayoutProject,
+        openSampleOrder,
         handOver,
         reload: () => save((id) => quoteDraftService.getDraft(id)),
     };

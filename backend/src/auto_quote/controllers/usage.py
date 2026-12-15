@@ -27,6 +27,8 @@ class UsageScope:
     def __init__(self, extraction_id: str | None):
         self.extraction_id = extraction_id
         self.entries: list[UsageEntry] = []
+        # True once the request has ended: work it started in the background (building the document index) records its calls directly.
+        self.is_closed = False
 
 
 _current_scope: ContextVar[UsageScope | None] = ContextVar("usage_scope", default=None)
@@ -67,22 +69,24 @@ class UsageTracker:
                 output_tokens=output_tokens,
             )
             scope = _current_scope.get()
-            if scope is not None:
+            if scope is not None and not scope.is_closed:
                 scope.entries.append(entry)
             else:
-                self._append([entry])
+                self._append([entry.model_copy(update={"extraction_id": scope.extraction_id if scope is not None else None})])
         except Exception as error:
             logger.warning(f"Model usage not recorded: {error}")
 
-    # At the end of a request the calls are written with the run they belong to.
-    def flush(self, scope: UsageScope) -> None:
+    # Before a request is answered and at its end, the calls are written with the run they belong to. Returns how many were written.
+    def flush(self, scope: UsageScope) -> int:
         if not scope.entries:
-            return
+            return 0
+        count = len(scope.entries)
         try:
             self._append([entry.model_copy(update={"extraction_id": scope.extraction_id}) for entry in scope.entries])
         except OSError as error:
             logger.warning(f"Model usage not written: {error}")
         scope.entries = []
+        return count
 
     def get_prices(self) -> UsagePrices:
         if not self.prices_file.is_file():

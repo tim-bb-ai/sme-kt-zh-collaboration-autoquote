@@ -65,6 +65,9 @@ class CalculationComponent(BaseModel):
     # The sales price is fixed (VK fix in the shop): the factors still show the calculation from the purchase price, but do not change
     # the price.
     fixed_price: bool = False
+    # The row has a factor of its own and is priced with the sales rate, whatever the source (handling rows): VP brutto = EK ×
+    # sales_exchange_rate × LF, while the cost price keeps the purchase rate. The Margen-Obergrenze does not lower the factor.
+    fixed_factor: bool = False
     # Identifies the row across recalculations: "<group>|<reference>" for calculated rows, an own id for rows added in the P-Konfig.
     key: str = ""
     # Changed (edited) or added (manual) in the P-Konfig; such rows win over the calculated ones (see apply_component_edits).

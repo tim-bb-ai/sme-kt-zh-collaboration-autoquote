@@ -77,9 +77,14 @@ class OpenAILLM(LLM):
         return response
 
     def _record_usage(self, response: Response) -> None:
-        if self.usage_tracker is None or response.usage is None:
+        if self.usage_tracker is None:
             return
         usage = response.usage
+        if usage is None:
+            # Counted as a call all the same, so no call is missing from the statistics.
+            logger.warning(f"Model {self.model} reported no tokens for a call")
+            self.usage_tracker.record(model=response.model or self.model, input_tokens=0)
+            return
         self.usage_tracker.record(
             model=response.model or self.model,
             input_tokens=usage.input_tokens,

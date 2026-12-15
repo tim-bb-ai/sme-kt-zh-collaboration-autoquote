@@ -183,6 +183,9 @@ class ShopConfig(BaseModel):
     # The shop converts the supplier's handling fee per print position (in EUR) with this factor. bb's value is internal and lives only
     # in the local data/onlineshop/konfiguration.json (git-ignored).
     handling_factor: float = 1.0
+    # The company's own rule for every handling row (shop articles and supplier articles): sales = fee × sales rate × markup, instead
+    # of the shop's fee (shop articles) or the supplier's factor. None: no rule of its own. Only in the local konfiguration.json too.
+    handling_markup: float | None = None
     # Today's purchase rates (CHF per unit of the currency, the rate of the supplier invoices): for the purchase prices in the P-Konfig
     # (contribution margin), the price lists and the supplier articles.
     exchange_rates: dict[str, float] = {}

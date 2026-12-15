@@ -3,6 +3,7 @@ import type { FunctionComponent } from "react";
 import { CoinsIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatTokens, formatTotalsCost, formatUsd } from "@/components/usage-format";
+import { onModelCalls } from "@/services/api";
 import { usageService } from "@/services/usage";
 import type { UsageTotals } from "@/services/usage";
 
@@ -16,6 +17,10 @@ interface Props {
 export const ApiCostBadge: FunctionComponent<Props> = ({ extractionId, isBusy }) => {
     const { t } = useTranslation();
     const [totals, setTotals] = useState<UsageTotals | null>(null);
+    // Counts up with every answer the AI was used for, also those outside the workspace's own actions (supplier articles, translations).
+    const [modelCalls, setModelCalls] = useState(0);
+
+    useEffect(() => onModelCalls(() => setModelCalls((count) => count + 1)), []);
 
     useEffect(() => {
         if (isBusy) {
@@ -37,7 +42,7 @@ export const ApiCostBadge: FunctionComponent<Props> = ({ extractionId, isBusy })
         return () => {
             isCurrent = false;
         };
-    }, [extractionId, isBusy]);
+    }, [extractionId, isBusy, modelCalls]);
 
     if (totals === null) {
         return null;

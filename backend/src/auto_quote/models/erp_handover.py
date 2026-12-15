@@ -8,7 +8,7 @@ from auto_quote.models.quote_draft import DraftHeader, PositionSource
 # The handover of a quote to the ERP (enventa): a folder per handover with a JSON file and the quote PDF, which the RPA robot reads
 # (a later enventa import can read the same files). First version, to be agreed with the person who looks after the robot.
 
-PACKAGE_FORMAT_VERSION = "3"
+PACKAGE_FORMAT_VERSION = "4"
 
 
 class HandoverPositionCheck(BaseModel):
@@ -69,6 +69,9 @@ class HandoverComponent(BaseModel):
     purchase_currency: str
     purchase_price_in_currency: float | None
     exchange_rate: float | None
+    # The rate the sales price of the row is calculated with (field «Kurs» of the P-Konfig): the quote rate where it applies, else the
+    # purchase rate; 1 in CHF. VP brutto = EK in the currency × this rate × factors. None when the currency has no rate.
+    sales_exchange_rate: float | None = None
     factors: dict[str, float]
     # Per unit of the position, in CHF; gross is EK × factors before the discount (VP Brutto), sales after it (VP netto).
     purchase_price_per_unit: float

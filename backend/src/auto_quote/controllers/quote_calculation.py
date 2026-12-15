@@ -516,7 +516,7 @@ def is_ancillary(row: CalculationComponent) -> bool:
 
 
 def _scalable(row: CalculatedComponent) -> bool:
-    return row.sales_price is None and not row.fixed_price and row.factors.get(SUPPLIER_FACTOR_LABEL, 0) > 1
+    return row.sales_price is None and not row.fixed_price and not row.fixed_factor and row.factors.get(SUPPLIER_FACTOR_LABEL, 0) > 1
 
 
 # The rows sold at most at the margin limit (see QuoteCalculationController._with_margin_cap); no limit or a margin below it: unchanged.

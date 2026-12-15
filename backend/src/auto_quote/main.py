@@ -28,6 +28,7 @@ from auto_quote.controllers.supplier_directory import SupplierDirectory
 from auto_quote.controllers.supplier_discounts import SupplierDiscounts
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.controllers.usage import UsageTracker
+from auto_quote.controllers.user_profile import UserProfileController
 from auto_quote.documents.reader.document_reader import DocumentType
 from auto_quote.documents.reader.docx import DOCXDocumentReader
 from auto_quote.documents.reader.pdf import PDFDocumentReader
@@ -58,9 +59,11 @@ from auto_quote.routes.onlineshop import create_onlineshop_router
 from auto_quote.routes.price_list import create_price_list_router
 from auto_quote.routes.quote_calculation import create_quote_calculation_router
 from auto_quote.routes.quote_draft import create_quote_draft_router
+from auto_quote.routes.staff import create_staff_router
 from auto_quote.routes.supplier_article import create_supplier_article_router
 from auto_quote.routes.translation import create_translation_router
 from auto_quote.routes.usage import UsageScopeMiddleware, create_usage_router
+from auto_quote.routes.user_profile import create_user_profile_router
 from auto_quote.server import create_app
 
 
@@ -234,6 +237,7 @@ supplier_article_controller = SupplierArticleController(
     # bb's supplier list (enventa export, local): replace the file with a new export, it is read again by itself.
     supplier_directory=SupplierDirectory(Path(os.getenv("SUPPLIER_LIST_FILE") or DATA_FOLDER / "lieferanten" / "bb_Lieferanten.xlsx")),
     supplier_discounts=supplier_discounts,
+    handling_rule=lambda currency: onlineshop_controller.handling_rule(currency),
 )
 app.include_router(create_supplier_article_router(supplier_article_controller=supplier_article_controller, auth_provider=auth_provider))
 # The bottom-up calculation of a quote (purchase prices, factors, margin), from a file next to the other data; see QuoteCalculationController.
@@ -260,6 +264,10 @@ app.include_router(create_onlineshop_router(onlineshop_controller=onlineshop_con
 # Settings of the whole tool (Vorzeigemodus, margin bands), kept in the local data folder.
 app_settings_controller = AppSettingsController(DATA_FOLDER / "einstellungen.json")
 app.include_router(create_app_settings_router(app_settings_controller=app_settings_controller, auth_provider=auth_provider))
+# Who uses the tool in which browser; their new quotes start with them as VK.
+user_profile_controller = UserProfileController(data_file=DATA_FOLDER / "benutzer.json", staff_directory=staff_directory)
+app.include_router(create_staff_router(staff_directory=staff_directory, auth_provider=auth_provider))
+app.include_router(create_user_profile_router(user_profile_controller=user_profile_controller, auth_provider=auth_provider))
 # The quote draft the salesperson edits in the one-screen view (see QuoteDraftController).
 quote_draft_controller = QuoteDraftController(
     extraction_database=extraction_database,
@@ -316,9 +324,15 @@ mail_request_controller = MailRequestController(
     translation_controller=translation_controller,
     staff_directory=staff_directory,
     sample_order_template=DATA_FOLDER / "vorlagen" / "musterbestellung.eml",
+    signatures_folder=DATA_FOLDER / "vorlagen" / "signaturen",
+    layout_template=DATA_FOLDER / "vorlagen" / "layoutprojekt.json",
     onlineshop_controller=onlineshop_controller,
 )
-app.include_router(create_mail_request_router(mail_request_controller=mail_request_controller, auth_provider=auth_provider))
+app.include_router(
+    create_mail_request_router(
+        mail_request_controller=mail_request_controller, user_profile_controller=user_profile_controller, auth_provider=auth_provider
+    )
+)
 
 # The local extensions get the parts of the app by name; their routes come after all others.
 extension_services = ExtensionServices(DATA_FOLDER)

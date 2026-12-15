@@ -10,12 +10,14 @@ import type { ShopArticleOptions } from "@/services/quote-draft";
 
 export const MAX_FINISHINGS = 4;
 const FINISHING_SEPARATOR = "+";
+// A code starts with its supplier's number; a «+» elsewhere belongs to the code («<number>_a+_…»).
+const CODE_BREAK = /\+(?=\s*\d+_)/;
 
 // One code per finishing position: "a+b" are two positions with different techniques, one code with finishing_sides 2 is the same
 // technique on two positions (see _technique_codes in the backend).
 export const finishingCodesOf = (finishing: string, finishingSides: number): string[] => {
     const codes = finishing
-        .split(FINISHING_SEPARATOR)
+        .split(CODE_BREAK)
         .map((code) => code.trim())
         .filter((code) => code !== "");
     return codes.length === 1 && finishingSides > 1 ? Array<string>(finishingSides).fill(codes[0]) : codes;

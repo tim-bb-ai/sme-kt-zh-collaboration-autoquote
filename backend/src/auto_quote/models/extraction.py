@@ -94,6 +94,8 @@ class Extraction(ExtractionInput, ExtractionResult):
     mails: list[ReceivedMail] = []
     # Read together with the mails, as if the customer had written them; a later answer to the same detail replaces the earlier one.
     sales_answers: list[SalesAnswer] = []
+    # The person who started the run, as set in the admin (see UserProfileController); empty when none was set.
+    created_by: str = ""
     create_timestamp: int
     update_timestamp: int
 

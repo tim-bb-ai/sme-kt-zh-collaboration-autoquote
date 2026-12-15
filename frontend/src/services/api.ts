@@ -2,6 +2,17 @@ export const API_BASE_PATH = "/api/v1";
 const FILE_NAME_PATTERN = /filename="([^"]+)"/;
 const DEFAULT_FILE_NAME = "download";
 
+// Set by the backend on every answer it used the AI for (see UsageScopeMiddleware); those who show costs then read them again.
+const MODEL_CALLS_HEADER = "X-Model-Calls";
+const modelCallListeners = new Set<() => void>();
+
+export const onModelCalls = (listener: () => void): (() => void) => {
+    modelCallListeners.add(listener);
+    return () => {
+        modelCallListeners.delete(listener);
+    };
+};
+
 export interface DownloadedFile {
     blob: Blob;
     fileName: string;
@@ -84,6 +95,9 @@ export class ApiClient {
 
     private async request(path: string, init: RequestInit): Promise<Response> {
         const response = await fetch(`${API_BASE_PATH}${path}`, { ...init, credentials: "same-origin" });
+        if (response.headers.has(MODEL_CALLS_HEADER)) {
+            modelCallListeners.forEach((listener) => listener());
+        }
         if (!response.ok) {
             throw new ApiError(response.status, await readErrorDetail(response));
         }

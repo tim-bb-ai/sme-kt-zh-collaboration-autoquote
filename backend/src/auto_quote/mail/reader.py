@@ -14,6 +14,7 @@ from pathlib import Path, PurePath
 # text and every attachment with its bytes. Embedded mails come as text attachments.
 
 MAIL_EXTENSIONS = {".msg", ".eml"}
+_MESSAGE_ID = re.compile(r"<[^<>\s]+>")
 
 
 class MailReadError(Exception):
@@ -27,6 +28,8 @@ class IncomingAttachment:
     data: bytes
     # Shown inside the mail text (e.g. a signature image referenced by its content id), not attached as a file.
     inline: bool = False
+    # How the mail's HTML names it (cid:…), without brackets.
+    content_id: str = ""
 
 
 @dataclass
@@ -39,6 +42,9 @@ class IncomingMail:
     body: str
     message_id: str
     attachments: list[IncomingAttachment] = field(default_factory=list)
+    # The mail as it was formatted, "" for a plain text mail, and the mails before it in the conversation.
+    html_body: str = ""
+    references: list[str] = field(default_factory=list)
 
 
 def read_mail(file_name: str, data: bytes) -> IncomingMail:
@@ -82,7 +88,11 @@ def _from_msg(message) -> IncomingMail:
         if isinstance(content, bytes):
             content_id = (attachment.cid or "").strip("<>")
             inline = bool(attachment.hidden) or bool(content_id and f"cid:{content_id}" in html_body)
-            attachments.append(IncomingAttachment(file_name=name, content_type=attachment.mimetype or "", data=content, inline=inline))
+            attachments.append(
+                IncomingAttachment(
+                    file_name=name, content_type=attachment.mimetype or "", data=content, inline=inline, content_id=content_id
+                )
+            )
         elif content is not None and hasattr(content, "body"):
             # An attached mail: kept as its text.
             attachments.append(
@@ -101,6 +111,8 @@ def _from_msg(message) -> IncomingMail:
         body=body,
         message_id=(message.messageId or "").strip(),
         attachments=attachments,
+        html_body=html_body,
+        references=_MESSAGE_ID.findall(str(message.header.get("References", "") or "") if message.header else ""),
     )
 
 
@@ -127,7 +139,9 @@ def _read_eml(data: bytes) -> IncomingMail:
         content_id = (part.get("Content-ID") or "").strip("<> ")
         inline = disposition == "inline" or bool(content_id and f"cid:{content_id}" in html_body)
         attachments.append(
-            IncomingAttachment(file_name=file_name or "Anhang", content_type=part.get_content_type(), data=payload, inline=inline)
+            IncomingAttachment(
+                file_name=file_name or "Anhang", content_type=part.get_content_type(), data=payload, inline=inline, content_id=content_id
+            )
         )
     sender_name, sender_email = parseaddr(str(message.get("From", "")))
     sent_at = message.get("Date")
@@ -140,6 +154,8 @@ def _read_eml(data: bytes) -> IncomingMail:
         body=body,
         message_id=str(message.get("Message-ID", "")).strip(),
         attachments=attachments,
+        html_body=html_body,
+        references=_MESSAGE_ID.findall(str(message.get("References", "") or "")),
     )
 
 

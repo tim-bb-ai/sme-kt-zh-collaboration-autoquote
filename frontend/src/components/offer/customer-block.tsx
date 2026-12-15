@@ -9,6 +9,7 @@ import { QuoteLanguages } from "@/services/extraction";
 import type { QuoteLanguage } from "@/services/extraction";
 import { QuoteCurrencies, quoteDraftService } from "@/services/quote-draft";
 import type { DraftCustomer, DraftHeader, ErpHeaderOptions } from "@/services/quote-draft";
+import { useUserProfile } from "@/hooks/useUserProfile";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 
 // The customer of the quote as its own block (Tim, 30.11.2026: not small as in the mockup). The fields come from the mail and can be
@@ -61,6 +62,7 @@ const NO_OPTIONS: ErpHeaderOptions = {
     staff: [],
     sales_reps: [],
     handlers: [],
+    people: [],
     staff_codes: {},
     statuses: [],
     delivery_terms: [],
@@ -84,6 +86,7 @@ const filled = <T extends object>(values: T): Partial<T> =>
 export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ workspace }) => {
     const { t } = useTranslation();
     const { draft } = workspace;
+    const userProfile = useUserProfile();
     const [headerOptions, setHeaderOptions] = useState<ErpHeaderOptions>(NO_OPTIONS);
     // The field whose suggestions are shown, and the customers found for its text.
     const [suggestFor, setSuggestFor] = useState<keyof DraftCustomer | null>(null);
@@ -103,6 +106,10 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
     }
     const customer = draft.customer;
     const staffAliases = codesByName(headerOptions.staff_codes);
+    // The VK is mandatory and has to be a person: the customer list also has house accounts there (Tim, 15.12.2026). The PDF and the
+    // handover to enventa are refused without one (StaffDirectory.lacks_sales_rep).
+    const isPerson = (name: string) => headerOptions.people.length === 0 || headerOptions.people.some((person) => person.toLocaleLowerCase() === name.trim().toLocaleLowerCase());
+    const isSalesRepMissing = !isPerson(draft.header.sales_rep);
     const save = (key: keyof DraftCustomer) => (value: string) => void workspace.updateDraft({ customer: { [key]: value } });
     const saveHeader = (key: HeaderTextField) => (value: string) => void workspace.updateDraft({ header: { [key]: value } });
 
@@ -128,6 +135,13 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
     };
     const fill = async (found: Customer) => {
         closeSuggestions();
+        // The VK is the person who uses the tool, with their ABW (Tim, 15.12.2026); only without one they come from the customer list.
+        const isUserSet = userProfile !== null && userProfile.name !== "";
+        const listSalesRep = isPerson(found.sales_rep) ? found.sales_rep : "";
+        const userSalesRep = isSalesRepMissing ? (userProfile?.name ?? "") : "";
+        // Signs without a person (enventa's own, e.g. for web orders) are left out (Tim, 02.12.2026).
+        const listHandler = headerOptions.staff_codes[found.handler] ?? "";
+        const hasUserHandler = isUserSet && userProfile.handler !== "" && draft.header.handler !== "";
         const currency = QuoteCurrencies.find((known) => known === found.currency);
         await workspace.updateDraft({
             ...(currency !== undefined && currency !== draft.currency ? { currency } : {}),
@@ -142,9 +156,8 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
             }),
             header: filled({
                 payment_terms: found.payment_terms,
-                sales_rep: found.sales_rep,
-                // Signs without a person (enventa's own, e.g. for web orders) are left out (Tim, 02.12.2026).
-                handler: headerOptions.staff_codes[found.handler] ?? "",
+                sales_rep: isUserSet ? userSalesRep : listSalesRep,
+                handler: hasUserHandler ? "" : listHandler,
             }),
         });
         const language = LANGUAGES.find((known) => known === found.language);
@@ -222,7 +235,10 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                 })}
             </div>
             <div className="border-t border-border px-5 pt-3 pb-4">
-                <PanelLabel className="mb-2.5">{t("offer.customer.header")}</PanelLabel>
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <PanelLabel>{t("offer.customer.header")}</PanelLabel>
+                    {isSalesRepMissing && <span className="rounded bg-bb-gelb-50 px-2 py-0.5 text-xs">{t("offer.customer.salesRepMissing")}</span>}
+                </div>
                 <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
                     <TextField
                         label={t("offer.customer.headerFields.title")}
@@ -243,6 +259,7 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                                 aliases={field.staff === true ? staffAliases : undefined}
                                 onlyOptions={field.staff === true || field.fixed === true}
                                 className={field.wide === true ? "sm:col-span-2" : undefined}
+                                inputClassName={field.key === "sales_rep" && isSalesRepMissing ? "border-bb-gelb bg-bb-gelb-25" : undefined}
                             />
                         );
                         // Liefertext 1 with the reason of the tool's pick (Tim, 14.12.2026: the salesperson only confirms it).

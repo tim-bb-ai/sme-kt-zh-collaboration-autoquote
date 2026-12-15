@@ -109,7 +109,7 @@ const grossOf = (component: CalculationComponent): number => {
     const factor = Object.entries(component.factors)
         .filter(([name]) => name !== RATE_FACTOR)
         .reduce((total, [, value]) => total * value, 1);
-    return purchaseOf(component) * piecesOf(component) * rateOf(component) * factor;
+    return purchaseOf(component) * piecesOf(component) * (component.fixed_factor ? salesRateOf(component) : rateOf(component)) * factor;
 };
 
 type RowField =
@@ -135,6 +135,7 @@ type RowValue = string | number | boolean;
 interface RowContext {
     orderQuantity: number;
     rates: Record<string, number>;
+    quoteRates: Record<string, number>;
     articles: PkonfigArticle[];
     articleReference: string;
     // LF of the position's article row (shop: VP ÷ EK of the export), for cost articles that take it; null without such a row.
@@ -146,6 +147,9 @@ const lfFor = (article: PkonfigArticle, context: RowContext, current: number): n
 
 const articleReferenceOf = (article: PkonfigArticle, articleReference: string): string => article.reference.replace(ARTICLE_PLACEHOLDER, articleReference);
 const rateFor = (currency: string, rates: Record<string, number>, current: number): number => (currency === CHF ? 1 : (rates[currency] ?? current));
+
+// The sales rate of a row with a factor of its own (handling): the quote rate of its currency, else the purchase rate.
+const salesRateFor = (currency: string, context: RowContext, current: number): number => rateFor(currency, context.quoteRates, rateFor(currency, context.rates, current));
 
 // Shown one-off costs (Tim, 03.12.2026): the steps of an article row are the VP the quote shows. A new EK takes the next higher step; 0
 // the step «included» (the one of 0); above the highest step «included» carries the EK as VP, to be checked. The steps are the cost
@@ -198,6 +202,7 @@ const editedRow = (component: CalculationComponent, field: RowField, value: RowV
         articleFactor: component.factors[ARTICLE_FACTOR] ?? 1,
         importQuota: component.factors[IMPORT_QUOTA] ?? 1,
         fixed: component.fixed_price,
+        fixedFactor: component.fixed_factor,
     };
     let given = component.sales_price;
     const frozen = () => given ?? grossOf(component) / piecesOf(component);
@@ -246,6 +251,7 @@ const editedRow = (component: CalculationComponent, field: RowField, value: RowV
                 values.currency = article.currency;
                 values.rate = rateFor(article.currency, context.rates, values.rate);
                 values.factor = lfFor(article, context, values.factor);
+                values.fixedFactor = article.fixed_factor;
                 values.articleFactor = article.factors[ARTICLE_FACTOR] ?? values.articleFactor;
                 values.importQuota = article.factors[IMPORT_QUOTA] ?? values.importQuota;
                 given = null;
@@ -275,6 +281,8 @@ const editedRow = (component: CalculationComponent, field: RowField, value: RowV
         purchase_price: values.purchase,
         purchase_price_in_currency: null,
         exchange_rate: values.rate,
+        sales_exchange_rate: values.fixedFactor ? salesRateFor(values.currency, context, values.rate) : component.sales_exchange_rate,
+        fixed_factor: values.fixedFactor,
         factors: { [RATE_FACTOR]: values.rate, [SUPPLIER_FACTOR]: values.factor, [ARTICLE_FACTOR]: values.articleFactor, [IMPORT_QUOTA]: values.importQuota },
         flat: values.flat,
         discount_percent: values.discount,
@@ -311,11 +319,12 @@ const newRow = (article: PkonfigArticle | null, position: number, label: string,
         purchase_currency: currency,
         purchase_price_in_currency: null,
         exchange_rate: rate,
-        sales_exchange_rate: null,
+        sales_exchange_rate: article?.fixed_factor ? salesRateFor(currency, context, rate) : null,
         source,
         note: article?.note ?? "",
         quantity: 1,
         fixed_price: false,
+        fixed_factor: article?.fixed_factor ?? false,
         key: `manual-${Date.now()}-${Math.round(Math.random() * 1e6)}`,
         edited: false,
         manual: true,
@@ -360,7 +369,12 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
     const [isApplying, setIsApplying] = useState(false);
     const [costArticles, setCostArticles] = useState<PkonfigArticle[]>([]);
     const [rates, setRates] = useState<Record<string, number>>({});
+    const [quoteRates, setQuoteRates] = useState<Record<string, number>>({});
     const latestRequest = useRef(0);
+    // Set by a change of the finishing until its new finishing line stands in the text (Tim, 15.12.2026: the text follows at once).
+    const isFinishingTextDue = useRef(false);
+    const latestDetails = useRef(details);
+    latestDetails.current = details;
     const shown = useShownMargins();
     const bands = useMarginBands();
     const articleOptions = useArticleOptions(position.source === PositionSources.SHOP ? position.product_reference : null);
@@ -372,7 +386,10 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
             .catch(() => setCostArticles([]));
         exchangeRatesService
             .getRates()
-            .then((result) => setRates(result.rates))
+            .then((result) => {
+                setRates(result.rates);
+                setQuoteRates(result.quote_rates);
+            })
             .catch(() => setRates({}));
     }, []);
 
@@ -388,9 +405,18 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
         setIsLoading(true);
         setError(null);
         try {
-            const result = await quoteDraftService.configurePosition(extractionId, position.id, request);
-            if (requestNumber === latestRequest.current) {
-                setConfiguration(result);
+            const sentDetails = latestDetails.current;
+            const result = await quoteDraftService.configurePosition(extractionId, position.id, { ...request, details: sentDetails });
+            if (requestNumber !== latestRequest.current) {
+                return;
+            }
+            setConfiguration(result);
+            if (isFinishingTextDue.current && latestDetails.current === sentDetails) {
+                isFinishingTextDue.current = false;
+                setDetails(result.finishing_details);
+            } else if (isFinishingTextDue.current) {
+                // Typed in the meantime: the finishing line goes into the newest text.
+                void calculate(request);
             }
         } catch (calculationError) {
             if (requestNumber === latestRequest.current) {
@@ -439,9 +465,14 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
     const rowContext: RowContext = {
         orderQuantity: quantity,
         rates,
+        quoteRates,
         articles: costArticles,
         articleReference: position.product_reference ?? "",
         articleLf: articleRow !== undefined ? Math.round(supplierFactorOf(articleRow) * 10000) / 10000 : null,
+    };
+    const changeFinishing = (codes: string[]) => {
+        isFinishingTextDue.current = true;
+        setFinishingCodes(codes);
     };
     const saveRow = (row: CalculationComponent) =>
         setEdits((current) => (current.some((edit) => edit.key === row.key) ? current.map((edit) => (edit.key === row.key ? row : edit)) : [...current, row]));
@@ -502,7 +533,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
         if (description !== position.description) {
             update.description = description;
         }
-        if (details !== position.details) {
+        if (details !== position.details || finishingChanged) {
             update.details = details;
         }
         if (appliedManual !== position.manual_price) {
@@ -513,6 +544,16 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
             }
         }
         setIsApplying(true);
+        if (finishingChanged && isFinishingTextDue.current && extractionId !== undefined) {
+            // Applied before the new finishing line stood in the text.
+            try {
+                update.details = (await quoteDraftService.configurePosition(extractionId, position.id, { ...tried, details })).finishing_details;
+            } catch (textError) {
+                setError(textError instanceof Error ? textError.message : String(textError));
+                setIsApplying(false);
+                return;
+            }
+        }
         if (Object.keys(update).length > 0) {
             await workspace.updatePosition(position.id, update);
         }
@@ -586,7 +627,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                             inputClassName="font-semibold"
                                         />
                                         {(articleOptions !== null || finishingCodes.length > 0) && (
-                                            <FinishingFields codes={finishingCodes} options={articleOptions} onChange={setFinishingCodes} extraClassName="sm:col-start-2" />
+                                            <FinishingFields codes={finishingCodes} options={articleOptions} onChange={changeFinishing} extraClassName="sm:col-start-2" />
                                         )}
                                     </div>
                                 </Panel>

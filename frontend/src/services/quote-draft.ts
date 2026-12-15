@@ -49,11 +49,6 @@ export interface SampleRequest {
     template_found: boolean;
 }
 
-export interface GraphicDesigner {
-    code: string;
-    name: string;
-}
-
 export interface ReceivedAttachment {
     id: string;
     file_name: string;
@@ -225,6 +220,8 @@ export interface PositionConfigurationRequest {
     quantity?: number;
     finishing?: string;
     finishing_sides?: number;
+    // The addition as it stands in the open P-Konfig; the finishing line is written into it.
+    details?: string;
     // Rows changed or added in the open P-Konfig, not saved yet.
     component_edits?: CalculationComponent[];
 }
@@ -240,6 +237,8 @@ export interface PkonfigArticle {
     factors: Record<string, number>;
     // Takes the LF of the position's article row instead of factors.LF.
     article_lf: boolean;
+    // A factor of its own with the sales rate, as calculated handling rows have it.
+    fixed_factor: boolean;
     note: string;
 }
 
@@ -250,6 +249,8 @@ export interface PositionConfiguration {
     article: ShopArticleInfo | null;
     suggested_description: string;
     suggested_details: string;
+    // The details after a change of the finishing, shown at once.
+    finishing_details: string;
     // The supplier list's notes on the position's suppliers (Incoterms, delivery, ordering hints).
     supplier_notes: SupplierNote[];
 }
@@ -345,6 +346,8 @@ export interface ErpHeaderOptions {
     staff: string[];
     // The choices of VK (Sales) and ABW (Order Processing) from bb's staff list.
     sales_reps: string[];
+    // Everyone in the staff list; the VK has to be one of them. Empty without a list, no check then.
+    people: string[];
     handlers: string[];
     // enventa's short signs of the people (Sachbearbeiter) to their names.
     staff_codes: Record<string, string>;
@@ -550,16 +553,9 @@ class QuoteDraftService extends ApiClient {
         return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/follow-up.eml`);
     }
 
-    // The graphic designers a request for layout proposals can go to (Tim, 10.12.2026).
-    getGraphicDesigners(): Promise<GraphicDesigner[]> {
-        return this.get<GraphicDesigner[]>("/graphic-designers");
-    }
-
-    // The request for layout proposals as an Outlook draft to the chosen designer, with the logos of the request attached; standard
-    // asks for the usual proposals instead of quoting the customer's wishes.
-    getGraphicRequestEml(extractionId: string, designer: string, standard: boolean): Promise<DownloadedFile> {
-        const params = new URLSearchParams({ designer, standard: String(standard) });
-        return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/graphic-request.eml?${params.toString()}`);
+    // The project for layout proposals as a JSON file: the instruction to the AI assistant and the fields of the CRM (Tim, 15.12.2026).
+    getLayoutProject(extractionId: string): Promise<DownloadedFile> {
+        return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/layout-project.json`);
     }
 
     // Whether the customer asks for samples, with the rows the sample order would get (Tim, 14.12.2026).
@@ -572,6 +568,13 @@ class QuoteDraftService extends ApiClient {
         const params = new URLSearchParams({ filled: String(filled), shipping });
         quantities.forEach((quantity) => params.append("quantities", quantity));
         return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/sample-order.eml?${params.toString()}`);
+    }
+
+    // The same order as a mailto link that opens a new mail; "" when there are too many samples for a link.
+    getSampleOrderLink(extractionId: string, filled: boolean, shipping: SampleShipping, quantities: string[]): Promise<{ url: string }> {
+        const params = new URLSearchParams({ filled: String(filled), shipping });
+        quantities.forEach((quantity) => params.append("quantities", quantity));
+        return this.get<{ url: string }>(`${EXTRACTIONS_PATH}/${extractionId}/sample-order-link?${params.toString()}`);
     }
 
     getQuotePdf(extractionId: string): Promise<DownloadedFile> {

@@ -73,9 +73,31 @@ class QuoteController:
         self.price_list_controller = price_list_controller
         self.onlineshop_controller = onlineshop_controller
 
-    async def build_quote(self, message: str, extracted_fields: list[ExtractedField], similar_documents: list[SimilarDocument]) -> Quote:
+    # quantity_missing: the request names no quantity, so shop articles are quoted with their minimum quantity.
+    async def build_quote(
+        self,
+        message: str,
+        extracted_fields: list[ExtractedField],
+        similar_documents: list[SimilarDocument],
+        quantity_missing: bool = False,
+    ) -> Quote:
         return await self._generate_quote(
-            message=message, extracted_fields=extracted_fields, similar_documents=similar_documents, quote=None, feedback=None
+            message=message,
+            extracted_fields=extracted_fields,
+            similar_documents=similar_documents,
+            quote=None,
+            feedback=None,
+            quantity_missing=quantity_missing,
+        )
+
+    # Whether a quote made without a requested quantity can stand: a shop article gave its minimum quantity and no article is left at 0.
+    def has_minimum_quantities(self, quote: Quote) -> bool:
+        shop = self.onlineshop_controller
+        if shop is None:
+            return False
+        articles = [line for line in quote.lines if line.type == QuoteLineType.PRODUCT]
+        return all(line.quantity > 0 for line in articles) and any(
+            line.product_reference and shop.find_article(line.product_reference) is not None for line in articles
         )
 
     async def adjust_quote(
@@ -116,6 +138,7 @@ class QuoteController:
         similar_documents: list[SimilarDocument],
         quote: Quote | None,
         feedback: str | None,
+        quantity_missing: bool = False,
     ) -> Quote:
         quote_configuration = await self.quote_configuration_database.get_quote_configuration()
         products = await self.product_database.get_products()
@@ -168,7 +191,7 @@ class QuoteController:
         except ValidationError as e:
             logger.error(f"Error parsing the quote returned by the model: {e}")
             raise LLMResponseError("The model returned a quote that does not match the build_quote tool") from e
-        new_quote = await self._with_alternatives(self._with_shop_rules(new_quote, message, products), quote)
+        new_quote = await self._with_alternatives(self._with_shop_rules(new_quote, message, products, quantity_missing), quote)
         return self.quote_completer(new_quote, quote) if self.quote_completer is not None else new_quote
 
     # The pop-up of articles the customer cannot get as asked gets the two most similar shop articles; an adjustment keeps the alerts
@@ -193,7 +216,7 @@ class QuoteController:
 
     # Shop articles follow the shop (Tim, 10.12.2026, R01): a quantity below the shop's minimum is quoted with the minimum, told to sales
     # and to the customer; a print gets as many colours as the customer's logos have, when the article offers that.
-    def _with_shop_rules(self, quote: Quote, message: str, products: list[Product]) -> Quote:
+    def _with_shop_rules(self, quote: Quote, message: str, products: list[Product], quantity_missing: bool = False) -> Quote:
         if self.onlineshop_controller is None:
             return quote
         shop = self.onlineshop_controller
@@ -214,7 +237,9 @@ class QuoteController:
                 continue
             title = line.description.strip().splitlines()[0] if line.description.strip() else product.product_reference
             variant_text = f"Artikelfarbe {line.colour}\n{line.details}" if line.colour else line.details
-            quantity, finishing, details = line.quantity, line.finishing, line.details
+            # Without a quantity in the request, one the model wrote is made up.
+            quantity = 0 if quantity_missing else line.quantity
+            finishing, details = line.finishing, line.details
             if colours and finishing:
                 changed = shop.finishing_with_colours(product.product_reference, finishing, colours)
                 if changed != finishing:
@@ -258,7 +283,7 @@ class QuoteController:
                     )
                 quantity = minimum
             if (quantity, finishing) == (line.quantity, line.finishing):
-                lines.append(line.model_copy(update={"details": details}))
+                lines.append(line.model_copy(update={"description": description, "details": details}))
                 continue
             before = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, variant_text)
             after = self._price_line(product, quantity, finishing, line.finishing_sides, variant_text)

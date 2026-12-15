@@ -3,6 +3,8 @@ import re
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
+from email.utils import parseaddr
+from urllib.parse import quote
 
 from pydantic import BaseModel
 
@@ -14,6 +16,9 @@ EMPTY_CELL = "<o:p>&nbsp;</o:p>"
 _TABLE = re.compile(r"<table\b.*?</table>", re.IGNORECASE | re.DOTALL)
 _ROW = re.compile(r"<tr\b.*?</tr>", re.IGNORECASE | re.DOTALL)
 _PLAIN_EMPTY_LINE = re.compile(r"^\s*$")
+LAST_COLUMN = "express"
+# Windows hands a longer mailto link to the mail program cut off or not at all.
+MAX_MAILTO_LENGTH = 2000
 
 
 # One sample as the template's columns have it: supplier number, quantity, link (shop or maker), colour, the salesperson's short sign,
@@ -101,7 +106,7 @@ def _cell(value: str) -> str:
 def _fill_plain(text: str, rows: list[SampleRow]) -> str:
     lines = text.splitlines()
     width = len(SampleRow().cells())
-    header_end = next((index for index, line in enumerate(lines) if line.strip().casefold() == "express"), None)
+    header_end = next((index for index, line in enumerate(lines) if line.strip().casefold() == LAST_COLUMN), None)
     if header_end is None:
         return text
     empty = lines[header_end + 1 : header_end + 1 + width]
@@ -109,3 +114,48 @@ def _fill_plain(text: str, rows: list[SampleRow]) -> str:
         return text
     values = [value or " " for row in rows for value in row.cells()]
     return "\n".join([*lines[: header_end + 1], *values, *lines[header_end + 1 + width :]]) + "\n"
+
+
+# The sample order as a mailto link (Tim, 15.12.2026): it opens as a new mail in the salesperson's mail program, with their own
+# signature. The address, the words before and the closing come from the store's template. A link holds plain text only, so each sample
+# is a block of lines instead of a table row; without rows one empty block is there to fill in. "" when the link would be too long.
+def sample_order_mailto(template: bytes, rows: list[SampleRow], subject: str) -> str:
+    message = BytesParser(policy=policy.default).parsebytes(template)
+    assert isinstance(message, EmailMessage)
+    plain = message.get_body(("plain",))
+    intro, closing = _words_around_table(plain.get_content() if plain is not None else "")
+    blocks = [_text_block(row, index) for index, row in enumerate(rows or [SampleRow()], start=1)]
+    body = "\n\n".join(part for part in [intro, *blocks, closing] if part)
+    address = parseaddr(str(message.get("To", "")))[1]
+    link = f"mailto:{quote(address, safe='@')}?subject={_encoded(subject)}&body={_encoded(body)}"
+    return link if len(link) <= MAX_MAILTO_LENGTH else ""
+
+
+def _encoded(text: str) -> str:
+    return quote(text.replace("\n", "\r\n"), safe="/:")
+
+
+def _text_block(row: SampleRow, number: int) -> str:
+    sending = [(row.collector, "Sammler"), (row.immediate, "Sofort"), (row.express, "Express")]
+    lines = [
+        ("Lief.Nr.", row.supplier),
+        ("Menge", row.quantity),
+        ("Link", row.link),
+        ("Farbe", row.colour),
+        ("Mitarbeiter", row.staff),
+        ("Kd.Nr./Offerte", row.reference),
+        ("Versand", next((name for mark, name in sending if mark), "")),
+    ]
+    return "\n".join([f"Muster {number}", *(f"{label}: {value}".rstrip() for label, value in lines)])
+
+
+# The template's text before its table, and its closing up to the signature (two empty lines), which the mail program adds itself.
+def _words_around_table(text: str) -> tuple[str, str]:
+    lines = [line.replace("\xa0", " ").strip() for line in text.splitlines()]
+    header_end = next((index for index, line in enumerate(lines) if line.casefold() == LAST_COLUMN), None)
+    if header_end is None:
+        return "", ""
+    width = len(SampleRow().cells())
+    intro = "\n".join(lines[: max(0, header_end + 1 - width)]).strip()
+    closing = "\n".join(lines[header_end + 1 + width :]).strip()
+    return intro, closing.split("\n\n\n")[0].strip()

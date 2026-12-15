@@ -34,6 +34,7 @@ from auto_quote.models.extraction import (
     FollowUpType,
     QuoteAdjustmentInput,
     ReplyLanguage,
+    SimilarDocument,
     get_current_draft,
     get_latest_quote,
 )
@@ -57,6 +58,7 @@ MISSING_STATUSES = {FieldStatus.MISSING, FieldStatus.PARTIAL}
 # A textile needs its sizes: they come from the request or, at the latest, from the answer to the follow-up (Tim, 30.11.2026).
 SIZES_FIELD = "groessen"
 ARTICLE_FIELD = "artikel"
+QUANTITY_FIELD = "menge"
 # The sender of the customer's mail in the message («Von: Name <address>»).
 _SENDER = re.compile(r"^Von:.*?<?([\w.+-]+@[\w.-]+)>?\s*$", re.MULTILINE)
 TEXTILE_WORDS = re.compile(
@@ -100,19 +102,7 @@ class ExtractionController:
         extraction_configuration = await self.extraction_configuration_database.get_extraction_configuration()
         extracted_fields = await self._extract_fields(extraction_configuration=extraction_configuration, message=extraction_input.message)
         extracted_fields = self._with_known_customer(extracted_fields, extraction_input.message)
-        missing_fields = _missing_fields(extracted_fields)
-
-        # A quote is only worth building once every required detail is known; until then the follow-up asks for them.
-        similar_documents = (
-            [] if missing_fields else await self.retrieval_controller.retrieve_similar_documents(query=extraction_input.message)
-        )
-        quote = (
-            None
-            if missing_fields
-            else await self.quote_controller.build_quote(
-                message=extraction_input.message, extracted_fields=extracted_fields, similar_documents=similar_documents
-            )
-        )
+        missing_fields, similar_documents, quote = await self._build_quote(extraction_input.message, extracted_fields)
 
         follow_up = await self._write_follow_up(
             message=extraction_input.message,
@@ -129,6 +119,27 @@ class ExtractionController:
         assign_run(extraction.id)
         return extraction
 
+    # A quote is only worth building once every required detail is known; until then the follow-up asks for them. When only the quantity
+    # is missing, shop articles are quoted with their minimum quantity and the salesperson asks the customer (Tim, 14.12.2026); without
+    # a shop article there is no such quantity, and the follow-up asks for it. Returns what is still missing, the documents and the quote.
+    async def _build_quote(
+        self, message: str, extracted_fields: list[ExtractedField]
+    ) -> tuple[list[ExtractedField], list[SimilarDocument], Quote | None]:
+        missing_fields = _missing_fields(extracted_fields)
+        quantity_missing = _only_quantity_missing(missing_fields)
+        if missing_fields and not quantity_missing:
+            return missing_fields, [], None
+        similar_documents = await self.retrieval_controller.retrieve_similar_documents(query=message)
+        quote = await self.quote_controller.build_quote(
+            message=message,
+            extracted_fields=extracted_fields,
+            similar_documents=similar_documents,
+            quantity_missing=quantity_missing,
+        )
+        if quantity_missing and not self.quote_controller.has_minimum_quantities(quote):
+            return missing_fields, [], None
+        return [], similar_documents, quote
+
     # A further customer mail (e.g. the answer to the follow-up) continues the run: the details are read again from the whole message,
     # and a quote is built once nothing required is missing. An existing quote and the draft stay as they are; the salesperson adjusts
     # them. The reply email is written again for the new state.
@@ -139,15 +150,18 @@ class ExtractionController:
         extraction_configuration = await self.extraction_configuration_database.get_extraction_configuration()
         extracted_fields = await self._extract_fields(extraction_configuration=extraction_configuration, message=message)
         extracted_fields = self._with_known_customer(extracted_fields, message)
-        missing_fields = _missing_fields(extracted_fields)
         latest_quote = get_latest_quote(extraction)
         similar_documents = extraction.similar_documents
         new_quote = None
-        if not missing_fields and latest_quote is None:
-            similar_documents = await self.retrieval_controller.retrieve_similar_documents(query=message)
-            new_quote = await self.quote_controller.build_quote(
-                message=message, extracted_fields=extracted_fields, similar_documents=similar_documents
-            )
+        if latest_quote is None:
+            missing_fields, found_documents, new_quote = await self._build_quote(message, extracted_fields)
+            if new_quote is not None:
+                similar_documents = found_documents
+        else:
+            missing_fields = _missing_fields(extracted_fields)
+            # The quote already stands on the minimum quantity.
+            if _only_quantity_missing(missing_fields):
+                missing_fields = []
         follow_up = await self._write_follow_up(
             message=message,
             extracted_fields=extracted_fields,
@@ -210,8 +224,10 @@ class ExtractionController:
             quote = quote.model_copy(update={"notice_hidden": True})
         if self.staff_directory is not None:
             # The quote goes out only with a salesperson (VK), who is its contact and signs it (Tim, 02.12.2026).
-            if not quote.sales_contact and self.staff_directory.members():
-                raise ConflictError("Kein VK gewählt: bitte in den Kopfdaten einen VK wählen, er steht als Kundenbetreuung in der Offerte")
+            if self.staff_directory.lacks_sales_rep(quote.sales_contact[0] if quote.sales_contact else ""):
+                raise ConflictError(
+                    "VK fehlt: bitte in den Kopfdaten eine Person als VK wählen, sie steht als Kundenbetreuung in der Offerte"
+                )
             if quote.sales_contact:
                 member = self.staff_directory.member(quote.sales_contact[0])
                 quote = quote.model_copy(
@@ -337,3 +353,8 @@ def _missing_fields(fields: list[ExtractedField]) -> list[ExtractedField]:
     if sizes is not None and sizes.status in MISSING_STATUSES and article is not None and TEXTILE_WORDS.search(str(article.value or "")):
         missing.append(sizes)
     return missing
+
+
+# The request names everything but a quantity («ca. 100» is partial: the follow-up still asks).
+def _only_quantity_missing(missing_fields: list[ExtractedField]) -> bool:
+    return [(field.key, field.status) for field in missing_fields] == [(QUANTITY_FIELD, FieldStatus.MISSING)]

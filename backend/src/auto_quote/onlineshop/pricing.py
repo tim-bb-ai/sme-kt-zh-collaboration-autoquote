@@ -14,7 +14,7 @@ from auto_quote.onlineshop.models import (
     ShopIndex,
     ShopVariant,
 )
-from auto_quote.price_lists.calculation import decimal, round_cent
+from auto_quote.price_lists.calculation import EXCHANGE_RATE_LABEL, SUPPLIER_FACTOR_LABEL, decimal, round_cent
 
 
 # The price the shop's configurator shows, checked against bbtrading.ch (Climber 85, 100, 137 and 2500 pieces, two positions;
@@ -242,7 +242,34 @@ def price_configuration(
             if live_technique is not None
             else round_cent(decimal(position.handling) * decimal(config.handling_factor))
         )
-        if handling_sales:
+        rule = handling_rule(position.handling_currency, config) if position.handling else None
+        if rule is not None:
+            # The company's own rule instead of the shop's fee: the row is calculated from the fee in its currency, with all decimals.
+            purchase_rate = 1.0 if position.handling_currency == CHF else config.exchange_rates.get(position.handling_currency)
+            cost_complete &= purchase_rate is not None
+            rates = {} if purchase_rate is None else {EXCHANGE_RATE_LABEL: purchase_rate}
+            sales_rate = rule["sales_exchange_rate"]
+            components.append(
+                CalculationComponent(
+                    position=base + 2,
+                    reference=f"{code}_handling",
+                    label=f"{HANDLING_LABEL} {finishing_name}",
+                    group=ComponentGroup.ANCILLARY,
+                    supplier=code.split("_")[0],
+                    supplier_name=technique.supplier,
+                    purchase_price=position.handling,
+                    purchase_currency=position.handling_currency,
+                    purchase_price_in_currency=position.handling,
+                    exchange_rate=purchase_rate,
+                    flat=True,
+                    source=technique_source,
+                    note=f"{position.handling:g} {position.handling_currency} × {sales_rate:g} × {config.handling_markup:g}, "
+                    f"einmalig pro Position (Shop: {handling_sales:.2f})",
+                    **{**rule, "factors": {**rates, **rule["factors"]}},
+                )
+            )
+            total += decimal(position.handling) * decimal(sales_rate) * decimal(config.handling_markup or 1)
+        elif handling_sales:
             handling_purchase_tier = PriceTier(from_quantity=1, price=position.handling, currency=position.handling_currency)
             handling_purchase, complete = _purchase_in_chf(handling_purchase_tier, config)
             cost_complete &= complete
@@ -368,6 +395,16 @@ def _purchase_currency(tiers: list[PriceTier]) -> str:
 # the shop's prices follow the customer rate, the purchase prices the supplier rate).
 def sales_exchange_rate(currency: str, config: ShopConfig) -> float | None:
     return config.quote_exchange_rates.get(currency) or config.exchange_rates.get(currency)
+
+
+# The company's rule for a handling row in this currency: the sales rate and the markup as the row's own factor (fixed_factor). None
+# without a markup or a rate.
+def handling_rule(currency: str, config: ShopConfig) -> dict | None:
+    code = currency.strip().upper() or CHF
+    rate = 1.0 if code == CHF else sales_exchange_rate(code, config)
+    if config.handling_markup is None or rate is None:
+        return None
+    return {"sales_exchange_rate": rate, "factors": {SUPPLIER_FACTOR_LABEL: config.handling_markup}, "fixed_factor": True}
 
 
 # The factor from the export's rate to today's rate for sales prices of articles bought in this currency; None if there is nothing to

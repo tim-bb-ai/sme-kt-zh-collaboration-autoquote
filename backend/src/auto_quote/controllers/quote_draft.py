@@ -13,6 +13,7 @@ from auto_quote.controllers.onlineshop import (
     FINISHING_TEXT_PREFIX,
     OnlineshopController,
     picture_variant_numbers,
+    split_finishing_codes,
     variant_colour_text,
     without_link_variants,
 )
@@ -61,6 +62,7 @@ from auto_quote.models.quote_draft import (
 from auto_quote.onlineshop.models import ShopDeliveryTime
 from auto_quote.onlineshop.search import ShopArticleOptions, ShopSearchResult
 from auto_quote.price_lists.calculation import apply_component_edits
+from auto_quote.utils.finishing_text import finishing_lines, named_logo, with_finishing_lines
 from auto_quote.utils.ids import generate_id
 from auto_quote.utils.json_schema import build_strict_object
 from auto_quote.utils.offer_text import FINISHING_LABEL, TEXTILE_SIZE_LABEL, capitalised_line, offer_text
@@ -107,7 +109,7 @@ REVIEW_CUSTOMER_QUESTION = "{question}"
 REVIEW_EMPTY_LINE = "Leere Zeile «{description}» ohne Artikel und ohne Preis weggelassen; bitte prüfen, ob sie in die Offerte gehört"
 REVIEW_GRAPHIC_LINE = (
     "Der Kunde wünscht Grafikvorschläge; sie sind kostenlos und stehen darum nicht als Position in der Offerte. "
-    "Die Anfrage an die Grafik bereitet der Knopf «Grafikvorschlag» oben vor, mit den Logos im Anhang."
+    "Den Auftrag an die Grafik erstellt der Knopf «Layoutvorschlag» oben."
 )
 # A free line for graphic or layout proposals: bb makes them free of charge, so they are no position (Tim, 10.12.2026, R01).
 _GRAPHIC_LINE = re.compile(r"grafik|graphic|layout|gestaltungsvorschl|visualisierung|druckvorschau|mockup|mock-up", re.IGNORECASE)
@@ -138,6 +140,9 @@ PRICE_FIELDS = {
     "source",
     "component_edits",
 }
+FINISHING_FIELDS = {"finishing", "finishing_sides"}
+# A new article takes its finishing away, but the finishing the customer asked for stays in the text.
+ARTICLE_FIELDS = {"product_reference", "supplier_article", "source"}
 # Changing one of these asks again whether a DB of 0 or below is meant (DraftPosition.margin_confirmed).
 MARGIN_FIELDS = {
     "manual_price",
@@ -288,6 +293,7 @@ class QuoteDraftController:
             update={
                 "sales_reps": names_in(options.sales_rep_areas),
                 "handlers": names_in(options.handler_areas),
+                "people": sorted({member.name for member in members}, key=str.casefold),
                 "staff_codes": codes,
             }
         )
@@ -353,6 +359,18 @@ class QuoteDraftController:
             return header.model_copy(update={"delivery_text_note": note})
         return header.model_copy(update={"delivery_text_1": rule.text, "delivery_text_auto": True, "delivery_text_note": note})
 
+    # The person who started the run is the VK, with the ABW who works with them (Tim, 15.12.2026); this comes before the VK and ABW of
+    # the customer list. Without a person the fields stay as they are.
+    def _with_creator(self, draft: QuoteDraft, created_by: str) -> QuoteDraft:
+        if not created_by or draft.header.sales_rep:
+            return draft
+        handler = draft.header.handler or self._handler_for(created_by)
+        return draft.model_copy(update={"header": draft.header.model_copy(update={"sales_rep": created_by, "handler": handler})})
+
+    def _handler_for(self, sales_rep: str) -> str:
+        handler = self.staff_directory.handler_for(sales_rep) if self.staff_directory is not None else None
+        return handler.name if handler is not None else ""
+
     # A draft without customer number takes the customer of the list that fits the request (CustomerDirectory.match), as choosing it in
     # the customer field does: number, company and address from the list; e-mail and phone of the request stay, they are the contact's.
     # Header fields only where the draft has none yet; currency and language stay as the request has them.
@@ -378,10 +396,13 @@ class QuoteDraftController:
             }
         )
         handler = self.get_header_options().staff_codes.get(found.handler, "")
+        # A house account of the list is no VK: the field stays empty and is asked for.
+        is_person = self.staff_directory is None or not self.staff_directory.lacks_sales_rep(found.sales_rep)
+        sales_rep = found.sales_rep if is_person else ""
         header = draft.header.model_copy(
             update={
                 key: value
-                for key, value in {"payment_terms": found.payment_terms, "sales_rep": found.sales_rep, "handler": handler}.items()
+                for key, value in {"payment_terms": found.payment_terms, "sales_rep": sales_rep, "handler": handler}.items()
                 if value and not getattr(draft.header, key)
             }
         )
@@ -414,7 +435,7 @@ class QuoteDraftController:
                     "header": extraction.draft.header,
                 }
             )
-        return await self._save(extraction_id, self._with_known_customer(draft))
+        return await self._save(extraction_id, self._with_known_customer(self._with_creator(draft, extraction.created_by)))
 
     # Makes the draft again from the latest quote of the model; customer number, e-mail, phone and the ERP handovers stay.
     async def reset_draft(self, extraction_id: str) -> QuoteDraft:
@@ -433,6 +454,11 @@ class QuoteDraftController:
             if "delivery_text_1" in header_changes:
                 # The salesperson chose Liefertext 1: it stays, the tool no longer picks it.
                 header_changes["delivery_text_auto"] = False
+            if "sales_rep" in header_changes and "handler" not in header_changes:
+                # Another VK brings their ABW, unless the ABW was chosen by hand.
+                handler = self._handler_for(header_changes["sales_rep"])
+                if handler and draft.header.handler in ("", self._handler_for(draft.header.sales_rep)):
+                    header_changes["handler"] = handler
             changes["header"] = draft.header.model_copy(update=header_changes)
         saved = await self._save(extraction_id, draft.model_copy(update=changes), positions_changed=False)
         # Another language: the texts are translated right away, so the PDF preview that follows is quick.
@@ -451,6 +477,9 @@ class QuoteDraftController:
         if article is not None:
             values["details"] = _with_finishing_text(position_input.details, article.finishing_text, replace=False)
         position = DraftPosition(id=generate_id(), source=position_input.source, type=QuoteLineType.EXTRA, **values)
+        if position.finishing and not finishing_lines(position.details):
+            without = position.model_copy(update={"finishing": "", "finishing_sides": 0})
+            position = position.model_copy(update={"details": self._finishing_details(draft, without, position)})
         description_given = bool(position_input.description.strip()) or article is not None
         position = await self._price(position, reference_changed=True, description_given=description_given)
         positions = list(draft.positions)
@@ -501,6 +530,9 @@ class QuoteDraftController:
                 changes["product_reference"] = row.reference
                 changes.setdefault("description", row.label)
         changed_fields = {key for key, value in changes.items() if getattr(position, key) != value}
+        if changed_fields & FINISHING_FIELDS and "details" not in changes and not changed_fields & ARTICLE_FIELDS:
+            # The finishing line follows the finishing (Tim, 15.12.2026); a text sent along was checked by the salesperson and stays.
+            changes["details"] = self._finishing_details(draft, position, position.model_copy(update=changes))
         if changed_fields & MARGIN_FIELDS and position_update.margin_confirmed is None:
             changes["margin_confirmed"] = False
         if "color" in changed_fields and "description" not in changed_fields:
@@ -559,6 +591,29 @@ class QuoteDraftController:
         if request.component_edits is not None:
             changes["component_edits"] = request.component_edits
         tried = position.model_copy(update=changes)
+        configuration = await self._tried_configuration(position, tried, changes)
+        shop = self.onlineshop_controller
+        regenerated = configuration.suggested_details
+        if configuration.article is not None and shop is not None and tried.finishing:
+            regenerated = shop.finishing_details(
+                (tried.product_reference or "").strip(), tried.finishing, tried.finishing_sides, tried.details, _logo(draft, position)
+            )
+        return configuration.model_copy(
+            update={"suggested_details": regenerated, "finishing_details": self._finishing_details(draft, position, tried)}
+        )
+
+    # The details of a position whose finishing was changed: the finishing lines say what is chosen now. Back to the saved finishing
+    # brings its saved lines back; without the shop's techniques the details stay.
+    def _finishing_details(self, draft: QuoteDraft, saved: DraftPosition, changed: DraftPosition) -> str:
+        if (changed.finishing, changed.finishing_sides) == (saved.finishing, saved.finishing_sides):
+            return with_finishing_lines(changed.details, finishing_lines(saved.details))
+        if self.onlineshop_controller is None:
+            return changed.details
+        return self.onlineshop_controller.finishing_details(
+            (changed.product_reference or "").strip(), changed.finishing, changed.finishing_sides, changed.details, _logo(draft, saved)
+        )
+
+    async def _tried_configuration(self, position: DraftPosition, tried: DraftPosition, changes: dict) -> PositionConfiguration:
         if {key for key, value in changes.items() if getattr(position, key) != value} & PRICE_FIELDS:
             tried = await self._price(tried, reference_changed=False, description_given=True)
         calculation = self._calculation(tried)
@@ -578,12 +633,8 @@ class QuoteDraftController:
         article = shop.article_info(reference, tried.variant_text) if shop is not None else None
         product = await self.quote_controller.find_product(reference)
         description = _with_colour(offer_text(product.description), tried.color) if product is not None else tried.description
-        details = tried.details
-        if article is not None and shop is not None and (finishing_text := shop.finishing_text(tried.finishing, tried.finishing_sides)):
-            kept = [line for line in tried.details.splitlines() if line.strip() and not line.startswith(FINISHING_TEXT_PREFIX)]
-            details = "\n".join([*kept, finishing_text])
         return PositionConfiguration(
-            position=tried, calculation=calculation, article=article, suggested_description=description, suggested_details=details
+            position=tried, calculation=calculation, article=article, suggested_description=description, suggested_details=tried.details
         )
 
     async def update_review_item(self, extraction_id: str, item_id: str, resolved: bool) -> QuoteDraft:
@@ -871,11 +922,9 @@ class QuoteDraftController:
                 done.append(NOTE_UNKNOWN_FINISHING.format(codes=", ".join(unknown)))
             elif _finishing_codes(position.finishing, position.finishing_sides) != action.finishing_codes:
                 update.finishing, update.finishing_sides = _finishing_values(action.finishing_codes)
-                shop = self.onlineshop_controller
-                text = shop.finishing_text(update.finishing, update.finishing_sides) if shop is not None else ""
-                base = details if details is not None else position.details
-                kept = [line for line in base.splitlines() if line.strip() and not line.startswith(FINISHING_TEXT_PREFIX)]
-                details = "\n".join([*kept, text] if text else kept)
+                changed = {"finishing": update.finishing, "finishing_sides": update.finishing_sides}
+                changed["details"] = details if details is not None else position.details
+                details = self._finishing_details(draft, position, position.model_copy(update=changed))
                 labels = [known[code] for code in action.finishing_codes]
                 done.append(f"Veredelung {' + '.join(labels)}" if labels else "ohne Veredelung")
         if details is not None:
@@ -1334,6 +1383,13 @@ def _with_finishing_text(details: str, finishing_text: str, replace: bool) -> st
     return "\n".join([*(line for line in lines if not line.startswith(prefix)), text])
 
 
+# The logo for a finishing line that is new on a position: the one the other positions name, else the customer's.
+def _logo(draft: QuoteDraft, position: DraftPosition) -> str:
+    named = named_logo(other.details for other in draft.positions if other.id != position.id)
+    company = draft.customer.company.strip()
+    return named or (f"«{company}»-Logo" if company else "")
+
+
 # The article text with only the chosen colour in its colour line ("Farben: Rot, Blau" -> "Farben: Blau"); without a colour the text
 # stays as it is.
 # Attribute lines added to an article text where it has none of that label yet; offer_text puts them in the guide's order.
@@ -1506,7 +1562,7 @@ def _instruction_action(raw: dict, shown: list[DraftPosition], added: int) -> tu
 
 # The finishing of a position as one code per print position, and back (as the finishing fields of the position card do).
 def _finishing_codes(finishing: str, finishing_sides: int) -> list[str]:
-    codes = [code.strip() for code in finishing.split(FINISHING_SEPARATOR) if code.strip()]
+    codes = split_finishing_codes(finishing)
     return codes * finishing_sides if len(codes) == 1 and finishing_sides > 1 else codes
 
 

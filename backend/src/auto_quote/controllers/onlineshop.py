@@ -25,7 +25,14 @@ from auto_quote.onlineshop.models import (
     ShopIndex,
     ShopVariant,
 )
-from auto_quote.onlineshop.pricing import ShopPricing, finishing_positions, price_configuration, sales_exchange_rate, stock_text
+from auto_quote.onlineshop.pricing import (
+    ShopPricing,
+    finishing_positions,
+    handling_rule,
+    price_configuration,
+    sales_exchange_rate,
+    stock_text,
+)
 from auto_quote.onlineshop.reader import read_shop_export
 from auto_quote.onlineshop.search import (
     ShopArticleInfo,
@@ -39,6 +46,8 @@ from auto_quote.onlineshop.search import (
 )
 from auto_quote.price_lists.calculation import calculate_components
 from auto_quote.price_lists.catalogue import is_price_list_product
+from auto_quote.utils.finishing_text import finishing_lines, finishing_text_lines, with_finishing_lines
+from auto_quote.utils.offer_text import finishing_parts
 from auto_quote.utils.product_reference import normalize_product_reference
 
 
@@ -50,6 +59,8 @@ PRODUCT_EXPORT_PATTERN = "export_*.json"
 LINK_VARIANT = re.compile(r"[?&]variant=([\w-]+)", re.IGNORECASE)
 TECHNIQUES_PATTERN = "Drucktechniken*.csv"
 FINISHING_SEPARATOR = "+"
+# A code starts with its supplier's number; a «+» elsewhere belongs to the code («<number>_a+_…»).
+_CODE_BREAK = re.compile(r"\+(?=\s*\d+_)")
 # The shop's configurator: under 3 days of the supplier and transport it takes 20 (its default).
 SHOP_MINIMUM_DELIVERY_DAYS = 3
 # Alternatives for an article the customer cannot get as asked: the two most similar of the closest candidates (Tim, 14.12.2026).
@@ -57,6 +68,7 @@ ALTERNATIVE_COUNT = 2
 ALTERNATIVE_CANDIDATES = 20
 SHOP_DEFAULT_DELIVERY_DAYS = 20
 FINISHING_TEXT_PREFIX = "Veredelung: "
+UNNAMED_TECHNIQUE = "Druck"
 _FINISHING_PART = re.compile(r"veredelung\s*\d*\s*:", re.IGNORECASE)
 _ARTICLE_NUMBER = re.compile(r"[^0-9a-z]")
 # Supplier article numbers in a text («Art.-Nr. AB1234-05», «1234.5678.00»): words without spaces and brackets; compared without
@@ -283,6 +295,10 @@ class OnlineshopController:
     def quote_exchange_rate(self, currency: str) -> float | None:
         return sales_exchange_rate(currency, self.get_config())
 
+    # The company's rule for handling rows in that currency, also for supplier articles; None without one.
+    def handling_rule(self, currency: str) -> dict | None:
+        return handling_rule(currency, self.get_config())
+
     def find_article(self, product_reference: str) -> ShopArticle | None:
         return self.get_index().articles.get(product_reference.strip())
 
@@ -396,15 +412,20 @@ class OnlineshopController:
             self._supplier_name_index = index
         return self._supplier_name_cache
 
-    # The finishing as a line of the quote text, e.g. "Veredelung: Tampondruck, 1-seitig, 1-farbig"; empty without a known technique.
-    def finishing_text(self, finishing: str, finishing_sides: int) -> str:
+    # The details with the finishing lines of the chosen finishing, e.g. «Veredelung: Tampondruck, auf Clip, 1-farbig, «Muster AG»-Logo»
+    # (see finishing_text_lines); without a finishing the lines go. An unknown technique leaves the details as they are.
+    def finishing_details(self, product_reference: str, finishing: str, finishing_sides: int, details: str, logo: str = "") -> str:
+        codes = _technique_codes(finishing, finishing_sides)
+        if not codes:
+            return with_finishing_lines(details, [])
         techniques = self.get_index().techniques
-        counts: dict[str, int] = {}
-        for code in _technique_codes(finishing, finishing_sides):
-            if code in techniques:
-                counts[code] = counts.get(code, 0) + 1
-        parts = [techniques[code].label + (f", {count} Positionen" if count > 1 else "") for code, count in counts.items()]
-        return f"{FINISHING_TEXT_PREFIX}{' + '.join(parts)}" if parts else ""
+        if any(code not in techniques for code in codes):
+            return details
+        places = self.finishing_positions(product_reference, finishing, finishing_sides, details) or [""] * len(codes)
+        known_parts = {part for technique in techniques.values() for part in finishing_parts(technique.label)}
+        labels = [_written_label(techniques[code].label, known_parts) for code in codes]
+        lines = finishing_text_lines(labels, places, finishing_lines(details), known_parts, logo)
+        return with_finishing_lines(details, lines)
 
     def finishing_options(self, product_reference: str) -> str:
         article = self.find_article(product_reference)
@@ -452,7 +473,7 @@ class OnlineshopController:
             else []
         )
         changed = []
-        for code in (code.strip() for code in finishing.split(FINISHING_SEPARATOR)):
+        for code in split_finishing_codes(finishing):
             technique = index.techniques.get(code)
             found = _COLOUR_COUNT.search(technique.label) if technique is not None else None
             if technique is None or found is None or int(found.group(1)) == colours:
@@ -584,6 +605,14 @@ def without_link_variants(numbers: str, texts: list[str]) -> str:
     return numbers
 
 
+# A few techniques have no label in the export and carry their code instead; the customer reads the technique it names, else «Druck».
+def _written_label(label: str, known_parts: set[str]) -> str:
+    if "_" not in label:
+        return label
+    words = label.casefold().split("_")
+    return next((part for part in sorted(known_parts) if part.casefold() in words and not part.isdigit()), UNNAMED_TECHNIQUE)
+
+
 # The text of each finishing in the details («Veredelung: Siebdruck, Brust links ... / Veredelung: Siebdruck, auf Rücken ...»); when the
 # details do not have one part per finishing, each finishing gets the whole details.
 def _finishing_texts(details: str, count: int) -> list[str]:
@@ -591,14 +620,19 @@ def _finishing_texts(details: str, count: int) -> list[str]:
     return parts if len(parts) == count else [details] * count
 
 
-# "1238_tampondruck_r2_1" with 2 sides is the same technique on two positions; "a+b" are two positions with different techniques.
 # The longest of the working days whose quantity the order reaches (the shop takes the maximum, not the last tier).
 def _days_for(lead_times: list[LeadTime], quantity: float) -> int:
     return max((int(lead_time.days) for lead_time in lead_times if quantity >= lead_time.from_quantity), default=0)
 
 
+# One code per finishing of «a+b».
+def split_finishing_codes(finishing: str) -> list[str]:
+    return [code.strip() for code in _CODE_BREAK.split(finishing) if code.strip()]
+
+
+# "1238_tampondruck_r2_1" with 2 sides is the same technique on two positions; "a+b" are two positions with different techniques.
 def _technique_codes(finishing: str, finishing_sides: int) -> list[str]:
-    codes = [code.strip() for code in finishing.split(FINISHING_SEPARATOR) if code.strip()]
+    codes = split_finishing_codes(finishing)
     if len(codes) == 1 and finishing_sides > 1:
         return codes * finishing_sides
     return codes

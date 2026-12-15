@@ -333,24 +333,84 @@ def _details_from_refill(body: list[str]) -> list[str]:
 
 
 _SIDES_PART = re.compile(r"^(\d+-seitig|auf\s.+)$", re.IGNORECASE)
+_SIDES_WITH_AREA = re.compile(r"^\d+-seitig \(([^)]*)\)$", re.IGNORECASE)
+# The commas between the parts of a finishing line, not the ones in «ca. 1,6 cm» or inside a name in guillemets.
+_PART_SEPARATOR = re.compile(r",(?!\d)(?![^«]*»)\s*")
 _PLACE_PREPOSITION = re.compile(r"^auf\s+", re.IGNORECASE)
+# Places that stand without «auf»: «rundum», «unten rechts», «neben dem Clip».
+_ADVERB_PLACES = {
+    "aussen", "durch", "gegenüber", "grossflächig", "hinten", "in", "innen", "links", "mittig", "neben", "oben", "rechts", "rundum", "seitlich",
+    "über", "unten", "unter", "vollflächig", "vor", "vorne", "zwischen",
+}  # fmt: skip
+# The words of a print position that are no nouns; the shop's export writes all of them small («auf_linke_brust»).
+_SMALL_PLACE_WORDS = _ADVERB_PLACES | {
+    "abgeflachten", "am", "auf", "beide", "breit", "cm", "das", "dem", "den", "der", "die", "farbig", "für", "gelben", "gross", "grosses", "grünen", "hochkant",
+    "im", "klein", "kleinen", "kleines", "lang", "lange", "längs", "linke", "linkem", "linken", "linker", "links/rechts", "mit", "mm", "nur", "obere",
+    "oberen", "oder", "ohne", "orangen", "quer", "rechte", "rechtem", "rechten", "rechter", "rote", "roten", "und", "untere", "vom", "weisse", "x", "zweite",
+}  # fmt: skip
+_WRITTEN_UMLAUTS = ((re.compile(r"ae"), "ä"), (re.compile(r"oe"), "ö"), (re.compile(r"(?<![aeäq])ue"), "ü"))
+# No place but a service the export lists among the print positions.
+_NO_PLACE_PREFIX = "zusatzservice"
+
+
+# A print position as the quote writes it: «rueckseite_mittig» «Rückseite mittig», «auf_linke_brust» «linke Brust».
+def _place_text(place: str) -> str:
+    written = " ".join(_PLACE_PREPOSITION.sub("", place.replace("_", " ").strip()).split())
+    if place[1:] != place[1:].lower():
+        # Written out already («Auf Schaft», «Vorderseite (Rad rechts)»).
+        first, _, rest = written.partition(" ")
+        return f"{first.lower() if first.casefold() in _SMALL_PLACE_WORDS else first} {rest}".strip()
+    words = []
+    for word in written.lower().split():
+        for pattern, umlaut in _WRITTEN_UMLAUTS:
+            word = pattern.sub(umlaut, word)
+        words.append(word if word in _SMALL_PLACE_WORDS else word[:1].upper() + word[1:])
+    return " ".join(words)
+
+
+# «Tampondruck, auf Clip, 1-farbig, «Muster AG»-Logo» -> its four parts.
+def finishing_parts(text: str) -> list[str]:
+    return [part.strip() for part in _PART_SEPARATOR.split(text) if part.strip()]
+
+
+def is_adverb_place(text: str) -> bool:
+    return text.split(" ", 1)[0].casefold() in _ADVERB_PLACES
+
+
+# «auf Vorderseite und Rückseite», «rundum», «unten rechts».
+def _places_text(positions: list[str]) -> str:
+    places = list(
+        dict.fromkeys(
+            _place_text(position)
+            for position in positions
+            if position.strip() and not position.strip().casefold().startswith(_NO_PLACE_PREFIX)
+        )
+    )
+    nouns = [place for place in places if not is_adverb_place(place)]
+    return " und ".join([*([f"auf {' und '.join(nouns)}"] if nouns else []), *(place for place in places if is_adverb_place(place))])
 
 
 # The finishing line says where the print goes, as the guide writes it (Tim, 14.12.2026: «Technik, Position, Anzahl Farben, «Logo»-Logo»,
-# e.g. «Gravur, auf Schaft, «bb»-Logo»): the technique, «, auf» and the print positions the pricing chose, then colours and logo. «1-seitig» and a position the model wrote give
-# way to them. Without exactly one finishing line or without positions the details stay as they are.
+# e.g. «Gravur, auf Schaft, «bb»-Logo»): the technique, «, auf» and the print positions the pricing chose, then colours and logo.
+# «1-seitig» and a position the model wrote give way to them. Without exactly one finishing line or without positions the details stay as they are.
 def finishing_with_positions(details: str, positions: list[str]) -> str:
-    places = list(dict.fromkeys(_PLACE_PREPOSITION.sub("", place.strip()) for place in positions if place.strip()))
+    places = _places_text(positions)
     lines = details.splitlines()
     found = [index for index, line in enumerate(lines) if line.strip().startswith(f"{FINISHING_LABEL}:")]
     if not places or len(found) != 1:
         return details
-    parts = [part.strip() for part in lines[found[0]].split(":", 1)[1].split(",")]
+    parts = finishing_parts(lines[found[0]].split(":", 1)[1])
+    if not parts:
+        return details
     technique = re.split(r"\s+auf\s+", parts[0], maxsplit=1, flags=re.IGNORECASE)[0].strip()
     if not technique:
         return details
-    rest = [part for part in parts[1:] if part and not _SIDES_PART.match(part)]
-    line = f"{FINISHING_LABEL}: {technique}, auf {' und '.join(places)}" + "".join(f", {part}" for part in rest)
+    rest = [
+        area.group(1) if (area := _SIDES_WITH_AREA.match(part)) else part
+        for index, part in enumerate(parts[1:])
+        if part and not _SIDES_PART.match(part) and part.casefold() != places.casefold() and not (index == 0 and is_adverb_place(part))
+    ]
+    line = f"{FINISHING_LABEL}: {technique}, {places}" + "".join(f", {part}" for part in rest)
     return "\n".join(line if index == found[0] else text for index, text in enumerate(lines))
 
 

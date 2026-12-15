@@ -14,9 +14,9 @@ interface Props {
     onClose: () => void;
 }
 
-// «Muster bestellen» (Tim, 14.12.2026): the order to the sample store as an Outlook draft from the store's own template. When the
-// customer asks for samples, the table is filled with the quote's articles (supplier number, link, colour, VK, customer number,
-// way of sending); otherwise, or by choice, the empty template opens for the salesperson to fill in.
+// «Muster bestellen» (Tim, 14.12.2026): the order to the sample store, opened as a new mail (mailto). When the customer asks
+// for samples, it is filled with the quote's articles (supplier number, link, colour, VK, customer number,
+// way of sending); otherwise, or by choice, it opens empty for the salesperson to fill in.
 export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose }) => {
     const { t } = useTranslation();
     const extractionId = workspace.extraction?.id ?? null;
@@ -42,7 +42,7 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
     }, [extractionId]);
 
     const create = async () => {
-        await workspace.downloadSampleOrder(isFilled, shipping, quantities);
+        await workspace.openSampleOrder(isFilled, shipping, quantities);
         onClose();
     };
 

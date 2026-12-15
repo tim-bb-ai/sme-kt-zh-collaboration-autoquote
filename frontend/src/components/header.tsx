@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { FileTextIcon, SlidersHorizontalIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ApiCostBadge } from "@/components/offer/api-cost-badge";
+import { UserBadge } from "@/components/user-badge";
 import { APP_CONFIG } from "@/config";
 import { useOpenRun } from "@/hooks/useOpenRun";
 
@@ -24,8 +25,9 @@ export const Header: FunctionComponent = () => {
                         <span className="text-xs text-muted-foreground">{t("header.tagline")}</span>
                     </span>
                 </Link>
-                <nav aria-label={t("header.mainNavigation")} className="ml-auto flex items-center gap-1.5">
+                <nav aria-label={t("header.mainNavigation")} className="ml-auto flex flex-wrap items-center gap-1.5">
                     {openRun !== null && <ApiCostBadge extractionId={openRun.extractionId} isBusy={openRun.isBusy} />}
+                    <UserBadge />
                     <Link to="/offerte" className={NAV_LINK_CLASS_NAME}>
                         <FileTextIcon aria-hidden="true" />
                         {t("navigation.offer")}

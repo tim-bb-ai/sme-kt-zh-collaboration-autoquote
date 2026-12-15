@@ -28,9 +28,11 @@ from auto_quote.models.erp_handover import (
 )
 from auto_quote.models.extraction import Extraction, ExtractionDatabase
 from auto_quote.models.quote import QuoteLine
-from auto_quote.models.quote_calculation import ComponentGroup, LineCalculation, QuoteCalculation
+from auto_quote.models.quote_calculation import CalculatedComponent, ComponentGroup, LineCalculation, QuoteCalculation
 from auto_quote.models.quote_draft import DraftPosition, HandoverRecord, PositionSource, QuoteDraft
+from auto_quote.onlineshop.pricing import CHF
 from auto_quote.onlineshop.search import ShopArticleInfo
+from auto_quote.price_lists.calculation import EXCHANGE_RATE_LABEL
 from auto_quote.price_lists.catalogue import catalogue_key
 from auto_quote.price_lists.excerpt import price_list_excerpt_pdf
 from auto_quote.utils.line_order import arrange_lines
@@ -98,12 +100,12 @@ class ErpHandoverController:
     async def check(self, extraction_id: str) -> HandoverCheck:
         draft = await self.quote_draft_controller.get_draft(extraction_id)
         calculation = await self._calculation(extraction_id, draft)
-        return _check(draft, calculation, self._needs_sales_rep(), self.min_margin_percent())
+        return _check(draft, calculation, self._lacks_sales_rep(draft), self.min_margin_percent())
 
     async def hand_over(self, extraction_id: str, request: HandoverRequest) -> QuoteDraft:
         draft = await self.quote_draft_controller.get_draft(extraction_id)
         calculation = await self._calculation(extraction_id, draft)
-        check = _check(draft, calculation, self._needs_sales_rep(), self.min_margin_percent())
+        check = _check(draft, calculation, self._lacks_sales_rep(draft), self.min_margin_percent())
         if check.blocking:
             raise ConflictError("Die Offerte kann noch nicht ins enventa: " + "; ".join(check.blocking))
         if check.low_margin and not request.confirm_low_margin:
@@ -175,9 +177,9 @@ class ErpHandoverController:
         return saved.draft or latest
 
     # The PDF goes out only with a VK when there is a staff list (see ExtractionController.render_quote_pdf); the check says so first.
-    def _needs_sales_rep(self) -> bool:
+    def _lacks_sales_rep(self, draft: QuoteDraft) -> bool:
         staff_directory = self.extraction_controller.staff_directory
-        return staff_directory is not None and bool(staff_directory.members())
+        return staff_directory is not None and staff_directory.lacks_sales_rep(draft.header.sales_rep)
 
     async def _calculation(self, extraction_id: str, draft: QuoteDraft) -> QuoteCalculation | None:
         if not draft.positions:
@@ -260,6 +262,7 @@ class ErpHandoverController:
                     purchase_currency=component.purchase_currency,
                     purchase_price_in_currency=component.purchase_price_in_currency,
                     exchange_rate=component.exchange_rate,
+                    sales_exchange_rate=_sales_exchange_rate(component),
                     factors=component.factors,
                     purchase_price_per_unit=component.purchase_price_per_unit,
                     cost_price_per_unit=component.cost_price_per_unit,
@@ -376,6 +379,13 @@ def _text_position(line_number: int, text: str) -> HandoverPosition:
     )
 
 
+# The rate of a P-Konfig row its sales price is calculated with: the quote rate where the row has one, else the purchase rate.
+def _sales_exchange_rate(component: CalculatedComponent) -> float | None:
+    if component.purchase_currency.upper() == CHF:
+        return 1.0
+    return component.sales_exchange_rate or component.exchange_rate or component.factors.get(EXCHANGE_RATE_LABEL)
+
+
 def _variant(info: ShopArticleInfo | None) -> HandoverVariant | None:
     variant = next((variant for variant in info.variants if variant.sku == info.selected_variant), None) if info is not None else None
     if variant is None:
@@ -399,13 +409,14 @@ def _line(calculation: QuoteCalculation | None, index: int) -> LineCalculation |
 
 
 def _check(
-    draft: QuoteDraft, calculation: QuoteCalculation | None, needs_sales_rep: bool = False, min_margin: float | None = None
+    draft: QuoteDraft, calculation: QuoteCalculation | None, lacks_sales_rep: bool = False, min_margin: float | None = None
 ) -> HandoverCheck:
     blocking = []
     if not draft.customer.number.strip():
         blocking.append("Kundennummer fehlt")
-    if needs_sales_rep and not draft.header.sales_rep.strip():
-        blocking.append("VK fehlt (Kopfdaten)")
+    if lacks_sales_rep:
+        entry = draft.header.sales_rep.strip()
+        blocking.append("VK fehlt (Kopfdaten)" + (f": «{entry}» ist keine Person der Mitarbeitendenliste" if entry else ""))
     if not draft.positions:
         blocking.append("keine Positionen")
     unknown_margin: list[HandoverPositionCheck] = []

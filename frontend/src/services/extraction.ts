@@ -162,6 +162,8 @@ export interface CalculationComponent {
     quantity: number;
     // «VK fix»: the sales price stays as given, the factors only show the calculation.
     fixed_price: boolean;
+    // A factor of its own with the sales rate (handling rows): VP brutto = EK × sales_exchange_rate × LF, the cost price keeps the purchase rate.
+    fixed_factor: boolean;
     // "<group>|<reference>" for calculated rows, an own id for rows added in the P-Konfig.
     key: string;
     // Changed or added in the P-Konfig.

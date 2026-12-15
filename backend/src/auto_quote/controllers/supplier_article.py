@@ -200,6 +200,8 @@ class SupplierArticleController:
         supplier_directory: SupplierDirectory | None = None,
         # bb's Grundrabatt per supplier (enventa export, local): taken off the article price read from a supplier's page.
         supplier_discounts: SupplierDiscounts | None = None,
+        # The fields of every handling row in a currency (see pricing.handling_rule); None: the supplier's factor.
+        handling_rule: Callable[[str], dict | None] = lambda currency: None,
     ):
         self.llm = llm
         self.extraction_database = extraction_database
@@ -210,6 +212,7 @@ class SupplierArticleController:
         self.exchange_rates = exchange_rates
         self.supplier_directory = supplier_directory
         self.supplier_discounts = supplier_discounts
+        self.handling_rule = handling_rule
 
     def get_factors(self) -> SupplierFactors:
         if not self.factors_file.is_file():
@@ -232,7 +235,9 @@ class SupplierArticleController:
         if factor is None:
             return SupplierPrice(None, [], "Kein Lieferantenfaktor (LF) hinterlegt, Preis bitte von Hand setzen")
         base_discount = self._base_discount(article, source_label)
-        components = calculate_components(self._components(article, quantity, rate, factor, source_label, base_discount), quantity)
+        components = calculate_components(
+            self._components(article, quantity, rate, factor, source_label, base_discount, self.handling_rule(article.currency)), quantity
+        )
         price = sales_price(components)
         provisional = " (vorläufig)" if factors.provisional and not _has_own_factor(factors, article) else ""
         currency = article.currency.upper()
@@ -266,6 +271,7 @@ class SupplierArticleController:
         factor: float,
         source_label: str,
         base_discount: float = 0.0,
+        handling_rule: dict | None = None,
     ) -> list[CalculationComponent]:
         factors = {EXCHANGE_RATE_LABEL: rate, SUPPLIER_FACTOR_LABEL: factor}
         common = {
@@ -282,6 +288,10 @@ class SupplierArticleController:
             position: int, label: str, group: ComponentGroup, price: float, discount: float, flat: bool = False, suffix: str = ""
         ) -> CalculationComponent:
             net = round(price * (1 - discount / 100), 4)
+            # Handling rows have a factor and a sales rate of their own where the rule is set.
+            own = {}
+            if suffix == HANDLING_SUFFIX and handling_rule is not None:
+                own = {**handling_rule, "factors": {**factors, **handling_rule["factors"]}}
             return CalculationComponent(
                 position=position,
                 reference=article.reference + suffix,
@@ -292,7 +302,7 @@ class SupplierArticleController:
                 purchase_price=net,
                 purchase_price_in_currency=net,
                 flat=flat,
-                **common,
+                **(common | own),
             )
 
         tier = _reached(article.price_tiers, quantity)
