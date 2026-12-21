@@ -8,6 +8,8 @@ from urllib.parse import quote
 
 from pydantic import BaseModel
 
+from auto_quote.mail.placeholders import fill_html_placeholders, fill_placeholders
+
 
 # The sample order to the company's sample store (Tim, 14.12.2026): the store's own mail template (an Outlook draft saved as .eml, kept
 # only in the local data folder because it names the people) with a table of one header row and one empty row. Each sample gets a
@@ -52,8 +54,9 @@ class SampleOrderTemplateError(Exception):
     pass
 
 
-# The template with the rows filled in and the subject set; without rows the template stays as it is (for the salesperson to fill).
-def fill_sample_order(template: bytes, rows: list[SampleRow], subject: str = "") -> bytes:
+# The template with the rows filled in and the subject set; without rows the table stays empty (for the salesperson to fill). The closing
+# and the signature carry the quote's salesperson (Tim, 21.12.2026), from the details of person_details.
+def fill_sample_order(template: bytes, rows: list[SampleRow], subject: str = "", sender: dict[str, str] | None = None) -> bytes:
     message = BytesParser(policy=policy.default).parsebytes(template)
     assert isinstance(message, EmailMessage)
     if subject:
@@ -61,12 +64,13 @@ def fill_sample_order(template: bytes, rows: list[SampleRow], subject: str = "")
         message["Subject"] = subject
     if "X-Unsent" not in message:
         message["X-Unsent"] = "1"
-    if rows:
-        for part in message.walk():
-            if part.get_content_type() == "text/html":
-                part.set_content(_fill_html(part.get_content(), rows), subtype="html", charset="utf-8", cte="quoted-printable")
-            elif part.get_content_type() == "text/plain":
-                part.set_content(_fill_plain(part.get_content(), rows), charset="utf-8", cte="quoted-printable")
+    for part in message.walk():
+        if part.get_content_type() == "text/html":
+            text = fill_html_placeholders(part.get_content(), sender or {})
+            part.set_content(_fill_html(text, rows) if rows else text, subtype="html", charset="utf-8", cte="quoted-printable")
+        elif part.get_content_type() == "text/plain":
+            text = fill_placeholders(part.get_content(), sender or {})
+            part.set_content(_fill_plain(text, rows) if rows else text, charset="utf-8", cte="quoted-printable")
     return message.as_bytes(policy=policy.SMTP)
 
 
@@ -119,11 +123,11 @@ def _fill_plain(text: str, rows: list[SampleRow]) -> str:
 # The sample order as a mailto link (Tim, 15.12.2026): it opens as a new mail in the salesperson's mail program, with their own
 # signature. The address, the words before and the closing come from the store's template. A link holds plain text only, so each sample
 # is a block of lines instead of a table row; without rows one empty block is there to fill in. "" when the link would be too long.
-def sample_order_mailto(template: bytes, rows: list[SampleRow], subject: str) -> str:
+def sample_order_mailto(template: bytes, rows: list[SampleRow], subject: str, sender: dict[str, str] | None = None) -> str:
     message = BytesParser(policy=policy.default).parsebytes(template)
     assert isinstance(message, EmailMessage)
     plain = message.get_body(("plain",))
-    intro, closing = _words_around_table(plain.get_content() if plain is not None else "")
+    intro, closing = _words_around_table(fill_placeholders(plain.get_content(), sender or {}) if plain is not None else "")
     blocks = [_text_block(row, index) for index, row in enumerate(rows or [SampleRow()], start=1)]
     body = "\n\n".join(part for part in [intro, *blocks, closing] if part)
     address = parseaddr(str(message.get("To", "")))[1]

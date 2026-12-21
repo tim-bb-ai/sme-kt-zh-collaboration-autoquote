@@ -45,12 +45,21 @@ class QuoteLine(BaseModel):
     finishing_sides: int = 0
     # Article colour the request asks for in this line (e.g. «Blau»); the text then names only that colour («Farben: Blau»).
     colour: str = ""
+    # The request names no quantity for this article; it has the one of the first article with its own (Tim, 21.12.2026).
+    quantity_taken: bool = False
+    # The request orders this article in several colours together, each with its own quantity (Tim, 21.12.2026); tier_quantity is then
+    # the total whose price tier counts, 0 when the line's own quantity does (see utils/order_tiers.py).
+    colours_together: bool = False
+    tier_quantity: float = 0
 
 
 # A product the customer asks for that is not in the catalogue; the salesperson looks for it (see QuoteDraft.review_items).
 class MissingProduct(BaseModel):
     description: str
     quantity: float = 0
+    quantity_taken: bool = False
+    # What the reply mail tells the customer about its quantity once the salesperson added the article.
+    customer_note: str = ""
 
 
 # A shop article offered instead (ShopAlert): name, shop price for the customer's quantity, minimum quantity, stock and shop link.

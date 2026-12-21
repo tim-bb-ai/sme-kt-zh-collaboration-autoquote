@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, computed_field
 
 from auto_quote.models.quote import Quote, QuoteCurrency, QuoteLanguage, QuoteLine, QuoteLineType, ShopAlert
 from auto_quote.models.quote_calculation import CalculationComponent, ComponentGroup, LineCalculation
-from auto_quote.models.supplier_article import SupplierArticleData
+from auto_quote.models.supplier_article import SourceCheck, SupplierArticleData
 from auto_quote.onlineshop.search import ShopArticleInfo, ShopSearchResult
 
 
@@ -49,6 +49,8 @@ class ReviewItem(BaseModel):
     quantity: float = 0
     suggestions: list[ShopSearchResult] = []
     resolved: bool = False
+    # Goes to QuoteDraft.customer_notes when a position answers the point (see MissingProduct.customer_note).
+    customer_note: str = ""
 
 
 class DraftCustomer(BaseModel):
@@ -261,6 +263,11 @@ class DraftPosition(BaseModel):
     price_checked: bool = False
     # The calculation's points to check (LineCalculation.checks) the salesperson marked done.
     checked_hints: list[str] = []
+    # The article is ordered in several colours together (Tim, 21.12.2026): the price tier of the total counts. tier_quantity is that
+    # total, 0 when the position's own quantity counts; the first position of the order says what to check with the supplier.
+    colours_together: bool = False
+    tier_quantity: float = 0
+    tier_hint: str = ""
 
     @computed_field
     @property
@@ -292,6 +299,8 @@ class DraftPosition(BaseModel):
             finishing=self.finishing,
             finishing_sides=self.finishing_sides,
             colour=self.color,
+            colours_together=self.colours_together,
+            tier_quantity=self.tier_quantity,
         )
 
 
@@ -465,6 +474,8 @@ class DraftPositionUpdate(BaseModel):
     manual_price: float | None = Field(default=None, ge=0)
     clear_manual_price: bool = False
     component_edits: list[CalculationComponent] | None = None
+    # Holds for every position of the same shop article.
+    colours_together: bool | None = None
     image: str | None = None
     margin_confirmed: bool | None = None
     text_checked: bool | None = None
@@ -508,6 +519,8 @@ class PositionConfiguration(BaseModel):
     finishing_details: str = ""
     # The supplier list's notes on the position's suppliers (article supplier, finishers).
     supplier_notes: list[SupplierNote] = []
+    # The supplier's prices as its document shows them; None for articles without one.
+    source_check: SourceCheck | None = None
 
 
 class ReviewItemUpdate(BaseModel):

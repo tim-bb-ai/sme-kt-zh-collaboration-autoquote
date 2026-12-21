@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -5,7 +6,7 @@ from pydantic import BaseModel
 
 from auto_quote.models.extraction import ExtractedField
 from auto_quote.models.product import Product
-from auto_quote.models.quote import CURRENCY, MissingProduct, Quote, QuoteLanguage, QuoteLine, QuoteLineType
+from auto_quote.models.quote import CURRENCY, MissingProduct, Quote, QuoteCurrency, QuoteLanguage, QuoteLine, QuoteLineType
 from auto_quote.models.quote_configuration import QuoteConfigurationInput
 from auto_quote.onlineshop.reader import PRODUCT_ATTRIBUTES
 from auto_quote.utils.extraction_prompt import format_understood_fields
@@ -18,6 +19,13 @@ BUILD_QUOTE_TOOL_NAME = "build_quote"
 PRICE_DECIMALS = 2
 # Spec of a shop product whose supplier article number the request names (added for the prompt only, see QuoteController).
 SUPPLIER_NUMBER_SPEC_KEY = "Lieferanten-Artikelnummer laut Anfrage"
+# The model's own questions about a quantity the request does not name: the tool settles it and says so itself (Tim, 14.12.2026).
+QUANTITY_QUESTION = re.compile(r"menge|stückzahl|anzahl", re.IGNORECASE)
+QUANTITY_TAKEN_DESCRIPTION = (
+    "True only when the request names no quantity for this article while it names one for another article; quantity is then the one of "
+    "the first article that has its own. False when the request gives this article a quantity, or one quantity for several articles "
+    "together (e.g. «je 300», «300 Sets», «beides 300 Stück»), and when it names no quantity at all."
+)
 
 QUOTE_SYSTEM_PROMPT = (
     "You prepare quotes for a small company from customer requests. You choose the products and the work the request needs, "
@@ -28,10 +36,12 @@ QUOTE_SYSTEM_PROMPT = (
 class _LLMProductLine(BaseModel):
     product_reference: str
     quantity: float
+    quantity_taken: bool = False
     details: str
     finishing: str
     finishing_sides: int
     colour: str
+    colours_together: bool = False
 
 
 # Prices a product line from the online shop or the supplier price lists (product, quantity, finishing id, printed sides, details with
@@ -58,6 +68,7 @@ class _LLMQuote(BaseModel):
     missing_products: list[MissingProduct]
     questions_for_sales: list[str]
     language: QuoteLanguage
+    currency: QuoteCurrency = QuoteCurrency.CHF
 
 
 def build_quote_tool() -> dict[str, Any]:
@@ -65,6 +76,7 @@ def build_quote_tool() -> dict[str, Any]:
         properties={
             "product_reference": {"type": "string", "description": "Reference of a catalogue product that has a price."},
             "quantity": {"type": "number", "description": "Quantity in the product's unit."},
+            "quantity_taken": {"type": "boolean", "description": QUANTITY_TAKEN_DESCRIPTION},
             "details": {
                 "type": "string",
                 "description": "Customer-specific addition printed below the catalogue description (e.g. the finishing), "
@@ -85,6 +97,12 @@ def build_quote_tool() -> dict[str, Any]:
                 "type": "string",
                 "description": "Article colour the request asks for in this line, as one of the product's colours (e.g. «Blau»); the "
                 "print colour does not count. Empty if the request names none. The tool writes it into the colour line of the text.",
+            },
+            "colours_together": {
+                "type": "boolean",
+                "description": "True for each line of an article the request orders in several colours at once, each colour with its own "
+                "quantity (e.g. «1000 Stück, davon 400 blau und 600 rot»). False when the article has one line, and when the lines are "
+                "alternatives the customer compares (several quantities, finishings or colours to choose from).",
             },
         }
     )
@@ -120,7 +138,11 @@ def build_quote_tool() -> dict[str, Any]:
                     "items": build_strict_object(
                         properties={
                             "description": {"type": "string", "description": "The product as the customer describes it."},
-                            "quantity": {"type": "number", "description": "Requested quantity, 0 if not given."},
+                            "quantity": {
+                                "type": "number",
+                                "description": "Requested quantity, 0 if the request names no quantity at all.",
+                            },
+                            "quantity_taken": {"type": "boolean", "description": QUANTITY_TAKEN_DESCRIPTION},
                         }
                     ),
                 },
@@ -134,6 +156,12 @@ def build_quote_tool() -> dict[str, Any]:
                     "type": "string",
                     "enum": list(QuoteLanguage),
                     "description": "Language of the request. The quote texts are written in German and translated into it for the customer.",
+                },
+                "currency": {
+                    "type": "string",
+                    "enum": list(QuoteCurrency),
+                    "description": "Currency the request asks for the quote in (e.g. «Preise bitte in Euro»). CHF when it asks for none; "
+                    "an address abroad or a budget in another currency alone does not count.",
                 },
             }
         ),
@@ -172,6 +200,10 @@ def build_quote_prompt(
         f"with a description, quantity and unit. Give no price: the salesperson sets it.\n"
         f"- Missing products: a product the customer asks for that is not in the catalogue goes to missing_products, not into an "
         f"extra line.\n"
+        f"- An article ordered in several colours, each with its own quantity, gets one product line per colour with colours_together.\n"
+        f"- Quantity: when the request names a quantity for one article only and none for another one, quote the other one with the "
+        f"quantity of the first article that has one and set quantity_taken for it (also for missing products). Ask no question "
+        f"about it.\n"
         f"- Stay with the customer's original request. Where it is unclear which product or variant is meant (e.g. the attachments show "
         f"several products and the mail names one, or several articles fit equally), do not guess: leave that product out and ask "
         f"the salesperson in questions_for_sales.\n"
@@ -199,6 +231,7 @@ def format_quote_adjustment(quote: Quote, feedback: str, extra_margin_percentage
         + (f" | colour: {line.colour}" if line.colour else "")
         + (f" | details: {details}" if (details := _details_with_attributes(line)) else "")
         + (f" | finishing: {line.finishing}, {line.finishing_sides} sides" if line.finishing else "")
+        + (" | colours_together" if line.colours_together else "")
         for line in quote.lines
         if line.type == QuoteLineType.PRODUCT
     ]
@@ -218,6 +251,7 @@ def format_quote_adjustment(quote: Quote, feedback: str, extra_margin_percentage
         f"- Title: {quote.title}\n"
         f"- Scope of work: {quote.scope_of_work}\n"
         f"- Terms: {quote.terms}\n"
+        f"- Currency of the quote: {quote.currency}\n"
         f"Product lines:\n{'\n'.join(product_lines) or '- None'}\n"
         f"Extra lines:\n{'\n'.join(extra_lines) or '- None'}\n"
         f"Missing products:\n{'\n'.join(missing_products) or '- None'}\n"
@@ -241,10 +275,23 @@ def format_product_catalogue(products: list[Product]) -> str:
 
 # Prices come from the catalogue, never from the model; anything the catalogue cannot price becomes an extra line at 0 for the salesperson.
 def parse_quote_result(
-    result: dict[str, Any], products: list[Product], extra_margin_percentage: float, line_pricer: LinePricer | None = None
+    result: dict[str, Any],
+    products: list[Product],
+    extra_margin_percentage: float,
+    line_pricer: LinePricer | None = None,
+    quantity_missing: bool = False,
 ) -> Quote:
     llm_quote = _LLMQuote.model_validate(result)
     products_by_reference = {normalize_product_reference(product.product_reference): product for product in products}
+    questions = [question.strip() for question in llm_quote.questions_for_sales if question.strip()]
+    customer_notes: list[str] = []
+    if quantity_missing:
+        for item in [*llm_quote.product_lines, *llm_quote.missing_products]:
+            item.quantity_taken = False
+    else:
+        quantity_questions, customer_notes = _take_quantities(llm_quote, products_by_reference)
+        if quantity_questions:
+            questions = [question for question in questions if not QUANTITY_QUESTION.search(question)] + quantity_questions
     margin_factor = _get_margin_factor(extra_margin_percentage)
 
     lines = grouped_versions(
@@ -281,9 +328,49 @@ def parse_quote_result(
         lines=lines,
         total=round(sum(line.total for line in lines), PRICE_DECIMALS),
         language=llm_quote.language,
+        currency=llm_quote.currency,
         missing_products=[product for product in llm_quote.missing_products if product.description.strip()],
-        questions_for_sales=[question.strip() for question in llm_quote.questions_for_sales if question.strip()],
+        questions_for_sales=questions,
+        customer_notes=customer_notes,
     )
+
+
+# An article the request names no quantity for is quoted with the quantity of the first article that has one; the salesperson and the
+# customer read it (Tim, 21.12.2026). Returns the lines for the salesperson and for the reply mail; a missing product keeps its line for
+# the mail until the salesperson adds it.
+def _take_quantities(llm_quote: _LLMQuote, products_by_reference: dict[str, Product]) -> tuple[list[str], list[str]]:
+    def name(item: _LLMProductLine | MissingProduct) -> str:
+        if isinstance(item, MissingProduct):
+            return item.description.strip()
+        product = products_by_reference.get(normalize_product_reference(item.product_reference))
+        text = product.description.strip() if product is not None else ""
+        return text.splitlines()[0] if text else item.product_reference.strip()
+
+    items = [*llm_quote.product_lines, *(product for product in llm_quote.missing_products if product.description.strip())]
+    own = next((item for item in items if item.quantity > 0 and not item.quantity_taken), None)
+    if own is None:
+        for item in items:
+            item.quantity_taken = False
+        return [], []
+    questions, notes = [], []
+    for item in items:
+        if item.quantity > 0 and not item.quantity_taken:
+            continue
+        item.quantity, item.quantity_taken = own.quantity, True
+        if name(item) == name(own):
+            # Another version of the same article (e.g. a second colour).
+            item.quantity_taken = False
+            continue
+        questions.append(
+            f"{name(item)}: Keine eigene Menge angefragt; gerechnet mit {own.quantity:g} Stk. wie «{name(own)}». "
+            "Die Antwortmail sagt das dem Kunden."
+        )
+        note = f"{name(item)}: In der Anfrage steht dafür keine Menge, darum offerieren wir {own.quantity:g} Stück wie bei «{name(own)}»."
+        if isinstance(item, MissingProduct):
+            item.customer_note = note
+        else:
+            notes.append(note)
+    return list(dict.fromkeys(questions)), list(dict.fromkeys(notes))
 
 
 def _get_margin_factor(extra_margin_percentage: float) -> float:
@@ -313,6 +400,7 @@ def _to_product_line(
             base_unit_price=0,
             margin_factor=margin_factor,
             details=product_line.details.strip(),
+            quantity_taken=product_line.quantity_taken,
         )
     finishing = product_line.finishing.strip()
     finishing_sides = max(product_line.finishing_sides, 0) if finishing else 0
@@ -342,6 +430,8 @@ def _to_product_line(
         finishing=finishing if calculated_price is not None else "",
         finishing_sides=finishing_sides if calculated_price is not None else 0,
         colour=colour,
+        quantity_taken=product_line.quantity_taken,
+        colours_together=product_line.colours_together,
     )
 
 
@@ -357,6 +447,8 @@ def _build_line(
     finishing: str = "",
     finishing_sides: int = 0,
     colour: str = "",
+    quantity_taken: bool = False,
+    colours_together: bool = False,
 ) -> QuoteLine:
     unit_price = round(base_unit_price * margin_factor, PRICE_DECIMALS)
     return QuoteLine(
@@ -371,4 +463,6 @@ def _build_line(
         finishing=finishing,
         finishing_sides=finishing_sides,
         colour=colour,
+        quantity_taken=quantity_taken,
+        colours_together=colours_together,
     )

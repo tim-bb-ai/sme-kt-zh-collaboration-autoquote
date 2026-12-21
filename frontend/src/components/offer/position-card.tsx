@@ -47,6 +47,16 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
     const colourOptions = options?.colours ?? [];
     const sizeOptions = options?.sizes ?? [];
     const finishingCodes = finishingCodesOf(position.finishing, position.finishing_sides);
+    // Other colours of this shop article in the quote: ordered together, the price tier of the total counts (Tim, 21.12.2026).
+    const otherColours = (workspace.draft?.positions ?? []).filter(
+        (other) =>
+            other.id !== position.id &&
+            position.source === PositionSources.SHOP &&
+            other.source === PositionSources.SHOP &&
+            other.product_reference === position.product_reference &&
+            other.color !== position.color,
+    );
+    const tierQuantity = position.tier_quantity ?? 0;
     const saveFinishings = (codes: string[]) => update(finishingValues(codes));
 
     return (
@@ -137,6 +147,18 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                     </span>
                     <span className="text-2xl font-bold tabular-nums">{formatChf(position.total)}</span>
                 </div>
+                {otherColours.length > 0 && (
+                    <label className="flex w-full cursor-pointer items-center gap-2 text-xs" title={t("offer.positions.coloursTogetherHint")}>
+                        <input
+                            type="checkbox"
+                            checked={position.colours_together === true}
+                            disabled={workspace.isSaving}
+                            onChange={(event) => void update({ colours_together: event.target.checked })}
+                            className="size-4 accent-ink"
+                        />
+                        {tierQuantity > 0 ? t("offer.positions.coloursTogetherFor", { quantity: tierQuantity }) : t("offer.positions.coloursTogether")}
+                    </label>
+                )}
                 {(hasNoPrice || (difference !== null && difference !== 0)) && (
                     <p className="flex w-full items-center gap-1.5 text-xs">
                         {hasNoPrice ? (

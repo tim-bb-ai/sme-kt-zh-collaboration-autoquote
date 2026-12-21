@@ -16,13 +16,15 @@ from auto_quote.models.document_file import DocumentFileStorage
 from auto_quote.models.extraction import ExtractedField, SimilarDocument
 from auto_quote.models.indexed_document import DocumentCategory
 from auto_quote.models.product import Product, ProductDatabase
-from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType, ShopAlert
+from auto_quote.models.quote import Quote, QuoteCurrency, QuoteLine, QuoteLineType, ShopAlert
 from auto_quote.models.quote_configuration import QuoteConfigurationDatabase
 from auto_quote.onlineshop.catalogue import is_shop_product
 from auto_quote.utils.offer_text import finishing_with_positions
+from auto_quote.utils.order_tiers import OrderedColour, order_quantities
 from auto_quote.utils.product_selection import select_products
 from auto_quote.utils.quote_prompt import (
     PRICE_DECIMALS,
+    QUANTITY_QUESTION,
     QUOTE_SYSTEM_PROMPT,
     SUPPLIER_NUMBER_SPEC_KEY,
     build_quote_prompt,
@@ -41,10 +43,12 @@ COLOUR_COUNT = re.compile(r"\b\d+-farbig\b")
 # The model's own questions on what the tool settles below (number of print colours, a quantity under the minimum).
 COLOUR_QUESTION = re.compile(r"druckfarbe|farbig", re.IGNORECASE)
 MINIMUM_QUESTION = re.compile(r"mindest|mindermenge", re.IGNORECASE)
-# The model's own questions about a quantity the request does not name: the tool asks one of its own (Tim, 14.12.2026).
-QUANTITY_QUESTION = re.compile(r"menge|stückzahl|anzahl", re.IGNORECASE)
 # A line of the article text that tells the customer the minimum quantity («Hinweise: Mindestbestellmenge 500 Stück»).
 MINIMUM_NOTE_LINE = re.compile(r"^\s*hinweis\w*:\s*mindest[^\n]*\n?", re.IGNORECASE | re.MULTILINE)
+CURRENCY_SET = (
+    "Der Kunde wünscht die Offerte in {currency}, sie ist auf {currency} gestellt. Gerechnet wird weiter in CHF, das PDF rechnet um."
+)
+CURRENCY_WITHOUT_RATE = "Der Kunde wünscht die Offerte in {currency}. Dafür ist kein Kurs hinterlegt, sie bleibt in CHF."
 
 
 class QuoteController:
@@ -116,8 +120,10 @@ class QuoteController:
 
     # Unit price of an article for the quantity and finishing, with the extra margin, as a new quote prices it (see parse_quote_result):
     # shop or price list first, else the catalogue price. None when the article cannot be priced.
-    async def price_article(self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str) -> float | None:
-        calculated_price = self._price_line(product, quantity, finishing, finishing_sides, details)
+    async def price_article(
+        self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str, tier_quantity: float = 0
+    ) -> float | None:
+        calculated_price = self._price_line(product, quantity, finishing, finishing_sides, details, tier_quantity)
         price = calculated_price if calculated_price is not None else product.unit_price
         if price is None:
             return None
@@ -188,12 +194,67 @@ class QuoteController:
                 products=products,
                 extra_margin_percentage=quote_configuration.extra_margin_percentage,
                 line_pricer=self._price_line if self.price_list_controller is not None or self.onlineshop_controller is not None else None,
+                quantity_missing=quantity_missing,
             )
         except ValidationError as e:
             logger.error(f"Error parsing the quote returned by the model: {e}")
             raise LLMResponseError("The model returned a quote that does not match the build_quote tool") from e
-        new_quote = await self._with_alternatives(self._with_shop_rules(new_quote, message, products, quantity_missing), quote)
+        new_quote = self._with_order_tiers(self._with_shop_rules(new_quote, message, products, quantity_missing), products)
+        new_quote = await self._with_alternatives(self._with_known_currency(new_quote, quote), quote)
         return self.quote_completer(new_quote, quote) if self.quote_completer is not None else new_quote
+
+    # A shop article ordered in several colours together costs what the total costs (Tim, 21.12.2026), unless its supplier is known to
+    # price each colour by itself.
+    def _with_order_tiers(self, quote: Quote, products: list[Product]) -> Quote:
+        shop = self.onlineshop_controller
+        if shop is None or not any(line.colours_together for line in quote.lines):
+            return quote
+        by_reference = {product.product_reference: product for product in products}
+        lines = [
+            line.model_copy(
+                update={"colours_together": line.colours_together and shop.counts_colours_together(line.product_reference or "")}
+            )
+            for line in quote.lines
+        ]
+        totals = order_quantities(
+            [
+                OrderedColour(
+                    article=(line.product_reference, line.finishing, line.finishing_sides)
+                    if line.colours_together and line.product_reference and shop.find_article(line.product_reference) is not None
+                    else None,
+                    colour=line.colour,
+                    quantity=line.quantity,
+                )
+                for line in lines
+            ]
+        )
+        for index, (line, total) in enumerate(zip(lines, totals, strict=True)):
+            product = by_reference.get(line.product_reference or "")
+            if not total or product is None:
+                continue
+            text = f"Artikelfarbe {line.colour}\n{line.details}" if line.colour else line.details
+            alone = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, text)
+            together = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, text, total)
+            if not alone or together is None:
+                continue
+            # Keeps an extra margin the line had over the shop price.
+            unit_price = round(together * line.unit_price / alone, PRICE_DECIMALS)
+            lines[index] = line.model_copy(
+                update={"tier_quantity": total, "unit_price": unit_price, "total": round(unit_price * line.quantity, PRICE_DECIMALS)}
+            )
+        return quote.model_copy(update={"lines": lines, "total": round(sum(line.total for line in lines), PRICE_DECIMALS)})
+
+    # The currency the customer asks for (Tim, 21.12.2026) is set, and the salesperson reads it. Without a rate for it the quote stays
+    # in CHF.
+    def _with_known_currency(self, quote: Quote, previous: Quote | None) -> Quote:
+        if quote.currency == QuoteCurrency.CHF or (previous is not None and previous.currency == quote.currency):
+            return quote
+        rate = self.onlineshop_controller.quote_exchange_rate(quote.currency) if self.onlineshop_controller is not None else None
+        text = CURRENCY_SET if rate else CURRENCY_WITHOUT_RATE
+        questions = [*quote.questions_for_sales, text.format(currency=quote.currency)]
+        return quote.model_copy(
+            update={"currency": quote.currency if rate else QuoteCurrency.CHF, "questions_for_sales": list(dict.fromkeys(questions))}
+        )
 
     # The pop-up of articles the customer cannot get as asked gets the two most similar shop articles; an adjustment keeps the alerts
     # of the quote it replaces for articles still in it (its quantity is already the minimum, so the rule does not find them again).
@@ -281,8 +342,9 @@ class QuoteController:
                 questions.append(_quantity_question(title, quantities, minimum, least if round(price * minimum, 2) < least else 0))
             elif minimum and quantity < minimum:
                 drop_minimum_questions = True
+                wanted = "Übernommen sind" if line.quantity_taken else "Kunde wünscht"
                 questions.append(
-                    f"{title}: Kunde wünscht {quantity:g} Stk., im Onlineshop erst ab {minimum:g} Stk. bestellbar; "
+                    f"{title}: {wanted} {quantity:g} Stk., im Onlineshop erst ab {minimum:g} Stk. bestellbar; "
                     f"offeriert mit der Mindestmenge {minimum:g} Stk. Die Antwortmail sagt das dem Kunden."
                 )
                 notes.append(f"{title}: Mindestbestellmenge {minimum:g} Stück, darum offerieren wir {minimum:g} statt {quantity:g} Stück.")
@@ -359,9 +421,11 @@ class QuoteController:
         added = {key: value for key, value in added.items() if value}
         return product.model_copy(update={"spec": {**product.spec, **added}}) if added else product
 
-    def _price_line(self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str) -> float | None:
+    def _price_line(
+        self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str, tier_quantity: float = 0
+    ) -> float | None:
         if self.onlineshop_controller is not None and self.onlineshop_controller.is_shop_article(product):
-            return self.onlineshop_controller.price(product.product_reference, quantity, finishing, finishing_sides, details)
+            return self.onlineshop_controller.price(product.product_reference, quantity, finishing, finishing_sides, details, tier_quantity)
         if self.price_list_controller is None or not self.price_list_controller.is_priced_from_list(product):
             return None
         return self.price_list_controller.price(product.product_reference, quantity, finishing, finishing_sides)

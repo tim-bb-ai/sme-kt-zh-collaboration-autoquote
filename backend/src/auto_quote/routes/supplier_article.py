@@ -1,6 +1,7 @@
 from typing import Annotated
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 
 from auto_quote.auth.auth_provider import AuthProvider, User
 from auto_quote.controllers.supplier_article import SupplierArticleController, UploadedFile
@@ -12,7 +13,9 @@ from auto_quote.routes.paths import ApiPaths
 
 SUPPLIER_ARTICLES_FROM_URL = f"{ApiPaths.API}/extractions/{{extraction_id}}/supplier-articles/from-url"
 SUPPLIER_ARTICLES_FROM_OFFER = f"{ApiPaths.API}/extractions/{{extraction_id}}/supplier-articles/from-offer"
+SUPPLIER_ARTICLE_FILE = f"{ApiPaths.API}/extractions/{{extraction_id}}/supplier-articles/files/{{file_name}}"
 SUPPLIER = f"{ApiPaths.API}/suppliers/{{supplier_number}}"
+INLINE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"}
 
 
 def create_supplier_article_router(supplier_article_controller: SupplierArticleController, auth_provider: AuthProvider) -> APIRouter:
@@ -42,6 +45,18 @@ def create_supplier_article_router(supplier_article_controller: SupplierArticleC
     ) -> SupplierArticleReadResult:
         upload = await _uploaded(file) if file is not None else None
         return await supplier_article_controller.read_from_offer(extraction_id, supplier_number, attachment_id or None, upload)
+
+    # The screenshot or offer an article was read from, for the comparison in the P-Konfig: pictures and PDFs open in the browser, other
+    # files are downloaded.
+    @router.get(SUPPLIER_ARTICLE_FILE)
+    async def get_source_file(extraction_id: str, file_name: str, user: CurrentUser) -> Response:
+        file = await supplier_article_controller.source_file(extraction_id, file_name)
+        opens = file.content_type in INLINE_TYPES
+        headers = {
+            "Content-Disposition": f"{'inline' if opens else 'attachment'}; filename*=UTF-8''{quote(file.file_name)}",
+            "X-Content-Type-Options": "nosniff",
+        }
+        return Response(content=file.data, media_type=file.content_type or "application/octet-stream", headers=headers)
 
     # A supplier from bb's supplier list: name and the currency bb buys in.
     @router.get(SUPPLIER)

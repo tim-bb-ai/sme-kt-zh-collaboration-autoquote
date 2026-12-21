@@ -28,6 +28,7 @@ from auto_quote.onlineshop.models import (
 )
 from auto_quote.onlineshop.pricing import (
     ShopPricing,
+    article_supplier,
     finishing_positions,
     handling_rule,
     price_configuration,
@@ -401,7 +402,9 @@ class OnlineshopController:
         article = self.find_article(product_reference)
         if article is None:
             return None
-        return article_info(article, _choose_variant(article, variant_text), self._supplier_names().get(supplier_number(article), ""))
+        variant = _choose_variant(article, variant_text)
+        info = article_info(article, variant, self._supplier_names().get(supplier_number(article), ""))
+        return info.model_copy(update={"shop_url": self.product_link(variant.sku)})
 
     # Supplier names by supplier number, from the print techniques (the article export only has the number).
     def _supplier_names(self) -> dict[str, str]:
@@ -434,9 +437,49 @@ class OnlineshopController:
         article = self.find_article(product_reference)
         return format_finishings(article, self.get_index()) if article is not None else ""
 
-    def price(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str = "") -> float | None:
-        pricing = self._price(product_reference, quantity, finishing, finishing_sides, details)
+    # tier_quantity: the total of an article ordered in several colours. Each colour then costs what the shop asks for the total, the
+    # one-off costs spread over it (Tim, 21.12.2026).
+    def price(
+        self,
+        product_reference: str,
+        quantity: float,
+        finishing: str,
+        finishing_sides: int,
+        details: str = "",
+        tier_quantity: float = 0,
+    ) -> float | None:
+        pricing = self._price(product_reference, max(quantity, tier_quantity), finishing, finishing_sides, details)
         return pricing.unit_price if pricing is not None else None
+
+    # False when the article's supplier is known to price each colour by its own quantity.
+    def counts_colours_together(self, product_reference: str) -> bool:
+        return self._colours_counted(product_reference) is not False
+
+    def _colours_counted(self, product_reference: str) -> bool | None:
+        article = self.find_article(product_reference)
+        return self.get_config().colours_counted_together.get(article_supplier(article)) if article is not None else None
+
+    # What to check with the supplier when the colours of an article are priced by their total: the purchase prices that would be higher
+    # with each colour's own quantity. Empty where they stay the same or the supplier is known to add the colours up.
+    def tier_hint(
+        self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str, tier_quantity: float
+    ) -> str:
+        if self._colours_counted(product_reference):
+            return ""
+        own = self._price(product_reference, quantity, finishing, finishing_sides, details)
+        total = self._price(product_reference, tier_quantity, finishing, finishing_sides, details)
+        if own is None or total is None:
+            return ""
+        texts = []
+        for alone, together in zip(own.components, total.components, strict=False):
+            if not together.flat and round(alone.purchase_price - together.purchase_price, 2) > 0:
+                texts.append(f"{together.label.split(' (')[0]} CHF {together.purchase_price:.2f} statt {alone.purchase_price:.2f}")
+        if not texts:
+            return ""
+        return (
+            f"EK mit der Staffel für {tier_quantity:g} Stk. gerechnet, alle Farben zusammen: {'; '.join(dict.fromkeys(texts))} bei "
+            f"{quantity:g} Stk. allein. Bitte beim Lieferanten klären, ob er die Farben zusammenzählt."
+        )
 
     # What the shop would not sell like this (minimum quantities, unknown finishing), for a warning on the position.
     # The smallest quantity the shop sells of the article (its first price tier), 0 when it has none (Tim, 10.12.2026: a request below
@@ -550,17 +593,33 @@ class OnlineshopController:
         )
 
     def calculate(
-        self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str = ""
+        self,
+        product_reference: str,
+        quantity: float,
+        finishing: str,
+        finishing_sides: int,
+        details: str = "",
+        tier_quantity: float = 0,
     ) -> ShopLineCalculation | None:
-        pricing = self._price(product_reference, quantity, finishing, finishing_sides, details)
+        pricing = self._price(product_reference, max(quantity, tier_quantity), finishing, finishing_sides, details)
         if pricing is None:
             return None
+        components = pricing.components
+        if tier_quantity > quantity > 0:
+            # The position carries its share of the one-off costs of the whole order.
+            # Rounded up in the last digit, so the sum of the rows never falls below a price of exactly half a cent.
+            part = ceil(quantity / tier_quantity * 1e6) / 1e6
+            share = f"Anteil {quantity:g} von {tier_quantity:g} Stk."
+            components = [
+                component.model_copy(update={"quantity": component.quantity * part, "note": f"{share}; {component.note}".strip("; ")})
+                if component.flat
+                else component
+                for component in components
+            ]
         note = "; ".join(pricing.notes)
         if not pricing.cost_complete:
             note += "; Einkaufspreis in Fremdwährung ohne Kurs (exchange_rates in der Shop-Konfiguration), DB nicht berechenbar"
-        return ShopLineCalculation(
-            components=calculate_components(pricing.components, quantity), note=note, cost_complete=pricing.cost_complete
-        )
+        return ShopLineCalculation(components=calculate_components(components, quantity), note=note, cost_complete=pricing.cost_complete)
 
     def _price(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str) -> ShopPricing | None:
         article = self.find_article(product_reference)

@@ -3,6 +3,7 @@ import base64
 import html
 import json
 import math
+import mimetypes
 import re
 import urllib.error
 import urllib.request
@@ -32,6 +33,8 @@ from auto_quote.models.quote_calculation import (
     ComponentGroup,
 )
 from auto_quote.models.supplier_article import (
+    SourceCheck,
+    SourceCheckRow,
     SupplierArticleData,
     SupplierArticleReadResult,
     SupplierCost,
@@ -74,7 +77,9 @@ READ_SYSTEM_PROMPT = (
     "«Vorkosten 50.00» and «Druckkosten 120.00», «Handling 10.00», «Produktpreis 200.00», «Total 380.00»): take the parts, never a "
     "line that adds up others (a print position, a subtotal, the total). Divide amounts that grow with the quantity by that quantity: "
     "the product price into price_tiers (from that quantity), print costs into costs per piece. Setup, «Vorkosten» and handling are "
-    "one-off costs (per_piece false). Say in notes that the prices come from a calculator for that quantity. A print position shown "
+    "one-off costs (per_piece false). Give that quantity as calculator_quantity and the total as shown (without VAT) as "
+    "calculator_total, null when the page shows no total. Say in notes that the prices come from a calculator for that quantity. A "
+    "print position shown "
     "only as its sum (its parts folded away, e.g. «Druckposition 1: SIDE 1 62.00») is still a print cost, never leave it out: take "
     "the sum divided by the quantity as a print cost per piece, labelled with the position as shown (e.g. «Druckposition 1: SIDE 1»), "
     "and say in notes that setup and print costs were not shown apart, so the price per piece includes the setup for that quantity "
@@ -114,6 +119,7 @@ READ_SYSTEM_PROMPT = (
     "1-farbig Dunkelblau, «XY»-Logo ca. 4 cm breit». Empty when there is no print.\n"
     "- colours: the colours offered, in German. article_number: the supplier's article number. supplier_name: the supplier "
     "(company), not the brand, when it can be told.\n"
+    "- calculator_quantity and calculator_total: only for a price calculator (see above), else null.\n"
     "- min_quantity: the minimum order quantity when given, else null. delivery_time: as written, else empty.\n"
     "- Packing, only when the offer or page gives it (else null, never guess): pieces_per_carton from the packing unit («VE 50», "
     "«Karton à 100 Stk.»); the shipping carton's outer size in cm (carton_length_cm, carton_width_cm, carton_height_cm; convert mm "
@@ -151,6 +157,8 @@ def _article_schema() -> dict:
             "costs": {"type": "array", "items": cost},
             "min_quantity": {"type": ["number", "null"]},
             "discount_percent": {"type": "number"},
+            "calculator_quantity": {"type": ["number", "null"]},
+            "calculator_total": {"type": ["number", "null"]},
             "pieces_per_carton": {"type": ["number", "null"]},
             "carton_length_cm": {"type": ["number", "null"]},
             "carton_width_cm": {"type": ["number", "null"]},
@@ -255,6 +263,74 @@ class SupplierArticleController:
         if shared:
             note += f". Schon beim ersten Artikel der Offerte eingerechnet: {', '.join(shared)}"
         return SupplierPrice(price, components, note)
+
+    # The prices as the document shows them, before discount, rate and factors: each cost with its amount, their sum and the document's own
+    # total next to each other.
+    def source_check(self, article: SupplierArticleData, quantity: float) -> SourceCheck | None:
+        if not article.price_tiers:
+            return None
+        shown = article.calculator_quantity or quantity
+        price = _reached(article.price_tiers, shown).price
+        rows = [SourceCheckRow(label=article.name or "Artikel", price_per_piece=price, amount=round(price * shown, 2))]
+        per_piece: dict[str, list[SupplierPriceTier]] = {}
+        for cost in article.costs:
+            if cost.counted and cost.per_piece and not cost.per_carton:
+                tier = SupplierPriceTier(from_quantity=cost.from_quantity, price=cost.price)
+                per_piece.setdefault(cost.label.strip() or "Veredelung", []).append(tier)
+        for label, tiers in per_piece.items():
+            price = _reached(tiers, shown).price
+            rows.append(SourceCheckRow(label=label, price_per_piece=price, amount=round(price * shown, 2), handling=_is_handling(label)))
+        for cost in article.costs:
+            if not cost.counted or (cost.per_piece and not cost.per_carton):
+                continue
+            cartons = math.ceil(shown / article.pieces_per_carton) if cost.per_carton and article.pieces_per_carton else 1
+            label = cost.label.strip() or "Einmalkosten"
+            rows.append(SourceCheckRow(label=label, amount=round(cost.price * cartons, 2), handling=_is_handling(label)))
+        total = round(sum(row.amount for row in rows), 2)
+        # Prices per piece worked out from a calculator's amounts are rounded; the difference grows with the quantity.
+        tolerance = max(0.05, shown * 0.005)
+        document_total = article.calculator_total
+        return SourceCheck(
+            currency=article.currency.upper(),
+            quantity=shown,
+            rows=rows,
+            total=total,
+            document_total=document_total,
+            matches=abs(total - document_total) <= tolerance if document_total is not None else None,
+            other_quantity=bool(article.calculator_quantity) and article.calculator_quantity != quantity,
+            url=article.url,
+            files=article.source_files,
+        )
+
+    # What sales has to look at for the prices of the document, shown under «Zu prüfen».
+    def source_hints(self, article: SupplierArticleData, quantity: float) -> list[str]:
+        check = self.source_check(article, quantity)
+        if check is None:
+            return []
+        hints = []
+        if check.other_quantity:
+            hints.append(
+                f"Preise und Handling stammen aus dem Rechner des Lieferanten für {check.quantity:g} Stk., offeriert sind {quantity:g} "
+                f"Stk. Bitte einen Screenshot mit {quantity:g} Stk. einlesen."
+            )
+        if check.matches is False and check.document_total is not None:
+            hints.append(
+                f"Die gelesenen Preise geben {check.currency} {check.total:.2f}, im Beleg steht {check.currency} "
+                f"{check.document_total:.2f}. Bitte in der P-Konfig unter «Mit Beleg vergleichen» prüfen."
+            )
+        return hints
+
+    # A stored screenshot or offer of the run, or the attachment of the run's mails it was read from.
+    async def source_file(self, extraction_id: str, file_name: str) -> UploadedFile:
+        path = self.files_folder / safe_file_name(extraction_id) / safe_file_name(file_name)
+        if path.is_file():
+            return UploadedFile(file_name=path.name, content_type=mimetypes.guess_type(path.name)[0] or "", data=path.read_bytes())
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        for mail in extraction.mails:
+            for attachment in mail.attachments:
+                if attachment.file_name == file_name:
+                    return await self._attachment(extraction_id, attachment.id)
+        raise NotFoundError("Beleg", file_name)
 
     # A supplier's page shows list prices: without a discount named on the page, the supplier's Grundrabatt comes off the article
     # price only; print, setup and other costs stay net (Tim, 09.12.2026). A supplier's offer to bb keeps its prices as they are.

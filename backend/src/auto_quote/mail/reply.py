@@ -6,6 +6,7 @@ from email.message import EmailMessage
 from email.policy import SMTP
 from email.utils import formataddr
 
+from auto_quote.mail.placeholders import fill_html_placeholders, fill_placeholders
 from auto_quote.mail.reader import IncomingMail, html_to_text
 from auto_quote.mail.writer import OutgoingAttachment
 from auto_quote.models.quote import QuoteLanguage
@@ -27,7 +28,6 @@ _WORD_DRAWINGS = re.compile(
     r"<!--\[if[^\]]*\]>(?!<!-->).*?<!\[endif\]-->|<v:shape\b.*?</v:shape>|<!\[if[^>]*>|<!\[endif\]>|(?<=\s)v:shapes=(?:\"[^\"]*\"|'[^']*')",
     re.IGNORECASE | re.DOTALL,
 )
-_PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 _DOCUMENT_TAGS = re.compile(r"<!doctype[^>]*>|</?(?:html|body|meta|base|link|title)\b[^>]*>|<head\b.*?</head>", re.IGNORECASE | re.DOTALL)
 
 
@@ -191,9 +191,8 @@ def signature_from_mail(mail: IncomingMail) -> Signature:
 # {{phone_link}} and {{email}} stand where these go.
 def signature_from_template(mail: IncomingMail, details: dict[str, str]) -> Signature:
     signature = signature_from_mail(mail)
-    details = {**details, "phone_link": re.sub(r"[^\d+]", "", details.get("phone", ""))}
-    signature.html = _PLACEHOLDER.sub(lambda match: html.escape(details.get(match.group(1), "")), signature.html)
-    signature.text = _PLACEHOLDER.sub(lambda match: details.get(match.group(1), ""), signature.text)
+    signature.html = fill_html_placeholders(signature.html, details)
+    signature.text = fill_placeholders(signature.text, details)
     return signature
 
 

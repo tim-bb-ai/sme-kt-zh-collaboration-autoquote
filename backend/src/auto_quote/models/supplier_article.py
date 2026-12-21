@@ -55,6 +55,9 @@ class SupplierArticleData(BaseModel):
     price_tiers: list[SupplierPriceTier] = []
     costs: list[SupplierCost] = []
     min_quantity: float | None = None
+    # A price calculator shows amounts for one quantity and mostly their total: what the prices above were read from.
+    calculator_quantity: float | None = None
+    calculator_total: float | None = None
     # Reseller discount the offer grants on its prices (e.g. «Wiederverkäuferrabatt 20 %»); the prices above stay as shown.
     discount_percent: float = Field(default=0, ge=0, lt=100)
     # Packing unit, for costs per carton.
@@ -97,6 +100,31 @@ class SupplierArticleData(BaseModel):
             lines.append(f"Farben: {', '.join(colour.strip() for colour in self.colours if colour.strip())}")
         lines.sort(key=_attribute_rank)
         return offer_text("\n".join([self.name.strip(), *lines])) if lines else self.name.strip()
+
+
+# «Mit Beleg vergleichen» (Tim, 21.12.2026): the prices as the supplier's document shows them, for a quick check of the P-Konfig, the
+# handling above all.
+class SourceCheckRow(BaseModel):
+    label: str
+    # None for a one-off cost.
+    price_per_piece: float | None = None
+    amount: float
+    handling: bool = False
+
+
+class SourceCheck(BaseModel):
+    currency: str
+    # The quantity of the amounts: the calculator's, else the position's.
+    quantity: float
+    rows: list[SourceCheckRow]
+    total: float
+    # The total the document shows; None when it shows none.
+    document_total: float | None = None
+    matches: bool | None = None
+    # The calculator was read for another quantity than the position has.
+    other_quantity: bool = False
+    url: str = ""
+    files: list[str] = []
 
 
 class SupplierArticleReadResult(BaseModel):

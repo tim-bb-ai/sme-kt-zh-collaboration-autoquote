@@ -181,6 +181,9 @@ export interface SupplierArticleData {
     price_tiers: SupplierPriceTier[];
     costs: SupplierCost[];
     min_quantity: number | null;
+    // A price calculator's quantity and total (older reads do not have them).
+    calculator_quantity?: number | null;
+    calculator_total?: number | null;
     // Reseller discount of the offer on its prices (e.g. 29), the prices stay as shown.
     discount_percent: number;
     pieces_per_carton: number | null;
@@ -196,6 +199,29 @@ export interface SupplierArticleData {
     customs_tariff: string;
     notes: string;
     source_files: string[];
+}
+
+// The prices as the supplier's document shows them, to compare with it (the handling above all).
+export interface SourceCheckRow {
+    label: string;
+    // null for a one-off cost.
+    price_per_piece: number | null;
+    amount: number;
+    handling: boolean;
+}
+
+export interface SourceCheck {
+    currency: string;
+    // The quantity of the amounts: the calculator's, else the position's.
+    quantity: number;
+    rows: SourceCheckRow[];
+    total: number;
+    // null when the document shows no total.
+    document_total: number | null;
+    matches: boolean | null;
+    other_quantity: boolean;
+    url: string;
+    files: string[];
 }
 
 export interface SupplierArticleReadResult {
@@ -218,6 +244,8 @@ export interface ShopArticleInfo {
     min_quantity: number | null;
     variants: ShopVariantInfo[];
     selected_variant: string;
+    // The article's page in the shop.
+    shop_url: string;
 }
 
 // Values the P-Konfig tries out without saving.
@@ -260,6 +288,8 @@ export interface PositionConfiguration {
     finishing_details: string;
     // The supplier list's notes on the position's suppliers (Incoterms, delivery, ordering hints).
     supplier_notes: SupplierNote[];
+    // null for articles without a supplier's document.
+    source_check: SourceCheck | null;
 }
 
 export interface SupplierNote {
@@ -328,6 +358,10 @@ export interface DraftPosition {
     text_checked: boolean;
     price_checked: boolean;
     checked_hints: string[];
+    // Ordered in several colours together: the price tier of the total counts. tier_quantity is that total, 0 while the position's own
+    // quantity counts. Missing in drafts of a backend that does not know them yet.
+    colours_together?: boolean;
+    tier_quantity?: number;
 }
 
 // The header fields of the enventa offer (Kopfdaten): Liefertext 1 and 2, Zahlung, VK (Vertreter), ABW (Zuständig), Status and Lieferung.
@@ -504,6 +538,8 @@ export interface DraftPositionUpdate {
     text_checked?: boolean;
     price_checked?: boolean;
     checked_hints?: string[];
+    // Holds for every position of the same shop article.
+    colours_together?: boolean;
 }
 
 // «Anweisung an das Tool»: what the instruction did. The draft is saved already; changes lists what changed, rejected what the tool does
@@ -554,6 +590,11 @@ class QuoteDraftService extends ApiClient {
 
     attachmentUrl(extractionId: string, attachmentId: string): string {
         return `/api/v1${EXTRACTIONS_PATH}/${extractionId}/attachments/${attachmentId}`;
+    }
+
+    // The screenshot or offer a supplier article was read from.
+    supplierFileUrl(extractionId: string, fileName: string): string {
+        return `/api/v1${EXTRACTIONS_PATH}/${extractionId}/supplier-articles/files/${encodeURIComponent(fileName)}`;
     }
 
     getFollowUpEml(extractionId: string): Promise<DownloadedFile> {

@@ -144,9 +144,11 @@ class QuoteCalculationController:
         if position.supplier_article is None or position.source not in labels or self.supplier_article_controller is None:
             return None
         priced = self.supplier_article_controller.price(position.supplier_article, line.quantity, labels[position.source])
-        return self.complete_line(
+        calculation = self.complete_line(
             line, priced.components, position.component_edits, priced.note, without_ancillary=position.ancillary_shown, position=position
         )
+        hints = self.supplier_article_controller.source_hints(position.supplier_article, line.quantity)
+        return calculation.model_copy(update={"checks": [*hints, *calculation.checks]}) if hints else calculation
 
     # The P-Konfig of a line from its calculated rows: the row of its own when it has none, the rows every P-Konfig has (or every
     # food article), then the rows the salesperson changed or added. without_ancillary leaves the one-off costs out: they are shown as
@@ -163,7 +165,8 @@ class QuoteCalculationController:
     ) -> LineCalculation:
         settings = self._pkonfig_articles()
         closing = position is not None and position.closing
-        rows = self._erp_references(list(components), line.quantity, settings) or _own_row(line, closing)
+        # With the colours of an order together, the one-off costs stand in the rows as a share: their article follows the whole cost.
+        rows = self._erp_references(list(components), max(line.quantity, line.tier_quantity), settings) or _own_row(line, closing)
         if position is not None and position.source in IMPORT_QUOTA_SOURCES:
             rows = [_with_import_quota(row, settings, line.quantity) for row in rows]
         rows += self._automatic_rows(line, rows, settings, position)
@@ -180,6 +183,8 @@ class QuoteCalculationController:
         calculation = line_calculation(line, rows, note, cost_complete)
         memo = self._memo(line, context, calculation.components) if not closing else ""
         checks = self.extensions.checks(context, calculation.components) if not closing else []
+        if position is not None and position.tier_hint:
+            checks = [position.tier_hint, *checks]
         return calculation.model_copy(update={"memo": memo, "checks": checks}) if memo or checks else calculation
 
     # The Memo field of the P-Konfig (Tim, 14.12.2026): purchasing's P-Konfig note of the article (a shop article's from the export,
@@ -486,7 +491,7 @@ class QuoteCalculationController:
             and self.onlineshop_controller is not None
             and (
                 shop_calculation := self.onlineshop_controller.calculate(
-                    reference, line.quantity, line.finishing, line.finishing_sides, variant_text
+                    reference, line.quantity, line.finishing, line.finishing_sides, variant_text, line.tier_quantity
                 )
             )
             is not None

@@ -21,6 +21,7 @@ import {
     SelectField,
     ShopWarning,
 } from "@/components/offer/fields";
+import { ShopHandlingPanel, SourceCheckPanel } from "@/components/offer/source-check";
 import { FinishingFields, finishingCodesOf, finishingValues, useArticleOptions } from "@/components/offer/finishing-fields";
 import { ComponentGroups } from "@/services/extraction";
 import type { CalculationComponent, ComponentGroup, LineCalculation } from "@/services/extraction";
@@ -792,11 +793,17 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                     </div>
                                 </Panel>
                                 {configuration.position.warning !== "" && <ShopWarning text={configuration.position.warning} />}
+                                {configuration.source_check !== null && extractionId !== undefined && (
+                                    <SourceCheckPanel check={configuration.source_check} extractionId={extractionId} orderQuantity={quantity} />
+                                )}
+                                {configuration.article !== null && calculation !== null && position.source === PositionSources.SHOP && (
+                                    <ShopHandlingPanel article={configuration.article} calculation={calculation} hasFinishing={finishing.finishing !== ""} />
+                                )}
                                 <MasterData article={configuration.article} calculation={calculation} />
                                 {configuration.article !== null && configuration.article.supplier_note !== "" && (
                                     <section className="rounded-lg bg-bb-lachs-25 p-4 text-sm">
                                         <PanelLabel className="mb-2 text-ink">{t("offer.configurator.supplierInfo")}</PanelLabel>
-                                        <p className="whitespace-pre-line">{configuration.article.supplier_note}</p>
+                                        <p className="break-words whitespace-pre-line">{configuration.article.supplier_note}</p>
                                     </section>
                                 )}
                                 {configuration.supplier_notes.map((note) => (
@@ -810,7 +817,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                 {calculation !== null && calculation.memo !== "" && (
                                     <Panel className="text-sm">
                                         <PanelLabel className="mb-2">{t("offer.configurator.memo")}</PanelLabel>
-                                        <p className="whitespace-pre-line">{calculation.memo}</p>
+                                        <p className="break-words whitespace-pre-line">{calculation.memo}</p>
                                     </Panel>
                                 )}
                                 {calculation !== null && calculation.note !== "" && (

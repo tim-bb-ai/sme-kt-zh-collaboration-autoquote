@@ -90,6 +90,8 @@ class ShopArticleInfo(BaseModel):
     variants: list[ShopVariantInfo]
     # The variant the price is calculated for (the colour of the position, else the main variant).
     selected_variant: str
+    # The article's page in the shop, to compare the price and the handling there.
+    shop_url: str = ""
 
 
 class ShopSearch:
