@@ -51,6 +51,8 @@ class QuoteLine(BaseModel):
     # the total whose price tier counts, 0 when the line's own quantity does (see utils/order_tiers.py).
     colours_together: bool = False
     tier_quantity: float = 0
+    # The total of the colours finished alike, which share one setup (Tim, 21.12.2026: the setup counts once per print colour).
+    setup_quantity: float = 0
 
 
 # A product the customer asks for that is not in the catalogue; the salesperson looks for it (see QuoteDraft.review_items).

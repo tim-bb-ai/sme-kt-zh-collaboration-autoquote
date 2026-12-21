@@ -19,8 +19,9 @@ from auto_quote.models.product import Product, ProductDatabase
 from auto_quote.models.quote import Quote, QuoteCurrency, QuoteLine, QuoteLineType, ShopAlert
 from auto_quote.models.quote_configuration import QuoteConfigurationDatabase
 from auto_quote.onlineshop.catalogue import is_shop_product
+from auto_quote.utils.finishing_text import finishing_key
 from auto_quote.utils.offer_text import finishing_with_positions
-from auto_quote.utils.order_tiers import OrderedColour, order_quantities
+from auto_quote.utils.order_tiers import OrderedColour, OrderQuantities, order_quantities, raised_to_minimum
 from auto_quote.utils.product_selection import select_products
 from auto_quote.utils.quote_prompt import (
     PRICE_DECIMALS,
@@ -37,6 +38,20 @@ from auto_quote.utils.quote_prompt import (
 
 
 NO_SIMILAR_OFFERS = "No similar offers found."
+# A line that is no part of an order in several colours: its own quantity counts.
+OWN_QUANTITY = OrderQuantities()
+# An article ordered in several colours of which one is below the shop's minimum quantity (Tim, 21.12.2026: the total counts).
+COLOUR_MINIMUM_REACHED = (
+    "{title}: Einzelne Farben liegen unter der Mindestmenge von {minimum:g} Stk.; gezählt ist das Total aller Farben ({total:g} Stk.). "
+    "Bitte beim Lieferanten klären, ob er die Farben zusammenzählt."
+)
+COLOUR_MINIMUM_RAISED = (
+    "{title}: Kunde wünscht {total:g} Stk. in mehreren Farben, im Onlineshop erst ab {minimum:g} Stk. bestellbar; im gleichen Verhältnis "
+    "erhöht und mit {split} Stk. offeriert. Die Antwortmail sagt das dem Kunden."
+)
+COLOUR_MINIMUM_NOTE = (
+    "{title}: Mindestbestellmenge {minimum:g} Stück über alle Farben, darum offerieren wir {split} statt zusammen {total:g} Stück."
+)
 # The line a logo picture adds to the request (see mail/logo_colours.py): «Logo «x.png»: 2 Druckfarben erkannt (Rot, Schwarz)».
 LOGO_COLOURS_LINE = re.compile(r"^Logo «(.+)»: (\d+) Druckfarben? erkannt \((.*)\)$", re.MULTILINE)
 COLOUR_COUNT = re.compile(r"\b\d+-farbig\b")
@@ -121,19 +136,21 @@ class QuoteController:
     # Unit price of an article for the quantity and finishing, with the extra margin, as a new quote prices it (see parse_quote_result):
     # shop or price list first, else the catalogue price. None when the article cannot be priced.
     async def price_article(
-        self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str, tier_quantity: float = 0
+        self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str, order: OrderQuantities = OWN_QUANTITY
     ) -> float | None:
-        calculated_price = self._price_line(product, quantity, finishing, finishing_sides, details, tier_quantity)
+        calculated_price = self._price_line(product, quantity, finishing, finishing_sides, details, order)
         price = calculated_price if calculated_price is not None else product.unit_price
         if price is None:
             return None
         quote_configuration = await self.quote_configuration_database.get_quote_configuration()
         return round(price * (1 + quote_configuration.extra_margin_percentage / 100), 2)
 
-    def shop_warnings(self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str) -> list[str]:
+    def shop_warnings(
+        self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str, tier_quantity: float = 0
+    ) -> list[str]:
         if self.onlineshop_controller is None or not self.onlineshop_controller.is_shop_article(product):
             return []
-        return self.onlineshop_controller.warnings(product.product_reference, quantity, finishing, finishing_sides, details)
+        return self.onlineshop_controller.warnings(product.product_reference, quantity, finishing, finishing_sides, details, tier_quantity)
 
     def render_quote_pdf(self, quote: Quote, issue_date: date) -> bytes:
         return self.quote_renderer.render(quote=quote, issue_date=issue_date)
@@ -216,33 +233,68 @@ class QuoteController:
             )
             for line in quote.lines
         ]
-        totals = order_quantities(
-            [
-                OrderedColour(
-                    article=(line.product_reference, line.finishing, line.finishing_sides)
-                    if line.colours_together and line.product_reference and shop.find_article(line.product_reference) is not None
-                    else None,
-                    colour=line.colour,
-                    quantity=line.quantity,
-                )
-                for line in lines
-            ]
-        )
-        for index, (line, total) in enumerate(zip(lines, totals, strict=True)):
+        orders = order_quantities([self._ordered_colour(line) for line in lines])
+        for index, (line, order) in enumerate(zip(lines, orders, strict=True)):
             product = by_reference.get(line.product_reference or "")
-            if not total or product is None:
+            if not order.tier or product is None:
                 continue
-            text = f"Artikelfarbe {line.colour}\n{line.details}" if line.colour else line.details
+            text = _variant_text(line)
             alone = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, text)
-            together = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, text, total)
+            together = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, text, order)
             if not alone or together is None:
                 continue
             # Keeps an extra margin the line had over the shop price.
             unit_price = round(together * line.unit_price / alone, PRICE_DECIMALS)
             lines[index] = line.model_copy(
-                update={"tier_quantity": total, "unit_price": unit_price, "total": round(unit_price * line.quantity, PRICE_DECIMALS)}
+                update={
+                    "tier_quantity": order.tier,
+                    "setup_quantity": order.setup,
+                    "unit_price": unit_price,
+                    "total": round(unit_price * line.quantity, PRICE_DECIMALS),
+                }
             )
         return quote.model_copy(update={"lines": lines, "total": round(sum(line.total for line in lines), PRICE_DECIMALS)})
+
+    def _ordered_colour(self, line: QuoteLine) -> OrderedColour:
+        shop = self.onlineshop_controller
+        reference = line.product_reference or ""
+        counts = line.colours_together and shop is not None and shop.find_article(reference) is not None
+        return OrderedColour(
+            article=(reference, line.finishing, line.finishing_sides) if counts else None,
+            colour=line.colour,
+            quantity=line.quantity,
+            finishing=finishing_key(line.details),
+        )
+
+    # The shop's minimum quantity counts for the total of an article ordered in several colours (Tim, 21.12.2026), unless its supplier
+    # is known to take each colour by itself: the quantity to quote for each line of such an order (raised in proportion where the total
+    # is below the minimum), None for every other line, and what the salesperson and the customer read about it.
+    def _colour_minimums(self, lines: list[QuoteLine]) -> tuple[list[float | None], list[str], list[str]]:
+        shop = self.onlineshop_controller
+        quantities: list[float | None] = [None] * len(lines)
+        questions, notes = [], []
+        if shop is None or not any(line.colours_together for line in lines):
+            return quantities, questions, notes
+        colours = [self._ordered_colour(line) for line in lines]
+        orders = order_quantities(colours)
+        for article in dict.fromkeys(colour.article for colour, order in zip(colours, orders, strict=True) if order.tier):
+            members = [index for index, colour in enumerate(colours) if colour.article == article]
+            reference = lines[members[0]].product_reference or ""
+            minimum = max(shop.minimum_quantity(reference, _variant_text(lines[index])) for index in members)
+            wanted = [lines[index].quantity for index in members]
+            if not shop.counts_colours_together(reference) or min(wanted) >= minimum:
+                continue
+            raised = raised_to_minimum(wanted, minimum)
+            for index, quantity in zip(members, raised, strict=True):
+                quantities[index] = quantity
+            title = _line_title(lines[members[0]])
+            if raised == wanted:
+                questions.append(COLOUR_MINIMUM_REACHED.format(title=title, minimum=minimum, total=sum(wanted)))
+                continue
+            split = " + ".join(f"{quantity:g}" for quantity in raised)
+            questions.append(COLOUR_MINIMUM_RAISED.format(title=title, minimum=minimum, total=sum(wanted), split=split))
+            notes.append(COLOUR_MINIMUM_NOTE.format(title=title, minimum=minimum, total=sum(wanted), split=split))
+        return quantities, questions, notes
 
     # The currency the customer asks for (Tim, 21.12.2026) is set, and the salesperson reads it. Without a rate for it the quote stays
     # in CHF.
@@ -290,17 +342,22 @@ class QuoteController:
         questions = list(quote.questions_for_sales)
         notes = list(quote.customer_notes)
         alerts: list[ShopAlert] = []
-        drop_colour_questions = drop_minimum_questions = drop_quantity_questions = False
+        drop_colour_questions = drop_quantity_questions = False
         # Versions of an article that already stand in their quantities (see quote_quantities): the model may have written several.
         in_quantities: set[tuple[str, str, str, str]] = set()
-        for line in quote.lines:
+        colour_quantities, colour_questions, colour_notes = self._colour_minimums([] if quantity_missing else quote.lines)
+        questions += colour_questions
+        notes += colour_notes
+        drop_minimum_questions = bool(colour_questions)
+        for index, line in enumerate(quote.lines):
             product = by_reference.get(line.product_reference or "")
             description = line.description
             if line.type != QuoteLineType.PRODUCT or product is None or not shop.is_shop_article(product):
                 lines.append(line)
                 continue
-            title = line.description.strip().splitlines()[0] if line.description.strip() else product.product_reference
-            variant_text = f"Artikelfarbe {line.colour}\n{line.details}" if line.colour else line.details
+            title = _line_title(line)
+            variant_text = _variant_text(line)
+            of_order = colour_quantities[index] if index < len(colour_quantities) else None
             # Without a quantity in the request, one the model wrote is made up.
             quantity = 0 if quantity_missing else line.quantity
             finishing, details = line.finishing, line.details
@@ -316,7 +373,7 @@ class QuoteController:
             )
             minimum = shop.minimum_quantity(product.product_reference, variant_text)
             reasons = []
-            if minimum and 0 < quantity < minimum:
+            if minimum and 0 < quantity < minimum and of_order is None:
                 reasons.append(f"Gewünscht sind {quantity:g} Stk., im Onlineshop ist der Artikel erst ab {minimum:g} Stk. bestellbar.")
             shortage = shop.stock_shortage(product.product_reference, quantity, line.colour, variant_text)
             if shortage:
@@ -325,7 +382,7 @@ class QuoteController:
                 alerts.append(
                     ShopAlert(product_reference=product.product_reference, title=title, quantity=quantity, reason=" ".join(reasons))
                 )
-            quantities = [quantity]
+            quantities = [quantity if of_order is None else of_order]
             if minimum and quantity <= 0:
                 # No quantity in the request: the shop's smallest quantity and the next larger ones, each its own position, and the
                 # salesperson asks the customer (Tim, 14. and 15.12.2026); the quote itself says nothing about it.
@@ -340,7 +397,7 @@ class QuoteController:
                 price = self._price_line(product, minimum, finishing, line.finishing_sides, variant_text) or 0
                 least = shop.get_config().minimum_position_total
                 questions.append(_quantity_question(title, quantities, minimum, least if round(price * minimum, 2) < least else 0))
-            elif minimum and quantity < minimum:
+            elif minimum and quantity < minimum and of_order is None:
                 drop_minimum_questions = True
                 wanted = "Übernommen sind" if line.quantity_taken else "Kunde wünscht"
                 questions.append(
@@ -422,10 +479,12 @@ class QuoteController:
         return product.model_copy(update={"spec": {**product.spec, **added}}) if added else product
 
     def _price_line(
-        self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str, tier_quantity: float = 0
+        self, product: Product, quantity: float, finishing: str, finishing_sides: int, details: str, order: OrderQuantities = OWN_QUANTITY
     ) -> float | None:
         if self.onlineshop_controller is not None and self.onlineshop_controller.is_shop_article(product):
-            return self.onlineshop_controller.price(product.product_reference, quantity, finishing, finishing_sides, details, tier_quantity)
+            return self.onlineshop_controller.price(
+                product.product_reference, quantity, finishing, finishing_sides, details, order.tier, order.setup
+            )
         if self.price_list_controller is None or not self.price_list_controller.is_priced_from_list(product):
             return None
         return self.price_list_controller.price(product.product_reference, quantity, finishing, finishing_sides)
@@ -459,6 +518,15 @@ class QuoteController:
 
 # What the salesperson reads when the request names no quantity: the quantities quoted, and why they start above the shop's minimum:
 # least is the smallest total of a position when the minimum stays below it, 0 when the finishing needs more pieces.
+def _line_title(line: QuoteLine) -> str:
+    return line.description.strip().splitlines()[0] if line.description.strip() else line.product_reference or ""
+
+
+# The text that picks the variant of a shop article: its colour and its details.
+def _variant_text(line: QuoteLine) -> str:
+    return f"Artikelfarbe {line.colour}\n{line.details}" if line.colour else line.details
+
+
 def _quantity_question(title: str, quantities: list[float], minimum: float, least: float) -> str:
     texts = [f"{quantity:g}" for quantity in quantities]
     listed = " und ".join([", ".join(texts[:-1]), texts[-1]]) if len(texts) > 1 else texts[0]

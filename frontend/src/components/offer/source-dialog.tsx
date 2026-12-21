@@ -18,7 +18,8 @@ const formatPurchase = (price: number): string => PURCHASE_FORMAT.format(price);
 // list, or a new article read from a supplier's page with screenshots or from a supplier's offer (or, when adding, a free position).
 export const SourceTabKeys = { SHOP: "shop", CATALOGUE: "catalogue", NEW: "new" } as const;
 export type SourceTab = (typeof SourceTabKeys)[keyof typeof SourceTabKeys];
-const SOURCE_TABS: SourceTab[] = [SourceTabKeys.SHOP, SourceTabKeys.CATALOGUE, SourceTabKeys.NEW];
+// The price lists are no source for now (Tim, 21.12.2026); an older position may still come from one.
+const SOURCE_TABS: SourceTab[] = [SourceTabKeys.SHOP, SourceTabKeys.NEW];
 const NewModes = { URL: PositionSources.URL, OFFER: PositionSources.SUPPLIER_OFFER, FREE: "free" } as const;
 type NewMode = (typeof NewModes)[keyof typeof NewModes];
 type SearchSource = typeof PositionSources.SHOP | typeof PositionSources.CATALOGUE;

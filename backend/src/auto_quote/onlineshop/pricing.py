@@ -30,6 +30,7 @@ SHOP_LABEL = "Onlineshop"
 # Article numbers of the shop's own range (articles of several suppliers); other shop article numbers start with the supplier's number.
 SHOP_OWN_RANGE = "100"
 SETUP_LABEL = "Einrichtekosten"
+SETUP_REFERENCE_SUFFIX = "_setup"
 HANDLING_LABEL = "Handling"
 CHF = "CHF"
 LIVE_SOURCE = "Shop live"
@@ -77,6 +78,11 @@ class ShopPricing:
     notes: list[str] = field(default_factory=list)
     # Quantities the shop does not sell (minimum quantity of the article or of a print technique); shown as a warning (Tim, 02.12.2026).
     warnings: list[str] = field(default_factory=list)
+
+
+# The one-off setup of a finishing, not its handling.
+def is_setup(component: CalculationComponent) -> bool:
+    return component.flat and component.reference.endswith(SETUP_REFERENCE_SUFFIX)
 
 
 # «Lager 328 Stk. (Schwarz) laut Export vom 11.12.2026; Eingang 1'000 Stk. am 22.01.2027».
@@ -223,7 +229,7 @@ def price_configuration(
         components.append(
             CalculationComponent(
                 position=base + 1,
-                reference=f"{code}_setup",
+                reference=f"{code}{SETUP_REFERENCE_SUFFIX}",
                 label=f"{SETUP_LABEL} {finishing_name}",
                 group=ComponentGroup.ANCILLARY,
                 supplier=code.split("_")[0],

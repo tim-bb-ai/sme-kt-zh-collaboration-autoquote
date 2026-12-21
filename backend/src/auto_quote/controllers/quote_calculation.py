@@ -166,7 +166,7 @@ class QuoteCalculationController:
         settings = self._pkonfig_articles()
         closing = position is not None and position.closing
         # With the colours of an order together, the one-off costs stand in the rows as a share: their article follows the whole cost.
-        rows = self._erp_references(list(components), max(line.quantity, line.tier_quantity), settings) or _own_row(line, closing)
+        rows = self._erp_references(list(components), max(line.quantity, line.setup_quantity), settings) or _own_row(line, closing)
         if position is not None and position.source in IMPORT_QUOTA_SOURCES:
             rows = [_with_import_quota(row, settings, line.quantity) for row in rows]
         rows += self._automatic_rows(line, rows, settings, position)
@@ -491,7 +491,7 @@ class QuoteCalculationController:
             and self.onlineshop_controller is not None
             and (
                 shop_calculation := self.onlineshop_controller.calculate(
-                    reference, line.quantity, line.finishing, line.finishing_sides, variant_text, line.tier_quantity
+                    reference, line.quantity, line.finishing, line.finishing_sides, variant_text, line.tier_quantity, line.setup_quantity
                 )
             )
             is not None

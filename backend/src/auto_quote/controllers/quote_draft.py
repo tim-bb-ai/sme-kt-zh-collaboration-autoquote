@@ -64,11 +64,11 @@ from auto_quote.models.supplier_article import SupplierArticleData
 from auto_quote.onlineshop.models import ShopDeliveryTime
 from auto_quote.onlineshop.search import ShopArticleOptions, ShopSearchResult
 from auto_quote.price_lists.calculation import apply_component_edits
-from auto_quote.utils.finishing_text import finishing_lines, named_logo, with_finishing_lines
+from auto_quote.utils.finishing_text import finishing_key, finishing_lines, named_logo, with_finishing_lines
 from auto_quote.utils.ids import generate_id
 from auto_quote.utils.json_schema import build_strict_object
 from auto_quote.utils.offer_text import FINISHING_LABEL, TEXTILE_SIZE_LABEL, capitalised_line, offer_text
-from auto_quote.utils.order_tiers import OrderedColour, order_quantities
+from auto_quote.utils.order_tiers import OrderedColour, OrderQuantities, order_quantities
 from auto_quote.utils.quote_title import followed_title, same_kind
 
 
@@ -135,9 +135,9 @@ REVIEW_SALUTATION = "Anrede ohne Frau oder Herr: Bitte unter «Kunde» die Brief
 # Several articles in the title: «A & B», «A, B & C» (Tim, 10.12.2026, as in the ERP offers).
 TITLE_SEPARATOR = re.compile(r"\s+/\s+")
 # Changing one of these prices the position again.
-HINT_SETUP_ONCE = (
-    "Die Veredelung ist nicht bei allen Farben gleich beschrieben (z. B. andere Druckfarbe). Einrichtekosten und Handling sind nur "
-    "einmal gerechnet; bitte prüfen, ob sie mehrmals anfallen."
+HINT_SETUPS = (
+    "Die Veredelung ist nicht bei allen Farben gleich beschrieben (z. B. andere Druckfarbe). Die Einrichtekosten sind darum "
+    "{count}-mal gerechnet, das Handling einmal; bitte prüfen."
 )
 PRICE_FIELDS = {
     "product_reference",
@@ -668,10 +668,10 @@ class QuoteDraftController:
         if request.component_edits is not None:
             changes["component_edits"] = request.component_edits
         tried = position.model_copy(update=changes)
-        total = _order_quantities([tried if other.id == position.id else other for other in draft.positions])[
+        order = _order_quantities([tried if other.id == position.id else other for other in draft.positions])[
             _find_index(draft, position_id)
         ]
-        tried = tried.model_copy(update={"tier_quantity": total})
+        tried = tried.model_copy(update={"tier_quantity": order.tier, "setup_quantity": order.setup})
         configuration = await self._tried_configuration(position, tried, changes)
         shop = self.onlineshop_controller
         regenerated = configuration.suggested_details
@@ -1033,22 +1033,24 @@ class QuoteDraftController:
     async def _with_order_tiers(self, positions: list[DraftPosition]) -> list[DraftPosition]:
         changed = []
         orders: dict[tuple[str, float], list[DraftPosition]] = {}
-        for position, total in zip(positions, _order_quantities(positions), strict=True):
-            if total != position.tier_quantity:
+        for position, order in zip(positions, _order_quantities(positions), strict=True):
+            if (order.tier, order.setup) != (position.tier_quantity, position.setup_quantity):
                 position = await self._price(
-                    position.model_copy(update={"tier_quantity": total}), reference_changed=False, description_given=True
+                    position.model_copy(update={"tier_quantity": order.tier, "setup_quantity": order.setup}),
+                    reference_changed=False,
+                    description_given=True,
                 )
-            if total:
-                orders.setdefault((position.product_reference or "", total), []).append(position)
+            if order.tier:
+                orders.setdefault((position.product_reference or "", order.tier), []).append(position)
             changed.append(position)
-        hints = {order[0].id: self._tier_hint(order) for order in orders.values()}
+        hints = {members[0].id: self._tier_hint(members) for members in orders.values()}
         return [
             position.model_copy(update={"tier_hint": hint}) if (hint := hints.get(position.id, "")) != position.tier_hint else position
             for position in changed
         ]
 
     # What to check for the colours of an order: the purchase price when the supplier takes each colour by itself (worked out for the
-    # smallest quantity), and the setup when the print differs between the colours, as it is counted once.
+    # smallest quantity), and the setup when the print differs between the colours, as each print colour has its own.
     def _tier_hint(self, order: list[DraftPosition]) -> str:
         shop = self.onlineshop_controller
         if shop is None:
@@ -1064,8 +1066,9 @@ class QuoteDraftController:
                 smallest.tier_quantity,
             )
         ]
-        if smallest.finishing and len({" ".join(finishing_lines(position.details)).casefold() for position in order}) > 1:
-            hints.append(HINT_SETUP_ONCE)
+        setups = len({finishing_key(position.details) for position in order})
+        if smallest.finishing and setups > 1:
+            hints.append(HINT_SETUPS.format(count=setups))
         return " ".join(hint for hint in hints if hint)
 
     # The title follows the articles (see utils/quote_title.py): compared are the stored positions and the changed ones. A draft made new
@@ -1352,6 +1355,7 @@ class QuoteDraftController:
             closing=self._is_closing_reference(line.product_reference),
             colours_together=line.colours_together,
             tier_quantity=line.tier_quantity,
+            setup_quantity=line.setup_quantity,
         )
 
     # The calculation of a position as the P-Konfig shows it, with the rows changed or added there; None without a calculation.
@@ -1429,7 +1433,12 @@ class QuoteDraftController:
                 update={"formula_price": None, "type": QuoteLineType.EXTRA, "note": NOTE_UNKNOWN_ARTICLE, "source": PositionSource.MANUAL}
             )
         price = await self.quote_controller.price_article(
-            product, position.quantity, position.finishing, position.finishing_sides, position.variant_text, position.tier_quantity
+            product,
+            position.quantity,
+            position.finishing,
+            position.finishing_sides,
+            position.variant_text,
+            OrderQuantities(tier=position.tier_quantity, setup=position.setup_quantity),
         )
         source = self._source(product)
         changes: dict = {
@@ -1441,7 +1450,12 @@ class QuoteDraftController:
             "note": self._source_note(product, source) if price is not None else NOTE_NO_PRICE,
             "warning": "; ".join(
                 self.quote_controller.shop_warnings(
-                    product, position.quantity, position.finishing, position.finishing_sides, position.variant_text
+                    product,
+                    position.quantity,
+                    position.finishing,
+                    position.finishing_sides,
+                    position.variant_text,
+                    position.tier_quantity,
                 )
             ),
         }
@@ -1642,7 +1656,7 @@ def _ancillary_row(charge: AncillaryCharge, rows: list[CalculatedComponent], qua
 
 
 # The total whose price tier counts for each position (see order_quantities): shop articles ordered in several colours together.
-def _order_quantities(positions: list[DraftPosition]) -> list[float]:
+def _order_quantities(positions: list[DraftPosition]) -> list[OrderQuantities]:
     return order_quantities(
         [
             OrderedColour(
@@ -1654,6 +1668,7 @@ def _order_quantities(positions: list[DraftPosition]) -> list[float]:
                 else None,
                 colour=position.color,
                 quantity=position.quantity,
+                finishing=finishing_key(position.details),
             )
             for position in positions
         ]

@@ -12,7 +12,7 @@ from loguru import logger
 from auto_quote.errors import ConfigurationFileError
 from auto_quote.models.product import Product, ProductDatabase, ProductInput
 from auto_quote.models.quote import ShopAlternative
-from auto_quote.models.quote_calculation import CalculatedComponent
+from auto_quote.models.quote_calculation import CalculatedComponent, CalculationComponent
 from auto_quote.onlineshop.catalogue import build_shop_product, format_finishings, is_shop_product
 from auto_quote.onlineshop.live import LiveShopPrices
 from auto_quote.onlineshop.models import (
@@ -31,7 +31,9 @@ from auto_quote.onlineshop.pricing import (
     article_supplier,
     finishing_positions,
     handling_rule,
+    is_setup,
     price_configuration,
+    round_to_step,
     sales_exchange_rate,
     stock_text,
 )
@@ -46,7 +48,7 @@ from auto_quote.onlineshop.search import (
     supplier_number,
     variant_size,
 )
-from auto_quote.price_lists.calculation import calculate_components
+from auto_quote.price_lists.calculation import calculate_components, decimal, round_cent
 from auto_quote.price_lists.catalogue import is_price_list_product
 from auto_quote.utils.finishing_text import finishing_lines, finishing_text_lines, with_finishing_lines
 from auto_quote.utils.offer_text import finishing_parts
@@ -438,7 +440,8 @@ class OnlineshopController:
         return format_finishings(article, self.get_index()) if article is not None else ""
 
     # tier_quantity: the total of an article ordered in several colours. Each colour then costs what the shop asks for the total, the
-    # one-off costs spread over it (Tim, 21.12.2026).
+    # one-off costs spread over it. setup_quantity: the total of the colours finished alike, over which the setup is spread, as each
+    # print colour needs its own (Tim, 21.12.2026).
     def price(
         self,
         product_reference: str,
@@ -447,17 +450,27 @@ class OnlineshopController:
         finishing_sides: int,
         details: str = "",
         tier_quantity: float = 0,
+        setup_quantity: float = 0,
     ) -> float | None:
         pricing = self._price(product_reference, max(quantity, tier_quantity), finishing, finishing_sides, details)
-        return pricing.unit_price if pricing is not None else None
+        if pricing is None:
+            return None
+        if not 0 < setup_quantity < tier_quantity:
+            return pricing.unit_price
+        setup = sum(decimal(component.sales_price or 0) for component in pricing.components if is_setup(component))
+        exact = (decimal(pricing.total) - setup) / decimal(tier_quantity) + setup / decimal(setup_quantity)
+        return float(round_to_step(round_cent(exact), self.get_config()))
 
-    # False when the article's supplier is known to price each colour by its own quantity.
+    # False when the article or its supplier is known to count each colour by its own quantity.
     def counts_colours_together(self, product_reference: str) -> bool:
         return self._colours_counted(product_reference) is not False
 
     def _colours_counted(self, product_reference: str) -> bool | None:
         article = self.find_article(product_reference)
-        return self.get_config().colours_counted_together.get(article_supplier(article)) if article is not None else None
+        if article is None:
+            return None
+        rules = self.get_config().colours_counted_together
+        return rules.get(article.sku, rules.get(article_supplier(article)))
 
     # What to check with the supplier when the colours of an article are priced by their total: the purchase prices that would be higher
     # with each colour's own quantity. Empty where they stay the same or the supplier is known to add the colours up.
@@ -565,9 +578,15 @@ class OnlineshopController:
             changed.append(other or code)
         return FINISHING_SEPARATOR.join(changed)
 
-    def warnings(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str = "") -> list[str]:
+    # With the colours of an order together the minimum counts for their total, the stock for the quantity of the colour.
+    def warnings(
+        self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str = "", tier_quantity: float = 0
+    ) -> list[str]:
         pricing = self._price(product_reference, quantity, finishing, finishing_sides, details)
-        return pricing.warnings if pricing is not None else []
+        if pricing is None or tier_quantity <= quantity:
+            return pricing.warnings if pricing is not None else []
+        together = self._price(product_reference, tier_quantity, finishing, finishing_sides, details)
+        return [warning for warning in pricing.warnings if together is None or warning in together.warnings]
 
     # The delivery time the shop's configurator shows (Tim, 14.12.2026: the tool picks the Liefertext, the salesperson confirms):
     # the supplier's longest time reached by the quantity plus the transport, the shop's default when that is under 3 days,
@@ -600,18 +619,16 @@ class OnlineshopController:
         finishing_sides: int,
         details: str = "",
         tier_quantity: float = 0,
+        setup_quantity: float = 0,
     ) -> ShopLineCalculation | None:
         pricing = self._price(product_reference, max(quantity, tier_quantity), finishing, finishing_sides, details)
         if pricing is None:
             return None
         components = pricing.components
         if tier_quantity > quantity > 0:
-            # The position carries its share of the one-off costs of the whole order.
-            # Rounded up in the last digit, so the sum of the rows never falls below a price of exactly half a cent.
-            part = ceil(quantity / tier_quantity * 1e6) / 1e6
-            share = f"Anteil {quantity:g} von {tier_quantity:g} Stk."
+            # The position carries its share of the one-off costs of the whole order, of the setup that of the colours finished alike.
             components = [
-                component.model_copy(update={"quantity": component.quantity * part, "note": f"{share}; {component.note}".strip("; ")})
+                _with_share(component, quantity, setup_quantity or tier_quantity if is_setup(component) else tier_quantity)
                 if component.flat
                 else component
                 for component in components
@@ -653,6 +670,16 @@ class OnlineshopController:
         temporary = self.data_file.with_suffix(".tmp")
         temporary.write_text(index.model_dump_json(), encoding="utf-8")
         temporary.replace(self.data_file)
+
+
+# A one-off row with the share of this quantity in the order's quantity, rounded up in the last digit, so the sum of the rows never
+# falls below a price of exactly half a cent.
+def _with_share(component: CalculationComponent, quantity: float, order_quantity: float) -> CalculationComponent:
+    if order_quantity <= quantity:
+        return component
+    part = ceil(quantity / order_quantity * 1e6) / 1e6
+    note = f"Anteil {quantity:g} von {order_quantity:g} Stk.; {component.note}".strip("; ")
+    return component.model_copy(update={"quantity": component.quantity * part, "note": note})
 
 
 # The article numbers the model read, without a variant the mails name only in a shop link (see LINK_VARIANT).

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FunctionComponent, ReactNode } from "react";
-import { LoaderCircleIcon, RefreshCwIcon, ShoppingBagIcon, TruckIcon } from "lucide-react";
+import { LoaderCircleIcon, RefreshCwIcon, ShoppingBagIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -22,13 +22,12 @@ interface Props {
     onImported: () => Promise<void>;
 }
 
-// The two sources of the product catalogue: the online shop export and the supplier price lists. Each can be read again here.
+// The source of the product catalogue, the online shop export, can be read again here. Supplier price lists are no source for now
+// (Tim, 21.12.2026).
 export const CatalogueSourcesPanel: FunctionComponent<Props> = (props: Props) => {
     const { onImported } = props;
     const { t } = useTranslation();
     const [shop, setShop] = useState<SourceState>(IDLE);
-    const [priceLists, setPriceLists] = useState<SourceState>(IDLE);
-    const isBusy = shop.isRunning || priceLists.isRunning;
 
     const importShop = async () => {
         setShop({ ...IDLE, isRunning: true });
@@ -50,26 +49,6 @@ export const CatalogueSourcesPanel: FunctionComponent<Props> = (props: Props) =>
         }
     };
 
-    const importPriceLists = async () => {
-        setPriceLists({ ...IDLE, isRunning: true });
-        try {
-            const result = await catalogueImportService.importPriceLists();
-            setPriceLists({
-                ...IDLE,
-                summary: t("admin.sources.priceLists.result", {
-                    articles: result.article_count,
-                    created: result.created_products,
-                    updated: result.updated_products,
-                    withoutPrice: result.articles_without_purchase_price,
-                }),
-                warnings: result.warnings,
-            });
-            await onImported();
-        } catch (error) {
-            setPriceLists({ ...IDLE, error: t("admin.sources.error", { detail: getErrorDetail(error) }) });
-        }
-    };
-
     return (
         <section aria-labelledby="sources-title" className="flex flex-col gap-4">
             <h2 id="sources-title" className="text-xl font-bold">
@@ -83,18 +62,8 @@ export const CatalogueSourcesPanel: FunctionComponent<Props> = (props: Props) =>
                     text={t("admin.sources.shop.text")}
                     runningText={t("admin.sources.shop.running")}
                     state={shop}
-                    isDisabled={isBusy}
+                    isDisabled={shop.isRunning}
                     onRun={() => void importShop()}
-                />
-                <SourceCard
-                    icon={<TruckIcon />}
-                    tileClassName="bg-bb-gruen"
-                    title={t("admin.sources.priceLists.title")}
-                    text={t("admin.sources.priceLists.text")}
-                    runningText={t("admin.sources.priceLists.running")}
-                    state={priceLists}
-                    isDisabled={isBusy}
-                    onRun={() => void importPriceLists()}
                 />
             </div>
         </section>

@@ -63,7 +63,7 @@ export const app = {
         modules: {
             title: "Settings",
             articles: "Articles and prices",
-            articlesHint: "Catalogue, shop and price lists",
+            articlesHint: "Catalogue, shop and exchange rates",
             quoteRules: "Quote rules",
             quoteRulesHint: "Margin and rules for quotes",
             replyMail: "Reply mail",
@@ -141,7 +141,7 @@ export const app = {
         articles: {
             sectionLabel: "Admin",
             title: "Articles and prices",
-            description: "The catalogue the tool takes positions and prices from. It comes from the online shop export and the supplier price lists.",
+            description: "The catalogue the tool takes positions and prices from. It comes from the online shop export.",
         },
         sources: {
             title: "Data sources",
@@ -155,16 +155,10 @@ export const app = {
                 running: "Reading…",
                 result: "{{articles}} articles read: {{created}} new, {{updated}} updated, {{removed}} removed.",
             },
-            priceLists: {
-                title: "Supplier price lists",
-                text: "Reads all price lists in the supplier folder again.",
-                running: "Reading…",
-                result: "{{articles}} articles read: {{created}} new, {{updated}} updated, {{withoutPrice}} without purchase price.",
-            },
         },
         rates: {
             title: "Exchange rates",
-            text: "The CFO's rates in CHF per unit of the currency (the rate for EUR says how many francs 1 euro costs). The purchase rate applies to the purchase price in the online shop, the price lists and new supplier articles (column «Kurs» in the P-Konfig). The quote rate is the rate towards customers: the PDF converts a quote in that currency with it, and the online shop prices articles bought in that currency with it. Left empty, the purchase rate applies. A change applies to every calculation after saving; positions already calculated change only when they are calculated again.",
+            text: "The CFO's rates in CHF per unit of the currency (the rate for EUR says how many francs 1 euro costs). The purchase rate applies to the purchase price in the online shop and new supplier articles (column «Kurs» in the P-Konfig). The quote rate is the rate towards customers: the PDF converts a quote in that currency with it, and the online shop prices articles bought in that currency with it. Left empty, the purchase rate applies. A change applies to every calculation after saving; positions already calculated change only when they are calculated again.",
             loading: "Loading rates…",
             currency: "Currency",
             rate: "Purchase rate",

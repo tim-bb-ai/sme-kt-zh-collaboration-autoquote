@@ -267,6 +267,8 @@ class DraftPosition(BaseModel):
     # total, 0 when the position's own quantity counts; the first position of the order says what to check with the supplier.
     colours_together: bool = False
     tier_quantity: float = 0
+    # The total of the colours finished alike, which share one setup.
+    setup_quantity: float = 0
     tier_hint: str = ""
 
     @computed_field
@@ -301,6 +303,7 @@ class DraftPosition(BaseModel):
             colour=self.color,
             colours_together=self.colours_together,
             tier_quantity=self.tier_quantity,
+            setup_quantity=self.setup_quantity,
         )
 
 

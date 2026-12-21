@@ -7,6 +7,8 @@ from auto_quote.utils.offer_text import FINISHING_LABEL, finishing_parts, finish
 _COLOURS = re.compile(r"^(\d+)-farbig\s*(.*)$", re.IGNORECASE)
 _PLACE = re.compile(r"^(\d+-seitig\b.*|rundum\b.*|auf\s.+)$", re.IGNORECASE)
 _LOGO = re.compile(r"»-Logo\b")
+_WORD = re.compile(r"\w+")
+_FILLER = {"in", "der", "die", "mit"}
 
 
 def is_finishing_line(line: str) -> bool:
@@ -15,6 +17,19 @@ def is_finishing_line(line: str) -> bool:
 
 def finishing_lines(details: str) -> list[str]:
     return [line.strip() for line in details.splitlines() if is_finishing_line(line)]
+
+
+# What a finishing is, apart from where it goes («Tampondruck, auf Bügel, 1-farbig blau»: Tampondruck, 1-farbig blau): the words of its
+# parts in a fixed order. Two colours of an article with the same text here are finished alike and share the setup.
+def finishing_key(details: str) -> str:
+    lines = []
+    for line in finishing_lines(details):
+        parts = _parts(line)
+        kept = [
+            part for index, part in enumerate(parts) if index == 0 or not (_PLACE.match(part) or (index == 1 and is_adverb_place(part)))
+        ]
+        lines.append(" ".join(sorted(set(_WORD.findall(" ".join(kept).casefold())) - _FILLER)))
+    return " / ".join(sorted(lines))
 
 
 # The details with these finishing lines in the place of their own; the other lines stay as they are. New ones go to the end of the first

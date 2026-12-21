@@ -65,7 +65,7 @@ export const app: typeof englishApp = {
         modules: {
             title: "Einstellungen",
             articles: "Artikel und Preise",
-            articlesHint: "Katalog, Shop und Preislisten",
+            articlesHint: "Katalog, Shop und Kurse",
             quoteRules: "Offertregeln",
             quoteRulesHint: "Marge und Regeln für Offerten",
             replyMail: "Antwortmail",
@@ -144,7 +144,7 @@ export const app: typeof englishApp = {
         articles: {
             sectionLabel: "Admin",
             title: "Artikel und Preise",
-            description: "Der Katalog, aus dem das Tool Positionen und Preise nimmt. Er kommt aus dem Export des Onlineshops und aus den Preislisten der Lieferanten.",
+            description: "Der Katalog, aus dem das Tool Positionen und Preise nimmt. Er kommt aus dem Export des Onlineshops.",
         },
         sources: {
             title: "Datenquellen",
@@ -158,16 +158,10 @@ export const app: typeof englishApp = {
                 running: "Wird eingelesen…",
                 result: "{{articles}} Artikel gelesen: {{created}} neu, {{updated}} aktualisiert, {{removed}} entfernt.",
             },
-            priceLists: {
-                title: "Preislisten der Lieferanten",
-                text: "Liest alle Preislisten im Lieferantenordner neu ein, etwa wenn ein Lieferant eine neue Liste geschickt hat.",
-                running: "Wird eingelesen…",
-                result: "{{articles}} Artikel gelesen: {{created}} neu, {{updated}} aktualisiert, {{withoutPrice}} ohne Einkaufspreis.",
-            },
         },
         rates: {
             title: "Wechselkurse",
-            text: "Die Kurse vom CFO, in CHF pro Einheit der Währung (der Kurs bei EUR sagt, wie viele Franken 1 Euro kostet). Der Einkaufskurs gilt für den Einkaufspreis im Onlineshop, in den Preislisten und bei neu erfassten Lieferantenartikeln (Spalte «Kurs» im P-Konfig). Der Offertkurs ist der Kurs gegenüber Kund:innen: Mit ihm rechnet das PDF eine Offerte in dieser Währung um, und mit ihm rechnet der Onlineshop die Verkaufspreise von Artikeln, die in dieser Währung eingekauft werden. Leer gilt der Einkaufskurs. Eine Änderung gilt für jede Berechnung nach dem Speichern; schon berechnete Positionen ändern sich erst, wenn sie neu gerechnet werden.",
+            text: "Die Kurse vom CFO, in CHF pro Einheit der Währung (der Kurs bei EUR sagt, wie viele Franken 1 Euro kostet). Der Einkaufskurs gilt für den Einkaufspreis im Onlineshop und bei neu erfassten Lieferantenartikeln (Spalte «Kurs» im P-Konfig). Der Offertkurs ist der Kurs gegenüber Kund:innen: Mit ihm rechnet das PDF eine Offerte in dieser Währung um, und mit ihm rechnet der Onlineshop die Verkaufspreise von Artikeln, die in dieser Währung eingekauft werden. Leer gilt der Einkaufskurs. Eine Änderung gilt für jede Berechnung nach dem Speichern; schon berechnete Positionen ändern sich erst, wenn sie neu gerechnet werden.",
             loading: "Kurse werden geladen…",
             currency: "Währung",
             rate: "Einkaufskurs",
@@ -306,7 +300,7 @@ export const app: typeof englishApp = {
             deleteDialog: {
                 title: "Index löschen?",
                 description:
-                    "Alle eingelesenen Dateien und der ganze Katalog werden gelöscht, auch die Artikel aus Shop und Preislisten und die von Hand erfassten. Die Dateien im Ordner bleiben. Danach müssen Sie Shop und Preislisten neu einlesen.",
+                    "Alle eingelesenen Dateien und der ganze Katalog werden gelöscht, auch die Artikel aus dem Shop und die von Hand erfassten. Die Dateien im Ordner bleiben. Danach müssen Sie den Shop neu einlesen.",
                 confirm: "Löschen",
             },
             notices: {
@@ -332,7 +326,7 @@ export const app: typeof englishApp = {
             matches_other: "{{total}} Treffer",
             hint: "Zeile auswählen, um sie zu bearbeiten",
             add: "Artikel hinzufügen",
-            empty: "Noch keine Artikel. Lesen Sie den Onlineshop oder die Preislisten ein.",
+            empty: "Noch keine Artikel. Lesen Sie den Onlineshop ein.",
             columns: {
                 product: "Artikel",
                 unit: "Einheit",

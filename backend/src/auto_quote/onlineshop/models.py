@@ -217,9 +217,9 @@ class ShopConfig(BaseModel):
     # The smallest total in CHF a position is quoted with when the request names no quantity (see OnlineshopController.quote_quantities).
     # The company's value lives only in the local konfiguration.json.
     minimum_position_total: float = 0
-    # Whether a supplier adds up the colours of an article for its price tiers, by supplier number: true when it does, false when each
-    # colour has the tier of its own quantity. Suppliers not listed count as adding up, with a point to check where the purchase price
-    # differs (Tim, 21.12.2026). Only in the local konfiguration.json.
+    # Whether the colours of an article add up for its price tiers, by supplier number or article number (the article's own entry wins):
+    # false when each colour has the tier of its own quantity. Those not listed count as adding up, with a point to check where the
+    # purchase price differs (Tim, 21.12.2026). Only in the local konfiguration.json.
     colours_counted_together: dict[str, bool] = {}
     note: str = ""
 
