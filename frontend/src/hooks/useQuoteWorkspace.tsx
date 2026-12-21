@@ -10,7 +10,7 @@ import type {
     InstructionResult,
     QuoteDraft,
     QuoteDraftUpdate,
-    SampleShipping,
+    SampleOrderInput,
 } from "@/services/quote-draft";
 import { downloadFile } from "@/lib/download";
 
@@ -62,7 +62,7 @@ export interface QuoteWorkspace {
     downloadLayoutProject: () => Promise<void>;
     // Opens the sample order as a new mail to the sample store, filled with the quote's articles or empty; with too many samples for a
     // mailto link, it comes as an Outlook draft (.eml).
-    openSampleOrder: (filled: boolean, shipping: SampleShipping, quantities: string[]) => Promise<void>;
+    openSampleOrder: (order: SampleOrderInput) => Promise<void>;
     // Hands the quote over to enventa; true when the package was written.
     handOver: (confirm: HandoverConfirmation) => Promise<boolean>;
     // Loads the draft and its calculation again, e.g. after a page of a local extension changed a position.
@@ -285,17 +285,17 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
     }, [extraction, runTask]);
 
     const openSampleOrder = useCallback(
-        async (filled: boolean, shipping: SampleShipping, quantities: string[]) => {
+        async (order: SampleOrderInput) => {
             if (extraction === null) {
                 return;
             }
             await runTask(WorkspaceTasks.PREPARING_MAIL, async () => {
-                const link = await quoteDraftService.getSampleOrderLink(extraction.id, filled, shipping, quantities);
+                const link = await quoteDraftService.createSampleOrderLink(extraction.id, order);
                 if (link.url !== "") {
                     window.location.href = link.url;
                     return;
                 }
-                const file = await quoteDraftService.getSampleOrderEml(extraction.id, filled, shipping, quantities);
+                const file = await quoteDraftService.createSampleOrderEml(extraction.id, order);
                 downloadFile(file.blob, file.fileName);
             });
         },

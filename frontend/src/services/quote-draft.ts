@@ -40,6 +40,13 @@ export interface SampleRow {
 export const SampleShippings = ["collector", "immediate", "express"] as const;
 export type SampleShipping = (typeof SampleShippings)[number];
 
+// The order as it stands in the dialog, every field of the samples may be changed there (Tim, 21.12.2026).
+export interface SampleOrderInput {
+    filled: boolean;
+    shipping: SampleShipping;
+    rows: SampleRow[];
+}
+
 export interface SampleRequest {
     requested: boolean;
     reason: string;
@@ -564,17 +571,13 @@ class QuoteDraftService extends ApiClient {
     }
 
     // The sample order to the sample store as an Outlook draft: filled with the quote's articles, or the empty template.
-    getSampleOrderEml(extractionId: string, filled: boolean, shipping: SampleShipping, quantities: string[]): Promise<DownloadedFile> {
-        const params = new URLSearchParams({ filled: String(filled), shipping });
-        quantities.forEach((quantity) => params.append("quantities", quantity));
-        return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/sample-order.eml?${params.toString()}`);
+    createSampleOrderEml(extractionId: string, order: SampleOrderInput): Promise<DownloadedFile> {
+        return this.postForFile(`${EXTRACTIONS_PATH}/${extractionId}/sample-order.eml`, order);
     }
 
     // The same order as a mailto link that opens a new mail; "" when there are too many samples for a link.
-    getSampleOrderLink(extractionId: string, filled: boolean, shipping: SampleShipping, quantities: string[]): Promise<{ url: string }> {
-        const params = new URLSearchParams({ filled: String(filled), shipping });
-        quantities.forEach((quantity) => params.append("quantities", quantity));
-        return this.get<{ url: string }>(`${EXTRACTIONS_PATH}/${extractionId}/sample-order-link?${params.toString()}`);
+    createSampleOrderLink(extractionId: string, order: SampleOrderInput): Promise<{ url: string }> {
+        return this.post<{ url: string }>(`${EXTRACTIONS_PATH}/${extractionId}/sample-order-link`, order);
     }
 
     getQuotePdf(extractionId: string): Promise<DownloadedFile> {

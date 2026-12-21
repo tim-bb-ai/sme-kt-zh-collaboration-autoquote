@@ -247,7 +247,8 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                     }}
                     onPickSupplierArticle={(source, article) => {
                         setIsAdding(false);
-                        void workspace.addPosition({ source, supplier_article: article, quantity: article.min_quantity ?? quantityHint });
+                        // Without a quantity, the tool takes the one the customer asked for.
+                        void workspace.addPosition({ source, supplier_article: article });
                     }}
                     onPickFree={() => {
                         setIsAdding(false);

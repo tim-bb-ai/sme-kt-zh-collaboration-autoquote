@@ -58,7 +58,9 @@ from auto_quote.models.quote_draft import (
     ReviewItem,
     ReviewKind,
     SupplierNote,
+    article_names,
 )
+from auto_quote.models.supplier_article import SupplierArticleData
 from auto_quote.onlineshop.models import ShopDeliveryTime
 from auto_quote.onlineshop.search import ShopArticleOptions, ShopSearchResult
 from auto_quote.price_lists.calculation import apply_component_edits
@@ -66,6 +68,7 @@ from auto_quote.utils.finishing_text import finishing_lines, named_logo, with_fi
 from auto_quote.utils.ids import generate_id
 from auto_quote.utils.json_schema import build_strict_object
 from auto_quote.utils.offer_text import FINISHING_LABEL, TEXTILE_SIZE_LABEL, capitalised_line, offer_text
+from auto_quote.utils.quote_title import followed_title, same_kind
 
 
 # The shop counts its delivery days on the calendar (it skips holidays, not weekends), so a week has 7 of them.
@@ -97,6 +100,9 @@ NOTE_INCLUDED = "Nebenkosten im Artikelpreis enthalten"
 COMPANY_FIELD_KEYS = ("firma", "company")
 CONTACT_FIELD_KEYS = ("kontakt", "contact")
 TITLE_FIELD_KEYS = ("anrede",)
+QUANTITY_FIELD_KEYS = ("menge", "quantity")
+# A supplier article when neither the request nor the supplier names a quantity.
+DEFAULT_QUANTITY = 100
 STREET_FIELD_KEYS = ("strasse", "street")
 POSTAL_CITY_FIELD_KEYS = ("plz_ort", "postal_city")
 EMAIL_FIELD_KEYS = ("email",)
@@ -418,6 +424,8 @@ class QuoteDraftController:
             positions = [position.model_copy(update={"closing": self._is_closing(position)}) for position in extraction.draft.positions]
             return self._with_header_defaults(extraction.draft.model_copy(update={"positions": positions}))
         draft = await self._make_draft(extraction)
+        # The reply mail was written for the quote of the model.
+        draft = draft.model_copy(update={"reply_articles": article_names(draft)})
         if extraction.draft is not None:
             kept = extraction.draft.customer
             customer = draft.customer.model_copy(
@@ -433,6 +441,10 @@ class QuoteDraftController:
                     "erp_handovers": extraction.draft.erp_handovers,
                     # So do the header fields the salesperson set.
                     "header": extraction.draft.header,
+                    # A reply written again for changed articles stays compared with those.
+                    "reply_articles": extraction.draft.reply_articles
+                    if extraction.draft.reply_articles is not None
+                    else draft.reply_articles,
                 }
             )
         return await self._save(extraction_id, self._with_known_customer(self._with_creator(draft, extraction.created_by)))
@@ -476,6 +488,10 @@ class QuoteDraftController:
             values["description"] = article.description()
         if article is not None:
             values["details"] = _with_finishing_text(position_input.details, article.finishing_text, replace=False)
+        # The product of the request that was not found and that this position is: it is done, and its quantity counts.
+        item = self._answered_item(draft, position_input)
+        if position_input.quantity is None:
+            values["quantity"] = await self._supplier_quantity(extraction_id, draft, article, item) if article is not None else 1
         position = DraftPosition(id=generate_id(), source=position_input.source, type=QuoteLineType.EXTRA, **values)
         if position.finishing and not finishing_lines(position.details):
             without = position.model_copy(update={"finishing": "", "finishing_sides": 0})
@@ -486,12 +502,52 @@ class QuoteDraftController:
         index = position_input.index if position_input.index is not None else self._closing_index(positions)
         positions.insert(min(index, len(positions)), position)
         changes: dict = {"positions": positions}
-        if position_input.review_item_id is not None:
-            changes["review_items"] = _resolve(draft, position_input.review_item_id, True)
+        item = item or self._item_named(draft, _first_line(position.description), position.source)
+        if item is not None:
+            changes["review_items"] = _resolve(draft, item.id, True)
         # A draft that started without a quote (details were missing) gets its number with its first position.
         if not draft.number and self.number_provider is not None:
             changes["number"] = self.number_provider()
         return await self._save(extraction_id, draft.model_copy(update=changes))
+
+    # The open point «Kein Shopartikel gefunden» a new position answers: the one it was added from, the one that names the same kind of
+    # article, or the only one there is when a supplier article is entered («Tech Gadget» in the request).
+    def _answered_item(self, draft: QuoteDraft, position_input: DraftPositionInput) -> ReviewItem | None:
+        if position_input.review_item_id is not None:
+            _resolve(draft, position_input.review_item_id, True)
+            return next(item for item in draft.review_items if item.id == position_input.review_item_id)
+        article = position_input.supplier_article
+        if article is None:
+            return None
+        named = self._item_named(draft, article.name, position_input.source)
+        missing = _open_missing(draft)
+        return named or (missing[0] if len(missing) == 1 else None)
+
+    def _item_named(self, draft: QuoteDraft, name: str, source: PositionSource) -> ReviewItem | None:
+        if source == PositionSource.MANUAL or not name:
+            return None
+        kinds = self._article_kinds()
+        return next((item for item in _open_missing(draft) if same_kind(_missing_name(item), name, kinds)), None)
+
+    # The quantity of a supplier article nobody typed one for (Tim, 21.12.2026): what the customer asked for, at least the smallest
+    # quantity the supplier shows a price for; without a request for it the one quantity on the supplier's page, else the quantity of the
+    # quote's first article.
+    async def _supplier_quantity(
+        self, extraction_id: str, draft: QuoteDraft, article: SupplierArticleData, item: ReviewItem | None
+    ) -> float:
+        tiers = [tier.from_quantity for tier in article.price_tiers if tier.from_quantity > 1]
+        lowest = max(article.min_quantity or 0, min(tiers) if len(tiers) == len(article.price_tiers) and tiers else 0)
+        if item is not None and item.quantity > 0:
+            return max(item.quantity, lowest)
+        if len(article.price_tiers) == 1 and lowest:
+            return lowest
+        first = next((position.quantity for position in draft.positions if not position.closing and not position.ancillary_for), 0)
+        if not first:
+            extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+            values = {field.key: str(field.value).strip() for field in extraction.fields if field.value not in (None, "")}
+            asked = _first(values, QUANTITY_FIELD_KEYS)
+            first = float(asked) if re.fullmatch(r"\d+(?:\.\d+)?", asked) else 0
+        return max(first or DEFAULT_QUANTITY, lowest)
 
     async def update_position(self, extraction_id: str, position_id: str, position_update: DraftPositionUpdate) -> QuoteDraft:
         draft = await self.get_draft(extraction_id)
@@ -936,11 +992,34 @@ class QuoteDraftController:
     # After a change of the positions the one-off costs are brought in line (see _ancillary_lines).
     async def _save(self, extraction_id: str, draft: QuoteDraft, positions_changed: bool = True) -> QuoteDraft:
         if positions_changed:
-            draft = draft.model_copy(update={"positions": await self._ancillary_lines(list(draft.positions))})
+            draft = draft.model_copy(
+                update={
+                    "positions": await self._ancillary_lines(list(draft.positions)),
+                    "title": await self._title_for(extraction_id, draft),
+                }
+            )
         draft = draft.model_copy(update={"positions": await self._postage_line(draft)})
         extraction = await self.extraction_database.save_draft(extraction_id, draft)
         assert extraction.draft is not None
         return self._with_header_defaults(extraction.draft)
+
+    # The title follows the articles (see utils/quote_title.py): compared are the stored positions and the changed ones. A draft made new
+    # from the model's quote keeps the title that came with it.
+    async def _title_for(self, extraction_id: str, draft: QuoteDraft) -> str:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        if extraction.draft is None or extraction.draft.outdated:
+            return draft.title
+        quote = extraction.adjustments[-1].quote if extraction.adjustments else extraction.quote
+        written_by_model = quote is not None and draft.title == _joined_title(quote.title)
+        before, after = _titled_articles(extraction.draft.positions), _titled_articles(draft.positions)
+        return followed_title(draft.title, before, after, always=written_by_model, kinds=self._article_kinds())
+
+    # The words the shop uses alone as the name of an article («Kugelschreiber», «Rucksack»), i.e. the kinds of articles.
+    def _article_kinds(self) -> set[str]:
+        if self.onlineshop_controller is None:
+            return set()
+        names = [article.name.strip().lower() for article in self.onlineshop_controller.get_index().articles.values()]
+        return {name for name in names if name.isalpha()}
 
     # The one-off costs on the quote (Tim, 04.12.2026): a position of their own follows its article live; costs in the article price
     # (online shop articles have them in the export) show as one line «included» at CHF 0, also for several articles. The tool sets,
@@ -1429,6 +1508,25 @@ def _without_colour(description: str, colours: str | None) -> str:
 # The print colours of the finishing line («2-farbig Rot/Schwarz») are no article colour.
 def _without_finishing(details: str) -> str:
     return "\n".join(line for line in details.splitlines() if not line.strip().startswith(f"{FINISHING_LABEL}:"))
+
+
+def _titled_articles(positions: list[DraftPosition]) -> list[str]:
+    names = [
+        _first_line(position.description)
+        for position in positions
+        if position.source != PositionSource.MANUAL and not position.closing and not position.ancillary_for
+    ]
+    return [name for name in names if name]
+
+
+def _open_missing(draft: QuoteDraft) -> list[ReviewItem]:
+    return [item for item in draft.review_items if item.kind == ReviewKind.MISSING_PRODUCT and not item.resolved]
+
+
+# The product as the request names it, out of the text of the point.
+def _missing_name(item: ReviewItem) -> str:
+    before, _, after = REVIEW_MISSING_PRODUCT.partition("{description}")
+    return item.text.removeprefix(before).removesuffix(after)
 
 
 def _joined_title(title: str) -> str:

@@ -67,7 +67,7 @@ def fill_sample_order(template: bytes, rows: list[SampleRow], subject: str = "")
                 part.set_content(_fill_html(part.get_content(), rows), subtype="html", charset="utf-8", cte="quoted-printable")
             elif part.get_content_type() == "text/plain":
                 part.set_content(_fill_plain(part.get_content(), rows), charset="utf-8", cte="quoted-printable")
-    return message.as_bytes()
+    return message.as_bytes(policy=policy.SMTP)
 
 
 # The first table whose last row is empty in every cell: that row is copied once per sample, each empty cell filled in turn.

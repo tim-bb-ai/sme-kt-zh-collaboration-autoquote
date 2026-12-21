@@ -36,12 +36,13 @@ from auto_quote.models.extraction import (
     ReplyLanguage,
     SimilarDocument,
     get_current_draft,
+    get_latest_follow_up,
     get_latest_quote,
 )
 from auto_quote.models.extraction_configuration import ExtractionConfiguration, ExtractionConfigurationDatabase
 from auto_quote.models.follow_up_configuration import FollowUpConfigurationDatabase
 from auto_quote.models.quote import Quote, QuoteCurrency
-from auto_quote.models.quote_draft import ReviewItem, ReviewKind
+from auto_quote.models.quote_draft import ReviewItem, ReviewKind, article_names
 from auto_quote.utils.extraction_prompt import (
     EXTRACTION_SYSTEM_PROMPT,
     build_extraction_json_schema,
@@ -151,6 +152,8 @@ class ExtractionController:
         extracted_fields = await self._extract_fields(extraction_configuration=extraction_configuration, message=message)
         extracted_fields = self._with_known_customer(extracted_fields, message)
         latest_quote = get_latest_quote(extraction)
+        current_draft = get_current_draft(extraction)
+        articles = article_names(current_draft) if current_draft is not None else []
         similar_documents = extraction.similar_documents
         new_quote = None
         if latest_quote is None:
@@ -168,21 +171,25 @@ class ExtractionController:
             missing_fields=missing_fields,
             reply_language=extraction.reply_language,
             quote=latest_quote or new_quote,
+            articles=articles,
         )
-        changes: dict = {"message": message, "fields": extracted_fields, "similar_documents": similar_documents}
-        if extraction.adjustments:
-            last_adjustment = extraction.adjustments[-1].model_copy(update={"follow_up": follow_up})
-            changes["adjustments"] = [*extraction.adjustments[:-1], last_adjustment]
-        else:
-            changes["follow_up"] = follow_up
+        changes: dict = {
+            "message": message,
+            "fields": extracted_fields,
+            "similar_documents": similar_documents,
+            **_with_follow_up(extraction, follow_up),
+        }
         if new_quote is None and extraction.draft is not None and latest_quote is not None:
             notice = ReviewItem(id=generate_id(), kind=ReviewKind.NEW_MAIL, text="Neue Mail des Kunden nach der Offerte: Positionen prüfen")
-            changes["draft"] = extraction.draft.model_copy(update={"review_items": [*extraction.draft.review_items, notice]})
+            draft_changes: dict = {"review_items": [*extraction.draft.review_items, notice]}
+            if current_draft is not None:
+                draft_changes["reply_articles"] = articles
+            changes["draft"] = extraction.draft.model_copy(update=draft_changes)
         if new_quote is not None:
             changes["quote"] = new_quote
             # A draft made while details were missing has no positions yet; it is made again from the new quote.
             if extraction.draft is not None:
-                changes["draft"] = extraction.draft.model_copy(update={"outdated": True})
+                changes["draft"] = extraction.draft.model_copy(update={"outdated": True, "reply_articles": None})
         return await self.extraction_database.save_extraction(extraction.model_copy(update=changes))
 
     # The similar documents are reused, and the email is written again so it matches the adjusted quote. A draft edited in the
@@ -209,7 +216,36 @@ class ExtractionController:
         )
         if adjusted.draft is None:
             return adjusted
-        return await self.extraction_database.save_draft(extraction_id, adjusted.draft.model_copy(update={"outdated": True}))
+        # The reply was just written for the adjusted quote.
+        outdated = adjusted.draft.model_copy(update={"outdated": True, "reply_articles": None})
+        return await self.extraction_database.save_draft(extraction_id, outdated)
+
+    # The reply mail for the quote as it is now. It is written while the request is read; when the salesperson added or removed articles
+    # since then, it is written again, so it does not say an article is missing that is on the quote (Tim, 21.12.2026).
+    async def current_follow_up(self, extraction_id: str) -> FollowUp:
+        extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
+        follow_up = get_latest_follow_up(extraction)
+        draft = get_current_draft(extraction)
+        if draft is None or draft.reply_articles is None or follow_up.type != FollowUpType.QUOTE:
+            return follow_up
+        articles = article_names(draft)
+        if not articles or set(articles) == set(draft.reply_articles):
+            return follow_up
+        follow_up = await self._write_follow_up(
+            message=extraction.message,
+            extracted_fields=extraction.fields,
+            missing_fields=[],
+            reply_language=extraction.reply_language,
+            quote=draft.to_quote(),
+            articles=articles,
+        )
+        # Read again: the salesperson may have changed the draft while the model was writing.
+        latest = await self.extraction_database.get_extraction_by_id(extraction_id)
+        changes = _with_follow_up(latest, follow_up)
+        if latest.draft is not None:
+            changes["draft"] = latest.draft.model_copy(update={"reply_articles": articles})
+        await self.extraction_database.save_extraction(latest.model_copy(update=changes))
+        return follow_up
 
     async def render_quote_pdf(self, extraction_id: str) -> bytes:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -276,6 +312,7 @@ class ExtractionController:
         missing_fields: list[ExtractedField],
         reply_language: ReplyLanguage,
         quote: Quote | None,
+        articles: list[str] | None = None,
     ) -> FollowUp:
         follow_up_configuration = await self.follow_up_configuration_database.get_follow_up_configuration()
         follow_up_prompt = build_follow_up_prompt(
@@ -285,6 +322,7 @@ class ExtractionController:
             missing_fields=missing_fields,
             reply_language=reply_language,
             quote=quote,
+            articles=articles,
         )
         email = await self.llm.generate_text(
             messages=[
@@ -324,6 +362,14 @@ class ExtractionController:
             raise LLMResponseError(
                 f"The model returned an extraction that does not match configuration {extraction_configuration.id}"
             ) from e
+
+
+# The change that stores the reply mail where the latest one is kept: with the last adjustment, else with the run.
+def _with_follow_up(extraction: Extraction, follow_up: FollowUp) -> dict:
+    if not extraction.adjustments:
+        return {"follow_up": follow_up}
+    last_adjustment = extraction.adjustments[-1].model_copy(update={"follow_up": follow_up})
+    return {"adjustments": [*extraction.adjustments[:-1], last_adjustment]}
 
 
 # The quote's prices in another currency: unit price = CHF price / rate (CHF per unit of the currency), to the cent; the line total is

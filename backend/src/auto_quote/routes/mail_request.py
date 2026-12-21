@@ -1,9 +1,15 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 
 from auto_quote.auth.auth_provider import AuthProvider, User
-from auto_quote.controllers.mail_request import EML_MEDIA_TYPE, MailRequestController, SampleOrderLink, SampleRequest, SampleShipping
+from auto_quote.controllers.mail_request import (
+    EML_MEDIA_TYPE,
+    MailRequestController,
+    SampleOrderInput,
+    SampleOrderLink,
+    SampleRequest,
+)
 from auto_quote.controllers.user_profile import UserProfileController
 from auto_quote.models.extraction import Extraction, ReplyLanguage, SalesAnswersInput
 from auto_quote.models.received_mail import AttachmentUpdate
@@ -77,27 +83,15 @@ def create_mail_request_router(
         return await mail_request_controller.sample_request(extraction_id)
 
     # The sample order to the sample store as an Outlook draft: filled with the quote's articles, or the empty template.
-    @router.get(ApiPaths.EXTRACTION_SAMPLE_ORDER_EML)
-    async def get_sample_order_eml(
-        extraction_id: str,
-        user: CurrentUser,
-        filled: bool = True,
-        shipping: SampleShipping = SampleShipping.IMMEDIATE,
-        quantities: Annotated[list[str] | None, Query()] = None,
-    ) -> Response:
-        file_name, data = await mail_request_controller.build_sample_order_eml(extraction_id, filled, shipping, quantities)
+    @router.post(ApiPaths.EXTRACTION_SAMPLE_ORDER_EML)
+    async def create_sample_order_eml(extraction_id: str, order: SampleOrderInput, user: CurrentUser) -> Response:
+        file_name, data = await mail_request_controller.build_sample_order_eml(extraction_id, order)
         return Response(content=data, media_type=EML_MEDIA_TYPE, headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
 
     # The same order as a mailto link: it opens as a new mail in the salesperson's mail program (Tim, 15.12.2026).
-    @router.get(ApiPaths.EXTRACTION_SAMPLE_ORDER_LINK)
-    async def get_sample_order_link(
-        extraction_id: str,
-        user: CurrentUser,
-        filled: bool = True,
-        shipping: SampleShipping = SampleShipping.IMMEDIATE,
-        quantities: Annotated[list[str] | None, Query()] = None,
-    ) -> SampleOrderLink:
-        return await mail_request_controller.build_sample_order_mailto(extraction_id, filled, shipping, quantities)
+    @router.post(ApiPaths.EXTRACTION_SAMPLE_ORDER_LINK)
+    async def create_sample_order_link(extraction_id: str, order: SampleOrderInput, user: CurrentUser) -> SampleOrderLink:
+        return await mail_request_controller.build_sample_order_mailto(extraction_id, order)
 
     return router
 

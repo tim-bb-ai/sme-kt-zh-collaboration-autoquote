@@ -3,6 +3,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from email.message import EmailMessage
+from email.policy import SMTP
 from email.utils import formataddr
 
 from auto_quote.mail.reader import IncomingMail, html_to_text
@@ -11,13 +12,22 @@ from auto_quote.models.quote import QuoteLanguage
 
 
 # The reply to the customer as Outlook writes one (Tim, 15.12.2026): the text, the signature, then the customer's mail under its header
-# block (Von, Gesendet, An, Betreff), with the pictures inside that mail. Opened, it only needs to be sent.
-TEXT_STYLE = 'font-size:10.0pt;font-family:"Arial",sans-serif'
+# block (Von, Gesendet, An, Betreff). Opened, it only needs to be sent. The font is the one of bb's own mails (Tim, 21.12.2026).
+TEXT_STYLE = 'font-size:9.5pt;font-family:"Verdana",sans-serif'
 HEADER_BLOCK_STYLE = "border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0cm 0cm 0cm"
 SIGNATURE_CID_PREFIX = "signatur-"
 _STYLE = re.compile(r"<style\b.*?</style>", re.IGNORECASE | re.DOTALL)
 _SCRIPT = re.compile(r"<script\b.*?</script>", re.IGNORECASE | re.DOTALL)
 _BODY = re.compile(r"<body\b[^>]*>(.*?)(?:</body>|\Z)", re.IGNORECASE | re.DOTALL)
+# Pictures of the customer's mail (their logo, their signature) stay out: only the quote is attached (Tim, 21.12.2026).
+_PICTURES = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+# Word writes a picture twice: in its own drawing format, inside a conditional comment, and as a normal picture for everyone else.
+# Outlook lists the first one as an attachment, so only the normal picture stays (Tim, 21.12.2026).
+_WORD_DRAWINGS = re.compile(
+    r"<!--\[if[^\]]*\]>(?!<!-->).*?<!\[endif\]-->|<v:shape\b.*?</v:shape>|<!\[if[^>]*>|<!\[endif\]>|(?<=\s)v:shapes=(?:\"[^\"]*\"|'[^']*')",
+    re.IGNORECASE | re.DOTALL,
+)
+_PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 _DOCUMENT_TAGS = re.compile(r"<!doctype[^>]*>|</?(?:html|body|meta|base|link|title)\b[^>]*>|<head\b.*?</head>", re.IGNORECASE | re.DOTALL)
 
 
@@ -102,7 +112,7 @@ _WORDS = {
 
 
 # original is the customer's mail the reply answers; None (e.g. a request typed in) leaves the quotation out. The customer's own
-# attachments stay out, as in any reply; only the pictures shown inside the mail come along.
+# attachments and pictures stay out.
 def build_reply_eml(
     to_name: str,
     to_email: str,
@@ -136,12 +146,8 @@ def build_reply_eml(
         text += "\n\n" + "\n".join(f"{label}: {value}" for label, value in header) + "\n\n" + original.body
         original_styles, original_html = _document_parts(original.html_body)
         styles += original_styles
+        original_html = _PICTURES.sub("", _WORD_DRAWINGS.sub("", original_html))
         content += _empty_line() + _header_block(header) + _empty_line() + (original_html or _paragraphs(original.body))
-        images += [
-            InlineImage(item.content_id, item.content_type, item.data)
-            for item in original.attachments
-            if item.content_id and f"cid:{item.content_id}" in original_html
-        ]
 
     message.set_content(text + "\n", charset="utf-8")
     message.add_alternative(
@@ -164,12 +170,14 @@ def build_reply_eml(
     for attachment in attachments:
         maintype, _, subtype = attachment.content_type.partition("/")
         message.add_attachment(attachment.data, maintype=maintype, subtype=subtype or "octet-stream", filename=attachment.file_name)
-    return message.as_bytes()
+    # Lines end with CR LF, as the mail standard asks: with LF alone, Outlook drops a letter at each wrapped line and loses the pictures.
+    return message.as_bytes(policy=SMTP)
 
 
 # The signature out of a mail saved from the person's own Outlook: a new, empty mail that holds nothing but the signature.
 def signature_from_mail(mail: IncomingMail) -> Signature:
     styles, content = _document_parts(mail.html_body)
+    content = _WORD_DRAWINGS.sub("", content)
     images = []
     for item in mail.attachments:
         if item.content_id and f"cid:{item.content_id}" in content:
@@ -177,6 +185,16 @@ def signature_from_mail(mail: IncomingMail) -> Signature:
             content = content.replace(f"cid:{item.content_id}", f"cid:{SIGNATURE_CID_PREFIX}{item.content_id}")
             images.append(InlineImage(f"{SIGNATURE_CID_PREFIX}{item.content_id}", item.content_type, item.data))
     return Signature(html=content or _paragraphs(mail.body), text=mail.body or html_to_text(content), styles=styles, images=images)
+
+
+# The company's signature with the salesperson's own details: a mail with the signature in which {{name}}, {{function}}, {{phone}},
+# {{phone_link}} and {{email}} stand where these go.
+def signature_from_template(mail: IncomingMail, details: dict[str, str]) -> Signature:
+    signature = signature_from_mail(mail)
+    details = {**details, "phone_link": re.sub(r"[^\d+]", "", details.get("phone", ""))}
+    signature.html = _PLACEHOLDER.sub(lambda match: html.escape(details.get(match.group(1), "")), signature.html)
+    signature.text = _PLACEHOLDER.sub(lambda match: details.get(match.group(1), ""), signature.text)
+    return signature
 
 
 def signature_from_lines(lines: list[str]) -> Signature:

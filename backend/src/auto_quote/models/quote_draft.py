@@ -324,6 +324,9 @@ class QuoteDraft(BaseModel):
     review_items: list[ReviewItem] = []
     # Where the quote differs from the request, for the reply mail (Quote.customer_notes).
     customer_notes: list[str] = []
+    # The articles the quote had when the reply mail was written (see article_names); with other articles, the reply is written again
+    # when it is opened. None in drafts stored before: their reply stays as it is.
+    reply_articles: list[str] | None = None
     # Shop articles the customer cannot get as asked, with two alternatives (Quote.shop_alerts); shown once as a pop-up.
     shop_alerts: list[ShopAlert] = []
     # Handovers to the ERP (enventa), oldest first; each is a folder the RPA robot reads (see ErpHandoverController).
@@ -429,7 +432,8 @@ class DraftPositionInput(BaseModel):
     product_reference: str | None = None
     description: str = ""
     details: str = ""
-    quantity: float = Field(default=1, gt=0)
+    # None: a supplier article gets the quantity the customer asked for (see QuoteDraftController), any other position 1.
+    quantity: float | None = Field(default=None, gt=0)
     unit: str = ""
     color: str = ""
     size: str = ""
@@ -576,3 +580,11 @@ def addressed_contact(contact: str, salutation: str) -> str:
     if not contact.strip() or title is None or _TITLE.match(contact.strip()):
         return contact
     return f"{title.group(1)} {contact.strip()}"
+
+
+# The articles on the quote, each once: first line of the text and article number, as two articles may have the same name. Without
+# one-off costs, postage and the like.
+def article_names(draft: QuoteDraft) -> list[str]:
+    positions = [position for position in draft.positions if not position.closing and not position.ancillary_for]
+    names = [(position.description.strip().split("\n", 1)[0].strip(), position.product_reference) for position in positions]
+    return list(dict.fromkeys(f"{name} ({reference})" if reference else name for name, reference in names if name))

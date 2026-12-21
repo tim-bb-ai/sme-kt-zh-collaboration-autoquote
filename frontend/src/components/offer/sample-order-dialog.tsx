@@ -5,18 +5,31 @@ import { LoaderCircle } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { AutoTextarea } from "@/components/offer/fields";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 import { quoteDraftService, SampleShippings } from "@/services/quote-draft";
-import type { SampleRequest, SampleShipping } from "@/services/quote-draft";
+import type { SampleRequest, SampleRow, SampleShipping } from "@/services/quote-draft";
+
+// The columns of a sample the salesperson can change; the way of sending is chosen above for all of them.
+const ROW_FIELDS = ["supplier", "quantity", "link", "colour", "staff", "reference"] as const;
+type RowField = (typeof ROW_FIELDS)[number];
+const FIELD_WIDTHS: Record<RowField, string> = {
+    supplier: "min-w-14",
+    quantity: "min-w-12",
+    link: "min-w-60",
+    colour: "min-w-20",
+    staff: "min-w-14",
+    reference: "min-w-24",
+};
 
 interface Props {
     workspace: QuoteWorkspace;
     onClose: () => void;
 }
 
-// «Muster bestellen» (Tim, 14.12.2026): the order to the sample store, opened as a new mail (mailto). When the customer asks
-// for samples, it is filled with the quote's articles (supplier number, link, colour, VK, customer number,
-// way of sending); otherwise, or by choice, it opens empty for the salesperson to fill in.
+// «Muster bestellen» (Tim, 14.12.2026): the order to the sample store, opened as a new mail (mailto), filled with the quote's articles
+// (supplier number, link, colour, VK, customer number, way of sending), also when the customer did not ask for samples (Tim,
+// 21.12.2026); by choice it opens empty for the salesperson to fill in. Every field can be changed before the mail opens.
 export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose }) => {
     const { t } = useTranslation();
     const extractionId = workspace.extraction?.id ?? null;
@@ -24,7 +37,7 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
     const [loadError, setLoadError] = useState<string | null>(null);
     const [isFilled, setIsFilled] = useState(true);
     const [shipping, setShipping] = useState<SampleShipping>("immediate");
-    const [quantities, setQuantities] = useState<string[]>([]);
+    const [rows, setRows] = useState<SampleRow[]>([]);
 
     useEffect(() => {
         if (extractionId === null) {
@@ -34,15 +47,17 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
             .getSampleRequest(extractionId)
             .then((found) => {
                 setRequest(found);
-                setIsFilled(found.requested && found.rows.length > 0);
+                setIsFilled(found.rows.length > 0);
                 setShipping(found.shipping);
-                setQuantities(found.rows.map((row) => row.quantity));
+                setRows(found.rows);
             })
             .catch((error: unknown) => setLoadError(error instanceof Error ? error.message : String(error)));
     }, [extractionId]);
 
+    const changeRow = (index: number, field: RowField, value: string) => setRows((current) => current.map((row, at) => (at === index ? { ...row, [field]: value } : row)));
+
     const create = async () => {
-        await workspace.openSampleOrder(isFilled, shipping, quantities);
+        await workspace.openSampleOrder({ filled: isFilled, shipping, rows });
         onClose();
     };
 
@@ -52,7 +67,6 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
             isActive ? "border-ink bg-ink font-semibold text-white" : "border-input hover:border-ink",
         );
     const hintClassName = (isActive: boolean) => cn("mt-0.5 text-xs font-normal", isActive ? "text-white/80" : "text-muted-foreground");
-    const rows = request?.rows ?? [];
 
     return (
         <Dialog open onOpenChange={(isOpen) => !isOpen && onClose()}>
@@ -119,7 +133,7 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
                                 <table className="w-full text-xs">
                                     <thead className="bg-muted text-left">
                                         <tr>
-                                            {(["supplier", "quantity", "link", "colour", "staff", "reference"] as const).map((key) => (
+                                            {ROW_FIELDS.map((key) => (
                                                 <th key={key} className="px-2 py-1.5 font-semibold">
                                                     {t(`offer.samples.columns.${key}`)}
                                                 </th>
@@ -128,22 +142,19 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
                                     </thead>
                                     <tbody>
                                         {rows.map((row, index) => (
-                                            <tr key={`${row.link}-${index}`} className="border-t border-border align-top">
-                                                <td className="px-2 py-1.5">{row.supplier || "–"}</td>
-                                                <td className="px-2 py-1">
-                                                    <input
-                                                        type="text"
-                                                        inputMode="numeric"
-                                                        aria-label={t("offer.samples.columns.quantity")}
-                                                        value={quantities[index] ?? ""}
-                                                        onChange={(event) => setQuantities((current) => current.map((value, at) => (at === index ? event.target.value : value)))}
-                                                        className="w-14 rounded border border-input px-1.5 py-0.5 text-xs"
-                                                    />
-                                                </td>
-                                                <td className="px-2 py-1.5 break-all">{row.link || t("offer.samples.noLink")}</td>
-                                                <td className="px-2 py-1.5">{row.colour}</td>
-                                                <td className="px-2 py-1.5">{row.staff || "–"}</td>
-                                                <td className="px-2 py-1.5">{row.reference || "–"}</td>
+                                            <tr key={index} className="border-t border-border align-top">
+                                                {ROW_FIELDS.map((field) => (
+                                                    <td key={field} className="px-1 py-1">
+                                                        <AutoTextarea
+                                                            aria-label={`${t(`offer.samples.columns.${field}`)} ${index + 1}`}
+                                                            inputMode={field === "quantity" ? "numeric" : undefined}
+                                                            placeholder={field === "link" ? t("offer.samples.noLink") : undefined}
+                                                            value={row[field]}
+                                                            onChange={(event) => changeRow(index, field, event.target.value)}
+                                                            className={cn("px-1.5 py-1 text-xs break-all", FIELD_WIDTHS[field])}
+                                                        />
+                                                    </td>
+                                                ))}
                                             </tr>
                                         ))}
                                     </tbody>

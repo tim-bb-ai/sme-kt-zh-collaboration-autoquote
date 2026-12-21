@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from auto_quote.controllers.extraction import ARTICLE_FIELD, ExtractionController
 from auto_quote.controllers.onlineshop import OnlineshopController
-from auto_quote.controllers.staff_directory import StaffDirectory
+from auto_quote.controllers.staff_directory import StaffDirectory, StaffMember
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType
 from auto_quote.errors import ConflictError, LLMResponseError, NotFoundError
@@ -21,7 +21,7 @@ from auto_quote.mail.attachments import classify_by_rule, read_attachment_text, 
 from auto_quote.mail.logo_colours import count_logo_colours, logo_colours_line
 from auto_quote.mail.logo_links import download_logo, find_logo_links
 from auto_quote.mail.reader import IncomingMail, MailReadError, read_mail
-from auto_quote.mail.reply import Signature, build_reply_eml, signature_from_lines, signature_from_mail
+from auto_quote.mail.reply import Signature, build_reply_eml, signature_from_lines, signature_from_mail, signature_from_template
 from auto_quote.mail.sample_order import SampleOrderTemplateError, SampleRow, fill_sample_order, sample_order_mailto
 from auto_quote.mail.writer import OutgoingAttachment, reply_subject, split_subject
 from auto_quote.models.extraction import (
@@ -31,7 +31,6 @@ from auto_quote.models.extraction import (
     FollowUpType,
     ReplyLanguage,
     SalesAnswer,
-    get_latest_follow_up,
     get_latest_quote,
 )
 from auto_quote.models.quote import QuoteLanguage, QuoteLineType
@@ -72,6 +71,8 @@ CLASSIFICATION_SYSTEM_PROMPT = (
     "images, disclaimers, terms, old documents not about this request). Give a short German reason for each."
 )
 EML_MEDIA_TYPE = "message/rfc822"
+# File name (without extension) of the company's signature in the signatures folder, for people without one of their own.
+SIGNATURE_TEMPLATE = "vorlage"
 # A customer asking for samples (Tim, 14.12.2026): «Muster», «Musteranfrage», «sample», «échantillon», «campione»; not a placeholder
 # name such as «Frau Muster» or «Muster AG».
 SAMPLE_WORDS = re.compile(
@@ -108,6 +109,14 @@ class SampleShipping(StrEnum):
     COLLECTOR = "collector"
     IMMEDIATE = "immediate"
     EXPRESS = "express"
+
+
+# The order as the salesperson checked it in the dialog: every field of the samples can be changed there (Tim, 21.12.2026). rows None:
+# the samples as the tool fills them in.
+class SampleOrderInput(BaseModel):
+    filled: bool = True
+    shipping: SampleShipping = SampleShipping.IMMEDIATE
+    rows: list[SampleRow] | None = None
 
 
 # The project for layout proposals: what its name and the quoted request may be long, and where the colours and the date stand.
@@ -252,8 +261,9 @@ class MailRequestController:
     # The reply to the customer as an Outlook draft: to the customer of the draft or the sender of the mail, as an answer to the last
     # mail, with the quote PDF attached when the reply is the quote.
     async def build_follow_up_eml(self, extraction_id: str) -> tuple[str, bytes]:
+        # Written again first when the articles of the quote changed; the run is read afterwards, as it is stored then.
+        follow_up = await self.extraction_controller.current_follow_up(extraction_id)
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
-        follow_up = get_latest_follow_up(extraction)
         text = remove_placeholder_lines(follow_up.email)
         if self.translation_controller is not None:
             text = await self.translation_controller.mail_for_output(extraction, text)
@@ -275,6 +285,10 @@ class MailRequestController:
             kind = QUOTE_FILE_NAMES[language]
             name = f"{kind}_{quote.number}.pdf" if quote.number else f"{kind}.pdf"
             attachments.append(OutgoingAttachment(file_name=name, content_type=PDF_MEDIA_TYPE, data=pdf))
+        # The salesperson's name stands right below the closing greeting (Tim, 21.12.2026), above the signature.
+        sales_rep = draft.header.sales_rep.strip() if draft is not None else ""
+        member = self.staff_directory.member(sales_rep) if self.staff_directory is not None and sales_rep else None
+        body = f"{body.rstrip()}\n{member.name if member is not None else sales_rep}".rstrip()
         eml = build_reply_eml(
             to_name=to_name,
             to_email=to_email,
@@ -285,7 +299,7 @@ class MailRequestController:
             ),
             body=body,
             attachments=attachments,
-            signature=self._signature(draft.header.sales_rep if draft is not None else ""),
+            signature=self._signature(member) if member is not None else None,
             original=self._original(answered) if answered is not None else None,
             language=language,
         )
@@ -302,20 +316,20 @@ class MailRequestController:
                 logger.warning(f"The mail {file} could not be read for the reply: {e}")
         return None
 
-    def _signature(self, name: str) -> Signature | None:
-        member = self.staff_directory.member(name) if self.staff_directory is not None and name.strip() else None
-        if member is None:
-            return signature_from_lines([name.strip()]) if name.strip() else None
-        if self.signatures_folder is not None and member.code:
-            for extension in (".eml", ".msg"):
-                file = self.signatures_folder / f"{member.code}{extension}"
+    def _signature(self, member: StaffMember) -> Signature:
+        details = {"name": member.name, "function": member.function, "phone": member.phone, "email": member.email}
+        # The person's own signature, else the company's with their details.
+        for code in (member.code, SIGNATURE_TEMPLATE) if self.signatures_folder is not None else ():
+            for file in [self.signatures_folder / f"{code}{extension}" for extension in (".eml", ".msg")] if code else []:
                 if not file.is_file():
                     continue
                 try:
-                    return signature_from_mail(read_mail(file.name, file.read_bytes()))
+                    mail = read_mail(file.name, file.read_bytes())
                 except (MailReadError, OSError) as e:
                     logger.warning(f"The signature {file.name} could not be read: {e}")
-        return signature_from_lines([member.name, member.function, member.phone, member.email])
+                    continue
+                return signature_from_template(mail, details) if code == SIGNATURE_TEMPLATE else signature_from_mail(mail)
+        return signature_from_lines([member.function, member.phone, member.email])
 
     # The project for layout proposals as a JSON file (Tim, 15.12.2026), which an AI assistant connected to the CRM creates there; see
     # utils/layout_project.py. It has no prices: the graphics team does not need them.
@@ -467,15 +481,9 @@ class MailRequestController:
 
     # The sample order to the sample store as an Outlook draft: filled with the articles of the quote, or the empty template for the
     # salesperson to fill in.
-    # The way of sending is marked with «x» in its column; quantities replace the rows' numbers in their order (the salesperson's input).
-    async def build_sample_order_eml(
-        self,
-        extraction_id: str,
-        filled: bool,
-        shipping: SampleShipping = SampleShipping.IMMEDIATE,
-        quantities: list[str] | None = None,
-    ) -> tuple[str, bytes]:
-        template, rows, subject, number = await self._sample_order(extraction_id, filled, shipping, quantities)
+    # The way of sending is marked with «x» in its column.
+    async def build_sample_order_eml(self, extraction_id: str, order: SampleOrderInput) -> tuple[str, bytes]:
+        template, rows, subject, number = await self._sample_order(extraction_id, order)
         try:
             eml = fill_sample_order(template, rows, subject)
         except SampleOrderTemplateError as e:
@@ -484,24 +492,18 @@ class MailRequestController:
 
     # The same order as a link that opens a new mail to the sample store; "" when there are too many samples for a link (the caller
     # takes the draft above then).
-    async def build_sample_order_mailto(
-        self, extraction_id: str, filled: bool, shipping: SampleShipping, quantities: list[str] | None = None
-    ) -> SampleOrderLink:
-        template, rows, subject, _ = await self._sample_order(extraction_id, filled, shipping, quantities)
+    async def build_sample_order_mailto(self, extraction_id: str, order: SampleOrderInput) -> SampleOrderLink:
+        template, rows, subject, _ = await self._sample_order(extraction_id, order)
         return SampleOrderLink(url=sample_order_mailto(template, rows, subject))
 
     # The store's template, the samples, the subject and the quote number.
-    async def _sample_order(
-        self, extraction_id: str, filled: bool, shipping: SampleShipping, quantities: list[str] | None
-    ) -> tuple[bytes, list[SampleRow], str, str]:
+    async def _sample_order(self, extraction_id: str, order: SampleOrderInput) -> tuple[bytes, list[SampleRow], str, str]:
         if self.sample_order_template is None or not self.sample_order_template.is_file():
             raise NotFoundError("Sample order template", "musterbestellung.eml")
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         draft = extraction.draft
-        rows = [_shipped(row, shipping) for row in self._sample_rows(extraction)] if filled else []
-        for index, quantity in enumerate((quantities or [])[: len(rows)]):
-            if quantity.strip():
-                rows[index] = rows[index].model_copy(update={"quantity": quantity.strip()})
+        samples = self._sample_rows(extraction) if order.rows is None else order.rows
+        rows = [_shipped(row, order.shipping) for row in samples] if order.filled else []
         company = ((draft.customer.company or draft.customer_name) if draft is not None else "").strip()
         number = draft.number if draft is not None else ""
         subject = "Musterbestellung " + " · ".join(part for part in (company, f"Offerte {number}" if number else "") if part)
@@ -778,7 +780,9 @@ class SampleRequest(BaseModel):
 
 def _shipped(row: SampleRow, shipping: SampleShipping) -> SampleRow:
     column = {SampleShipping.COLLECTOR: "collector", SampleShipping.IMMEDIATE: "immediate", SampleShipping.EXPRESS: "express"}[shipping]
-    return row.model_copy(update={column: SAMPLE_MARK})
+    # Each field is one line of the order, also when it was typed or pasted with line breaks.
+    values = {key: " ".join(value.split()) for key, value in row.model_dump(exclude={"collector", "immediate", "express"}).items()}
+    return SampleRow(**{**values, column: SAMPLE_MARK})
 
 
 def _layout_entry(article: LayoutArticle) -> dict[str, object]:

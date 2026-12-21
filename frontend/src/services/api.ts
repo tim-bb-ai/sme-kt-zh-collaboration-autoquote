@@ -81,6 +81,10 @@ export class ApiClient {
         return this.toDownloadedFile(await this.request(path, { method: "GET" }));
     }
 
+    protected async postForFile(path: string, body: unknown): Promise<DownloadedFile> {
+        return this.toDownloadedFile(await this.request(path, { method: "POST", ...this.jsonBody(body) }));
+    }
+
     private async toDownloadedFile(response: Response): Promise<DownloadedFile> {
         const fileName = response.headers.get("Content-Disposition")?.match(FILE_NAME_PATTERN)?.[1] ?? DEFAULT_FILE_NAME;
         return { blob: await response.blob(), fileName };
