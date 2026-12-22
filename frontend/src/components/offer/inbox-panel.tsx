@@ -29,6 +29,11 @@ const extensionOf = (fileName: string): string => {
 
 const isMailFile = (file: File): boolean => MAIL_EXTENSIONS.some((extension) => file.name.toLowerCase().endsWith(extension));
 
+// Images in the body of a mail that the tool set aside, mostly logos and icons of signatures: hidden unless asked for (Tim, 22.12.2026).
+// One the salesperson placed stays in sight.
+const isSignatureImage = (attachment: ReceivedAttachment): boolean =>
+    attachment.inline && attachment.content_type.startsWith("image/") && attachment.category === AttachmentCategories.IRRELEVANT && attachment.category_source !== "salesperson";
+
 interface Props {
     workspace: QuoteWorkspace;
 }
@@ -38,6 +43,7 @@ export const InboxPanel: FunctionComponent<Props> = ({ workspace }) => {
     const { extraction, task, attachmentsChanged } = workspace;
     const [isDragging, setIsDragging] = useState(false);
     const [fileError, setFileError] = useState<string | null>(null);
+    const [showSignatureImages, setShowSignatureImages] = useState(false);
     const fileInput = useRef<HTMLInputElement>(null);
     const isBusy = task !== null;
 
@@ -63,6 +69,7 @@ export const InboxPanel: FunctionComponent<Props> = ({ workspace }) => {
     };
 
     const mails = extraction?.mails ?? [];
+    const hiddenImages = mails.flatMap((mail) => mail.attachments).filter(isSignatureImage).length;
     const categoryOptions = Object.values(AttachmentCategories).map((category) => ({ value: category, label: t(`offer.inbox.categories.${category}`) }));
 
     return (
@@ -102,18 +109,28 @@ export const InboxPanel: FunctionComponent<Props> = ({ workspace }) => {
                             </div>
                         </div>
                     </div>
-                    {mail.attachments.map((attachment) => (
-                        <AttachmentRow
-                            key={attachment.id}
-                            attachment={attachment}
-                            href={quoteDraftService.attachmentUrl(extraction?.id ?? "", attachment.id)}
-                            options={categoryOptions}
-                            disabled={isBusy}
-                            onChange={(category) => void workspace.setAttachmentCategory(attachment.id, category)}
-                        />
-                    ))}
+                    {mail.attachments
+                        .filter((attachment) => showSignatureImages || !isSignatureImage(attachment))
+                        .map((attachment) => (
+                            <AttachmentRow
+                                key={attachment.id}
+                                attachment={attachment}
+                                href={quoteDraftService.attachmentUrl(extraction?.id ?? "", attachment.id)}
+                                options={categoryOptions}
+                                disabled={isBusy}
+                                onChange={(category) => void workspace.setAttachmentCategory(attachment.id, category)}
+                            />
+                        ))}
                 </div>
             ))}
+            {hiddenImages > 0 && (
+                <div className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground">
+                    <span>{t(showSignatureImages ? "offer.inbox.shownImages" : "offer.inbox.hiddenImages", { count: hiddenImages })}</span>
+                    <button type="button" onClick={() => setShowSignatureImages((shown) => !shown)} className="cursor-pointer underline underline-offset-2 hover:text-ink">
+                        {showSignatureImages ? t("offer.inbox.hideImages") : t("offer.inbox.showImages")}
+                    </button>
+                </div>
+            )}
             {attachmentsChanged && (
                 <div className="flex flex-col gap-2 rounded-md bg-bb-gelb-25 p-2.5 text-xs">
                     <span>{t("offer.inbox.changedHint")}</span>
