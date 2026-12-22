@@ -68,8 +68,6 @@ const rateOf = (component: CalculationComponent): number => component.exchange_r
 // The rate of the sales price: the quote rate where the row has its own (shop articles), else the purchase rate.
 const salesRateOf = (component: CalculationComponent): number => component.sales_exchange_rate ?? rateOf(component);
 
-const piecesOf = (component: CalculationComponent): number => (component.quantity > 0 ? component.quantity : 1);
-
 // LF: the factor of the row, or for a given sales price (shop) the factor that price stands for: VP brutto / (EK CHF × AF × IQ).
 const supplierFactorOf = (component: CalculationComponent): number => {
     const articleFactor = component.factors[ARTICLE_FACTOR] ?? 1;
@@ -90,12 +88,7 @@ const supplierFactorOf = (component: CalculationComponent): number => {
 // VP brutto as the calculation gives it (EK × Kurs × LF × AF × IQ), for a «VK fix» row next to the fixed price; total for a flat row.
 const calculatedGrossOf = (component: CalculationComponent): number => {
     const perPiece =
-        purchaseOf(component) *
-        piecesOf(component) *
-        salesRateOf(component) *
-        supplierFactorOf(component) *
-        (component.factors[ARTICLE_FACTOR] ?? 1) *
-        (component.factors[IMPORT_QUOTA] ?? 1);
+        purchaseOf(component) * salesRateOf(component) * supplierFactorOf(component) * (component.factors[ARTICLE_FACTOR] ?? 1) * (component.factors[IMPORT_QUOTA] ?? 1);
     return Math.round(perPiece * 100) / 100;
 };
 
@@ -105,12 +98,12 @@ const grossOf = (component: CalculationComponent): number => {
         return component.gross_price_per_unit;
     }
     if (component.sales_price !== null) {
-        return component.sales_price * piecesOf(component);
+        return component.sales_price;
     }
     const factor = Object.entries(component.factors)
         .filter(([name]) => name !== RATE_FACTOR)
         .reduce((total, [, value]) => total * value, 1);
-    return purchaseOf(component) * piecesOf(component) * (component.fixed_factor ? salesRateOf(component) : rateOf(component)) * factor;
+    return purchaseOf(component) * (component.fixed_factor ? salesRateOf(component) : rateOf(component)) * factor;
 };
 
 type RowField =
@@ -126,7 +119,6 @@ type RowField =
     | "gross"
     | "discount"
     | "sales"
-    | "quantity"
     | "factor"
     | "articleFactor"
     | "importQuota"
@@ -198,7 +190,6 @@ const editedRow = (component: CalculationComponent, field: RowField, value: RowV
         rate: rateOf(component),
         flat: component.flat,
         discount: component.discount_percent,
-        quantity: piecesOf(component),
         factor: supplierFactorOf(component),
         articleFactor: component.factors[ARTICLE_FACTOR] ?? 1,
         importQuota: component.factors[IMPORT_QUOTA] ?? 1,
@@ -206,7 +197,7 @@ const editedRow = (component: CalculationComponent, field: RowField, value: RowV
         fixedFactor: component.fixed_factor,
     };
     let given = component.sales_price;
-    const frozen = () => given ?? grossOf(component) / piecesOf(component);
+    const frozen = () => given ?? grossOf(component);
     switch (field) {
         case "purchase":
         case "rate":
@@ -222,11 +213,11 @@ const editedRow = (component: CalculationComponent, field: RowField, value: RowV
             given = values.fixed ? frozen() : null;
             break;
         case "gross":
-            given = Number(value) / values.quantity;
+            given = Number(value);
             break;
         case "sales": {
             const grossPerUnit = values.discount >= 100 ? Number(value) : Number(value) / (1 - values.discount / 100);
-            given = (values.flat ? grossPerUnit * context.orderQuantity : grossPerUnit) / values.quantity;
+            given = values.flat ? grossPerUnit * context.orderQuantity : grossPerUnit;
             break;
         }
         case "fixed":
@@ -261,7 +252,6 @@ const editedRow = (component: CalculationComponent, field: RowField, value: RowV
         }
         case "position":
         case "discount":
-        case "quantity":
             values[field] = Number(value);
             break;
         case "label":
@@ -287,7 +277,7 @@ const editedRow = (component: CalculationComponent, field: RowField, value: RowV
         factors: { [RATE_FACTOR]: values.rate, [SUPPLIER_FACTOR]: values.factor, [ARTICLE_FACTOR]: values.articleFactor, [IMPORT_QUOTA]: values.importQuota },
         flat: values.flat,
         discount_percent: values.discount,
-        quantity: values.quantity,
+        quantity: 1,
         fixed_price: values.fixed,
         sales_price: given,
         edited: !component.manual,
@@ -1088,7 +1078,7 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
     // only food (Tim, 08.12.2026).
     // The columns of the P-Konfig in enventa (Tim, 01.12.2026): Pos in steps of 10; Artikel is the enventa number with «_P» (only in the
     // P-Konfig); a flat row (Pauschal) has the EK for all pieces, so EK and VP brutto are totals and VP netto is per piece; VP brutto =
-    // EK × Kurs × LF × AF × IQ; Menge mostly 1; AF (Artikelfaktor) and IQ (Importquote) come from the shop export; VK fix keeps the price.
+    // EK × Kurs × LF × AF × IQ; a row has no quantity (Tim, 21.12.2026); AF (Artikelfaktor) and IQ (Importquote) come from the shop export; VK fix keeps the price.
     // Every value can be changed (Tim, 01.12.2026); the row is then kept over the calculated one and shown yellow.
     const columns = [
         "position",
@@ -1103,14 +1093,13 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
         "gross",
         "discount",
         "sales",
-        "quantity",
         "factor",
         "articleFactor",
         "importQuota",
         "fixed",
         "source",
     ] as const;
-    const rightAligned = new Set<string>(["purchase", "rate", "purchaseChf", "gross", "discount", "sales", "quantity", "factor", "articleFactor", "importQuota"]);
+    const rightAligned = new Set<string>(["purchase", "rate", "purchaseChf", "gross", "discount", "sales", "factor", "articleFactor", "importQuota"]);
     const centred = new Set<string>(["flat", "fixed"]);
     const groupOptions = GROUP_ORDER.map((group) => ({ value: group, label: t(`offer.configurator.groups.${group}`) }));
 
@@ -1223,9 +1212,6 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
                                 </td>
                                 <td className="px-1 py-1.5 text-right">
                                     <NumberCell value={component.sales_price_per_unit} maxDecimals={2} onCommit={change("sales")} className="font-semibold" />
-                                </td>
-                                <td className="px-1 py-1.5 text-right">
-                                    <NumberCell value={piecesOf(component)} minDecimals={0} maxDecimals={3} onCommit={change("quantity")} />
                                 </td>
                                 <td className="px-1 py-1.5 text-right whitespace-nowrap">
                                     <NumberCell

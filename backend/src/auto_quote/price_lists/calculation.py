@@ -25,15 +25,36 @@ GROUP_WORDS = [
 ]
 
 
-def calculate_component(component: CalculationComponent, quantity: Decimal) -> CalculatedComponent:
+# A row of the ERP's product configurator has no quantity to enter (Tim, 21.12.2026): it is for one piece, or as a flat amount for all
+# pieces of the position. Several pieces of a row, or a share of a one-off cost, therefore stand in its amounts.
+def _for_one_piece(component: CalculationComponent) -> CalculationComponent:
+    if component.quantity == 1:
+        return component
     pieces = decimal(component.quantity)
+
+    def times(amount: float | None) -> float | None:
+        return None if amount is None else float(decimal(amount) * pieces)
+
+    return component.model_copy(
+        update={
+            "quantity": 1.0,
+            "list_price": times(component.list_price),
+            "purchase_price": times(component.purchase_price),
+            "purchase_price_in_currency": times(component.purchase_price_in_currency),
+            "sales_price": times(component.sales_price),
+        }
+    )
+
+
+def calculate_component(component: CalculationComponent, quantity: Decimal) -> CalculatedComponent:
+    component = _for_one_piece(component)
     if component.list_price is not None:
-        purchase_price = decimal(component.list_price) * (1 - decimal(component.supplier_discount_percent) / HUNDRED) * pieces
+        purchase_price = decimal(component.list_price) * (1 - decimal(component.supplier_discount_percent) / HUNDRED)
     else:
-        purchase_price = decimal(component.purchase_price) * pieces
+        purchase_price = decimal(component.purchase_price)
     purchase_price_per_unit = purchase_price / quantity if component.flat else purchase_price
     if component.sales_price is not None:
-        given_price = decimal(component.sales_price) * pieces
+        given_price = decimal(component.sales_price)
         gross_price = given_price / quantity if component.flat else given_price
     else:
         gross_price = purchase_price_per_unit

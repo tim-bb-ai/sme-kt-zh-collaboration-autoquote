@@ -8,7 +8,7 @@ from auto_quote.models.quote_draft import DraftHeader, PositionSource
 # The handover of a quote to the ERP (enventa): a folder per handover with a JSON file and the quote PDF, which the RPA robot reads
 # (a later enventa import can read the same files). First version, to be agreed with the person who looks after the robot.
 
-PACKAGE_FORMAT_VERSION = "4"
+PACKAGE_FORMAT_VERSION = "5"
 
 
 class HandoverPositionCheck(BaseModel):
@@ -65,8 +65,10 @@ class HandoverComponent(BaseModel):
     group: ComponentGroup | None
     supplier: str
     supplier_name: str
+    # Pauschal: the purchase price is for all pieces of the position, otherwise for one piece. A row has no quantity (Tim, 21.12.2026).
     flat: bool
     purchase_currency: str
+    # A flat amount in whole cents, as it is typed into the ERP.
     purchase_price_in_currency: float | None
     exchange_rate: float | None
     # The rate the sales price of the row is calculated with (field «Kurs» of the P-Konfig): the quote rate where it applies, else the
@@ -78,9 +80,8 @@ class HandoverComponent(BaseModel):
     cost_price_per_unit: float
     gross_price_per_unit: float = 0.0
     sales_price_per_unit: float
-    # bb-Rabatt of the row in percent and the pieces of this row per quoted piece (Menge in the P-Konfig, mostly 1).
+    # bb-Rabatt of the row in percent.
     discount_percent: float = 0.0
-    quantity: float = 1.0
     source: str
 
 

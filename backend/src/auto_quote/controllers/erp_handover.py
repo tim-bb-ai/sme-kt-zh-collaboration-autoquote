@@ -260,7 +260,7 @@ class ErpHandoverController:
                     supplier_name=component.supplier_name,
                     flat=component.flat,
                     purchase_currency=component.purchase_currency,
-                    purchase_price_in_currency=component.purchase_price_in_currency,
+                    purchase_price_in_currency=_entered_purchase_price(component),
                     exchange_rate=component.exchange_rate,
                     sales_exchange_rate=_sales_exchange_rate(component),
                     factors=component.factors,
@@ -269,7 +269,6 @@ class ErpHandoverController:
                     gross_price_per_unit=component.gross_price_per_unit,
                     sales_price_per_unit=component.sales_price_per_unit,
                     discount_percent=component.discount_percent,
-                    quantity=component.quantity,
                     source=component.source,
                 )
                 for component in (line.components if line is not None else [])
@@ -377,6 +376,12 @@ def _text_position(line_number: int, text: str) -> HandoverPosition:
         margin_percent=None,
         components=[],
     )
+
+
+# The EK as it is typed into the P-Konfig: a flat amount (e.g. a share of a one-off cost) in whole cents.
+def _entered_purchase_price(component: CalculatedComponent) -> float | None:
+    price = component.purchase_price_in_currency
+    return round(price, 2) if component.flat and price is not None else price
 
 
 # The rate of a P-Konfig row its sales price is calculated with: the quote rate where the row has one, else the purchase rate.

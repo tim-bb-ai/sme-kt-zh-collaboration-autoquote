@@ -174,7 +174,8 @@ class QuoteCalculationController:
         rows = self.extensions.adjust_rows(context, rows)
         if position is not None and not closing and position.source in MARGIN_CAP_SOURCES:
             rows = self._with_margin_cap(rows, line.quantity)
-        rows = apply_component_edits(rows, edits, line.quantity)
+        # Numbered first: an edit carries the number the P-Konfig shows, so a changed row keeps its place.
+        rows = apply_component_edits(_numbered(rows), edits, line.quantity)
         if without_ancillary:
             rows = [row for row in rows if not is_ancillary(row)]
         # The row of its own has no EK until the salesperson enters one: until then the cost and the margin are not known.
