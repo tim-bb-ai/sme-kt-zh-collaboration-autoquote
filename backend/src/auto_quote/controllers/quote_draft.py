@@ -1,6 +1,7 @@
 import json
 import math
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import date
 from pathlib import Path
@@ -61,7 +62,7 @@ from auto_quote.models.quote_draft import (
     article_names,
 )
 from auto_quote.models.supplier_article import SupplierArticleData
-from auto_quote.onlineshop.models import ShopDeliveryTime
+from auto_quote.onlineshop.models import ShopDeliveryTime, ShopIndex
 from auto_quote.onlineshop.search import ShopArticleOptions, ShopSearchResult
 from auto_quote.price_lists.calculation import apply_component_edits
 from auto_quote.utils.finishing_text import finishing_key, finishing_lines, named_logo, with_finishing_lines
@@ -128,6 +129,11 @@ _REFERENCE_ONLY = re.compile(r"^\d{3,}_\w+$")
 CUSTOMS_WORDS = ("zoll", "verzollung", "einfuhr")
 # Short is a name, not a described service («Zoll und Einfuhrabgaben», «Verzollung»).
 MAX_EMPTY_LINE_CHARS = 40
+# A word is a kind of article when at least this many shop titles have it, a tenth of them or more not as their first word (brands
+# always stand first; see _article_kinds).
+MIN_KIND_TITLES = 20
+MIN_KIND_CHARS = 4
+KIND_LATER_SHARE = 0.1
 SALUTATION_FORMAT = "Guten Tag {title} {last_name}"
 # The letter addresses the contact with Frau or Herr (Tim, 10.12.2026); a salutation without asks sales to add it.
 SALUTATION_TITLE = re.compile(r"\b(Frau|Herr|Herrn)\b")
@@ -279,6 +285,7 @@ class QuoteDraftController:
         self.pkonfig_articles_file = pkonfig_articles_file
         self.llm = llm
         self.customer_directory = customer_directory
+        self._kinds_cache: tuple[ShopIndex, set[str]] | None = None
 
     def get_pkonfig_articles(self) -> PkonfigArticles:
         if self.pkonfig_articles_file is None or not self.pkonfig_articles_file.is_file():
@@ -427,7 +434,10 @@ class QuoteDraftController:
         if extraction.draft is not None and not extraction.draft.outdated:
             # Drafts stored before the closing flag existed get it here.
             positions = [position.model_copy(update={"closing": self._is_closing(position)}) for position in extraction.draft.positions]
-            return self._with_header_defaults(extraction.draft.model_copy(update={"positions": positions}))
+            draft = extraction.draft.model_copy(update={"positions": positions})
+            if draft.reply_articles is None:
+                draft = await self._with_current_title(extraction_id, extraction, draft)
+            return self._with_header_defaults(draft)
         draft = await self._make_draft(extraction)
         # The reply mail was written for the quote of the model.
         draft = draft.model_copy(update={"reply_articles": article_names(draft)})
@@ -1028,6 +1038,45 @@ class QuoteDraftController:
         assert extraction.draft is not None
         return self._with_header_defaults(extraction.draft)
 
+    # A draft stored before titles followed the articles (21.12.2026; such a draft has no reply_articles yet) gets its title checked the
+    # next time it is opened (Tim, 22.12.2026): compared are the articles the model wrote the title for and the draft's articles now, as
+    # for a change. Articles that stayed keep their words in the title; a title written by hand stays.
+    async def _with_current_title(self, extraction_id: str, extraction: Extraction, draft: QuoteDraft) -> QuoteDraft:
+        quote = extraction.adjustments[-1].quote if extraction.adjustments else extraction.quote
+        if quote is None or draft.title != _joined_title(quote.title):
+            return draft
+        lines = [
+            line for line in quote.lines if line.type == QuoteLineType.PRODUCT and not self._is_closing_reference(line.product_reference)
+        ]
+        references = {line.product_reference for line in lines if line.product_reference}
+        texts = {_first_line(line.description) for line in lines}
+        articles = [
+            position
+            for position in draft.positions
+            if position.source != PositionSource.MANUAL and not position.closing and not position.ancillary_for
+        ]
+        stayed = [
+            _first_line(position.description)
+            for position in articles
+            if (position.product_reference and position.product_reference in references) or _first_line(position.description) in texts
+        ]
+        now = {position.product_reference for position in articles if position.product_reference}
+        now_texts = {_first_line(position.description) for position in articles}
+        gone = [
+            _first_line(line.description)
+            for line in lines
+            if not (line.product_reference and line.product_reference in now) and _first_line(line.description) not in now_texts
+        ]
+        after = _titled_articles(draft.positions)
+        before = [name for name in [*stayed, *gone] if name]
+        # A model quote without articles (all were missing) named them only in its title: the articles found since take its place.
+        title = followed_title("" if not lines else draft.title, before, after, always=True, kinds=self._article_kinds())
+        if not title or title == draft.title:
+            return draft
+        logger.info(f"Title of the older quote {draft.number or extraction_id} follows its articles: «{title}»")
+        saved = await self.extraction_database.save_draft(extraction_id, draft.model_copy(update={"title": title}))
+        return saved.draft or draft
+
     # The colours of an article ordered together share the price tier of their total (Tim, 21.12.2026): when a quantity, a colour or the
     # finishing of one changes, or one comes or goes, the others are priced again.
     async def _with_order_tiers(self, positions: list[DraftPosition]) -> list[DraftPosition]:
@@ -1082,12 +1131,25 @@ class QuoteDraftController:
         before, after = _titled_articles(extraction.draft.positions), _titled_articles(draft.positions)
         return followed_title(draft.title, before, after, always=written_by_model, kinds=self._article_kinds())
 
-    # The words the shop uses alone as the name of an article («Kugelschreiber», «Rucksack»), i.e. the kinds of articles.
+    # The kinds of articles («Kugelschreiber», «Rucksack»): the words the shop uses alone as the name of an article, and the words many
+    # shop titles share, often enough after their first word («Prodir Kugelschreiber DS3», «Victorinox Taschenmesser Classic SD»). Brands stand first
+    # and model names are rare, so neither counts. Kept per shop index.
     def _article_kinds(self) -> set[str]:
         if self.onlineshop_controller is None:
             return set()
-        names = [article.name.strip().lower() for article in self.onlineshop_controller.get_index().articles.values()]
-        return {name for name in names if name.isalpha()}
+        index = self.onlineshop_controller.get_index()
+        if self._kinds_cache is not None and self._kinds_cache[0] is index:
+            return self._kinds_cache[1]
+        names = [article.name.strip().lower() for article in index.articles.values()]
+        kinds = {name for name in names if name.isalpha()}
+        titles, later = Counter[str](), Counter[str]()
+        for article in index.articles.values():
+            words = [word for word in (article.title or article.name).split() if word.isalpha() and len(word) >= MIN_KIND_CHARS]
+            titles.update({word.lower() for word in words})
+            later.update({word.lower() for word in words[1:] if word[0].isupper()})
+        kinds |= {word for word, count in later.items() if count >= MIN_KIND_TITLES and count >= KIND_LATER_SHARE * titles[word]}
+        self._kinds_cache = (index, kinds)
+        return kinds
 
     # The one-off costs on the quote (Tim, 04.12.2026): a position of their own follows its article live; costs in the article price
     # (online shop articles have them in the export) show as one line «included» at CHF 0, also for several articles. The tool sets,

@@ -85,13 +85,17 @@ def create_mail_request_router(
     # The sample order to the sample store as an Outlook draft: filled with the quote's articles, or the empty template.
     @router.post(ApiPaths.EXTRACTION_SAMPLE_ORDER_EML)
     async def create_sample_order_eml(extraction_id: str, order: SampleOrderInput, user: CurrentUser) -> Response:
-        file_name, data = await mail_request_controller.build_sample_order_eml(extraction_id, order)
+        file_name, data = await mail_request_controller.build_sample_order_eml(
+            extraction_id, order, user_profile_controller.get_profile(user.id).name
+        )
         return Response(content=data, media_type=EML_MEDIA_TYPE, headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
 
     # The same order as a mailto link: it opens as a new mail in the salesperson's mail program (Tim, 15.12.2026).
     @router.post(ApiPaths.EXTRACTION_SAMPLE_ORDER_LINK)
     async def create_sample_order_link(extraction_id: str, order: SampleOrderInput, user: CurrentUser) -> SampleOrderLink:
-        return await mail_request_controller.build_sample_order_mailto(extraction_id, order)
+        return await mail_request_controller.build_sample_order_mailto(
+            extraction_id, order, user_profile_controller.get_profile(user.id).name
+        )
 
     return router
 

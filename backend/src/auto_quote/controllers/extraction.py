@@ -226,10 +226,11 @@ class ExtractionController:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         follow_up = get_latest_follow_up(extraction)
         draft = get_current_draft(extraction)
-        if draft is None or draft.reply_articles is None or follow_up.type != FollowUpType.QUOTE:
+        if draft is None or follow_up.type != FollowUpType.QUOTE:
             return follow_up
         articles = article_names(draft)
-        if not articles or set(articles) == set(draft.reply_articles):
+        # A draft without reply_articles is older than the current reply mail (21.12.2026): its mail is written again once (Tim, 22.12.2026).
+        if not articles or (draft.reply_articles is not None and set(articles) == set(draft.reply_articles)):
             return follow_up
         follow_up = await self._write_follow_up(
             message=extraction.message,

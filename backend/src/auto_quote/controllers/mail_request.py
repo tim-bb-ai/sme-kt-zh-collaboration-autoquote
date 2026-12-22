@@ -483,8 +483,8 @@ class MailRequestController:
     # The sample order to the sample store as an Outlook draft: filled with the articles of the quote, or the empty template for the
     # salesperson to fill in.
     # The way of sending is marked with «x» in its column.
-    async def build_sample_order_eml(self, extraction_id: str, order: SampleOrderInput) -> tuple[str, bytes]:
-        template, rows, subject, number, sender = await self._sample_order(extraction_id, order)
+    async def build_sample_order_eml(self, extraction_id: str, order: SampleOrderInput, signed_by: str = "") -> tuple[str, bytes]:
+        template, rows, subject, number, sender = await self._sample_order(extraction_id, order, signed_by)
         try:
             eml = fill_sample_order(template, rows, subject, sender)
         except SampleOrderTemplateError as e:
@@ -493,12 +493,15 @@ class MailRequestController:
 
     # The same order as a link that opens a new mail to the sample store; "" when there are too many samples for a link (the caller
     # takes the draft above then).
-    async def build_sample_order_mailto(self, extraction_id: str, order: SampleOrderInput) -> SampleOrderLink:
-        template, rows, subject, _, sender = await self._sample_order(extraction_id, order)
+    async def build_sample_order_mailto(self, extraction_id: str, order: SampleOrderInput, signed_by: str = "") -> SampleOrderLink:
+        template, rows, subject, _, sender = await self._sample_order(extraction_id, order, signed_by)
         return SampleOrderLink(url=sample_order_mailto(template, rows, subject, sender))
 
-    # The store's template, the samples, the subject, the quote number and the quote's salesperson, who signs the order.
-    async def _sample_order(self, extraction_id: str, order: SampleOrderInput) -> tuple[bytes, list[SampleRow], str, str, dict[str, str]]:
+    # The store's template, the samples, the subject, the quote number and who signs the order: the person who orders it (signed_by, the
+    # user of the tool, Tim 22.12.2026), else the quote's salesperson.
+    async def _sample_order(
+        self, extraction_id: str, order: SampleOrderInput, signed_by: str = ""
+    ) -> tuple[bytes, list[SampleRow], str, str, dict[str, str]]:
         if self.sample_order_template is None or not self.sample_order_template.is_file():
             raise NotFoundError("Sample order template", "musterbestellung.eml")
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -508,10 +511,10 @@ class MailRequestController:
         company = ((draft.customer.company or draft.customer_name) if draft is not None else "").strip()
         number = draft.number if draft is not None else ""
         subject = "Musterbestellung " + " · ".join(part for part in (company, f"Offerte {number}" if number else "") if part)
-        sales_rep = draft.header.sales_rep.strip() if draft is not None else ""
-        member = self.staff_directory.member(sales_rep) if self.staff_directory is not None and sales_rep else None
+        signer = signed_by.strip() or (draft.header.sales_rep.strip() if draft is not None else "")
+        member = self.staff_directory.member(signer) if self.staff_directory is not None and signer else None
         sender = person_details(
-            member.name if member is not None else sales_rep,
+            member.name if member is not None else signer,
             member.function if member is not None else "",
             member.phone if member is not None else "",
             member.email if member is not None else "",
