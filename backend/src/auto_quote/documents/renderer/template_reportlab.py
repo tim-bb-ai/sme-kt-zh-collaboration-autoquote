@@ -207,8 +207,9 @@ class TemplateQuoteRenderer(QuoteRenderer):
         # Rows never split. Without conditions at the page bottom, the last article row, the closing rows after it (Nebenkosten, Porto)
         # and the texts below the table stay together, so a new page does not start with a lone closing row or with the conditions
         # alone (Tim, 02.12.2026). With them (as the ERP prints, Tim 11.12.2026) the rows simply flow.
-        rows = [(self._row(quote_line), self._row_gap(quote_line)) for quote_line in quote.lines]
-        keep_from = self._last_article_index(quote.lines) if layout.conditions_bottom is None else None
+        groups = _quantity_groups(quote.lines)
+        rows = [(self._row(main, more), self._row_gap(main)) for main, more in groups]
+        keep_from = self._last_article_index([main for main, _ in groups]) if layout.conditions_bottom is None else None
         last_page_top = layout.next_page_table_header_top + layout.first_row_gap
         y = layout.table_header_top + layout.first_row_gap
         last_y = layout.table_header_top
@@ -359,8 +360,9 @@ class TemplateQuoteRenderer(QuoteRenderer):
             _Text(columns.total.replace(BASE_CURRENCY, self._currency), layout.total_header_right, y, align="right", medium=medium),
         ]
 
-    # Texts of one row; y is relative to the row's first baseline.
-    def _row(self, quote_line: QuoteLine) -> list[_Text]:
+    # Texts of one row; y is relative to the row's first baseline. Further quantities of the article (Staffel) stand line by line
+    # below the first quantity, beside the text, under one article number (as the ERP prints, Tim 23.12.2026).
+    def _row(self, quote_line: QuoteLine, more_quantities: list[QuoteLine] | None = None) -> list[_Text]:
         layout = self.layout
         if quote_line.type == QuoteLineType.TEXT:
             return [_Text(self._text_line(quote_line.description), layout.description_left, layout.description_offset)]
@@ -373,10 +375,12 @@ class TemplateQuoteRenderer(QuoteRenderer):
             for index, line in enumerate(description_lines)
         ]
         texts.append(_Text(quote_line.product_reference or "", layout.left, 0))
-        texts.append(_Text(_format_quantity(quote_line.quantity), layout.quantity_right, 0, align="right"))
-        if not (self.template.blank_zero_prices and quote_line.unit_price == 0 and quote_line.total == 0):
-            texts.append(_Text(_format_amount(quote_line.unit_price), layout.price_right, 0, align="right"))
-            texts.append(_Text(_format_amount(quote_line.total), layout.total_right, 0, align="right"))
+        for index, line in enumerate([quote_line, *(more_quantities or [])]):
+            y = index * layout.line_height
+            texts.append(_Text(_format_quantity(line.quantity), layout.quantity_right, y, align="right"))
+            if not (self.template.blank_zero_prices and line.unit_price == 0 and line.total == 0):
+                texts.append(_Text(_format_amount(line.unit_price), layout.price_right, y, align="right"))
+                texts.append(_Text(_format_amount(line.total), layout.total_right, y, align="right"))
         return texts
 
     # A text line; a separator of one repeated character (e.g. underscores) is drawn from the description to the right edge of the
@@ -468,8 +472,31 @@ def _read_metrics(template_folder: Path, metrics_file: str | None) -> dict | Non
     return json.loads((template_folder / metrics_file).read_text(encoding="utf-8")) if metrics_file else None
 
 
+# Each row with the further quantities of its article: a following position of the same article without text of its own is another
+# quantity of the row above (printed_lines leaves such a position without text).
+def _quantity_groups(lines: list[QuoteLine]) -> list[tuple[QuoteLine, list[QuoteLine]]]:
+    groups: list[tuple[QuoteLine, list[QuoteLine]]] = []
+    for line in lines:
+        main = groups[-1][0] if groups else None
+        if (
+            main is not None
+            and main.type == QuoteLineType.PRODUCT
+            and line.type == QuoteLineType.PRODUCT
+            and line.product_reference
+            and line.product_reference == main.product_reference
+            and not line.description.strip()
+            and not line.details.strip()
+        ):
+            groups[-1][1].append(line)
+            continue
+        groups.append((line, []))
+    return groups
+
+
+# Quantities as the ERP prints them: 1’500 (typographic apostrophe, unlike the amounts).
 def _format_quantity(quantity: float) -> str:
-    return str(int(quantity)) if quantity == int(quantity) else f"{quantity:g}"
+    text = f"{int(quantity):,}" if quantity == int(quantity) else f"{quantity:,}"
+    return text.replace(",", "’")
 
 
 # Swiss format: 2'390.00
