@@ -220,25 +220,39 @@ def printed_lines(lines: list[QuoteLine]) -> list[QuoteLine]:
 # The positions of one article directly below each other (guide: following positions «nicht durch andere Artikel trennen»): the
 # article where it first appears, each version (text, colour) with its quantities ascending, the versions in the order given.
 def grouped_versions(lines: list[QuoteLine]) -> list[QuoteLine]:
-    articles: dict[tuple[str, str], dict[tuple[str, ...], list[QuoteLine]]] = {}
-    order: list[tuple[str, str] | QuoteLine] = []
-    for line in lines:
+    order, _ = tier_order(lines)
+    return [lines[index] for index in order]
+
+
+# The same order as indexes, and the indexes of the lines that repeat a version of an article with a quantity it already has (Tim,
+# 23.12.2026: «es darf keine doppelten mengen bzw exakt identische positionen geben»), the first of them is kept.
+def tier_order(lines: list[QuoteLine]) -> tuple[list[int], list[int]]:
+    articles: dict[tuple[str, str], dict[tuple[str, ...], list[int]]] = {}
+    order: list[tuple[str, str] | int] = []
+    for index, line in enumerate(lines):
         if line.type != QuoteLineType.PRODUCT or not line.product_reference:
-            order.append(line)
+            order.append(index)
             continue
         article = (_key(line.product_reference), _key(_title(line.description)))
         if article not in articles:
             articles[article] = {}
             order.append(article)
-        articles[article].setdefault(_version(line), []).append(line)
-    grouped = []
+        articles[article].setdefault(_version(line), []).append(index)
+    grouped: list[int] = []
+    repeated: list[int] = []
     for item in order:
-        if isinstance(item, QuoteLine):
+        if isinstance(item, int):
             grouped.append(item)
             continue
         for version in articles[item].values():
-            grouped.extend(sorted(version, key=lambda line: line.quantity))
-    return grouped
+            ordered = sorted(version, key=lambda index: lines[index].quantity)
+            grouped.extend(ordered)
+            seen: set[float] = set()
+            for index in ordered:
+                if lines[index].quantity in seen:
+                    repeated.append(index)
+                seen.add(lines[index].quantity)
+    return grouped, repeated
 
 
 # The quote as it is printed (PDF, translation): its lines with the texts of printed_lines.

@@ -507,6 +507,27 @@ class OnlineshopController:
         tiers = live.article_tiers if live is not None and live.article_tiers is not None else variant.sales_tiers
         return tiers[0].from_quantity if tiers else 0
 
+    # The smallest quantity the shop sells the article with these finishings: the article's first price tier, raised by a finishing the
+    # shop sells only from a larger quantity on; 0 when the article has no price tiers.
+    def orderable_minimum(self, product_reference: str, finishing: str, finishing_sides: int, details: str = "") -> float:
+        article = self.find_article(product_reference)
+        if article is None:
+            return 0
+        variant = _choose_variant(article, details)
+        config = self.get_config()
+        live = self._live_prices(config).get(article, variant, config.live_cache_minutes) if config.live_prices else None
+        tiers = live.article_tiers if live is not None and live.article_tiers is not None else variant.sales_tiers
+        if not tiers:
+            return 0
+        techniques = self.get_index().techniques
+        minimum = tiers[0].from_quantity
+        for code in _technique_codes(finishing, finishing_sides):
+            technique = techniques.get(code)
+            live_technique = live.techniques.get(code) if live is not None else None
+            steps = live_technique.tiers if live_technique is not None else technique.sales_tiers if technique is not None else []
+            minimum = max(minimum, steps[0].from_quantity if steps else 0)
+        return minimum
+
     # The quantities quoted when the request names none (Tim, 15.12.2026): the shop's minimum quantity, or the first quantity step from
     # which the position reaches minimum_position_total, then the next larger steps of the article. A finishing the shop sells only from
     # a larger quantity on raises the minimum. Where no step reaches the total, the quantity that does is quoted; empty without steps.
@@ -520,13 +541,7 @@ class OnlineshopController:
         tiers = live.article_tiers if live is not None and live.article_tiers is not None else variant.sales_tiers
         if not tiers:
             return []
-        techniques = self.get_index().techniques
-        minimum = tiers[0].from_quantity
-        for code in _technique_codes(finishing, finishing_sides):
-            technique = techniques.get(code)
-            live_technique = live.techniques.get(code) if live is not None else None
-            steps = live_technique.tiers if live_technique is not None else technique.sales_tiers if technique is not None else []
-            minimum = max(minimum, steps[0].from_quantity if steps else 0)
+        minimum = self.orderable_minimum(product_reference, finishing, finishing_sides, details)
         quantities = sorted({minimum, *(tier.from_quantity for tier in tiers if tier.from_quantity > minimum)})
 
         def total(quantity: float) -> float:

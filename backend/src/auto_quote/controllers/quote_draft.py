@@ -68,7 +68,7 @@ from auto_quote.price_lists.calculation import apply_component_edits
 from auto_quote.utils.finishing_text import finishing_key, finishing_lines, named_logo, with_finishing_lines
 from auto_quote.utils.ids import generate_id
 from auto_quote.utils.json_schema import build_strict_object
-from auto_quote.utils.offer_text import FINISHING_LABEL, TEXTILE_SIZE_LABEL, capitalised_line, offer_text
+from auto_quote.utils.offer_text import FINISHING_LABEL, TEXTILE_SIZE_LABEL, capitalised_line, offer_text, tier_order
 from auto_quote.utils.order_tiers import OrderedColour, OrderQuantities, order_quantities
 from auto_quote.utils.quote_title import followed_title, same_kind
 
@@ -828,10 +828,12 @@ class QuoteDraftController:
             return InstructionResult(draft=draft, questions=questions, rejected=rejected)
         original = draft
         changes: list[str] = []
+        not_orderable: list[str] = []
         try:
             last_copy: dict[str, str] = {}
             created: dict[str, str] = {}
             for planned in actions:
+                before = draft
                 # A new position named by its number: the id it got when it was added.
                 action = planned.model_copy(
                     update={
@@ -845,19 +847,32 @@ class QuoteDraftController:
                     continue
                 if action.kind == InstructionActionKind.UPDATE:
                     draft, done = await self._apply_changes(extraction_id, action.position_id, action)
-                    if done:
+                    # A position that was already below the minimum (typed in by hand) keeps its other changes.
+                    refusal = self._not_orderable(draft, action.position_id)
+                    if refusal and not self._not_orderable(before, action.position_id):
+                        draft = await self._save(extraction_id, before, positions_changed=False)
+                        not_orderable.append(refusal)
+                    elif done:
                         changes.append(f"Pos. {action.position_number} geändert: {', '.join(done)}")
                 elif action.kind == InstructionActionKind.COPY:
                     draft, copy_id = await self._copy_position(extraction_id, action.position_id, last_copy.get(action.position_id))
+                    draft, done = await self._apply_changes(extraction_id, copy_id, action)
+                    if refusal := self._not_orderable(draft, copy_id):
+                        draft = await self._save(extraction_id, before, positions_changed=False)
+                        not_orderable.append(refusal)
+                        continue
                     last_copy[action.position_id] = copy_id
                     created[planned.new_id] = copy_id
-                    draft, done = await self._apply_changes(extraction_id, copy_id, action)
                     changes.append(f"Pos. {action.position_number} kopiert" + (f": {', '.join(done)}" if done else ""))
                 elif action.kind == InstructionActionKind.ADD:
                     draft, new_id = await self._add_from_instruction(extraction_id, action)
-                    created[planned.new_id] = new_id
                     follow = action.model_copy(update={"quantity": None, "product_reference": None})
                     draft, done = await self._apply_changes(extraction_id, new_id, follow)
+                    if refusal := self._not_orderable(draft, new_id):
+                        draft = await self._save(extraction_id, before, positions_changed=False)
+                        not_orderable.append(refusal)
+                        continue
+                    created[planned.new_id] = new_id
                     added = draft.positions[_find_index(draft, new_id)]
                     label = _first_line(added.description) + (f" ({added.product_reference})" if added.product_reference else "")
                     changes.append(f"Neue Position: {label}, Menge {added.quantity:g}" + (f"; {', '.join(done)}" if done else ""))
@@ -870,10 +885,64 @@ class QuoteDraftController:
                 if action.kind == InstructionActionKind.REMOVE and any(position.id == action.position_id for position in draft.positions):
                     draft = await self.delete_position(extraction_id, action.position_id)
                     changes.append(f"Pos. {action.position_number} entfernt")
+            draft, tidied = await self._tidied_tiers(extraction_id, draft)
+            changes += tidied
+            if not_orderable:
+                items = [ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=text) for text in not_orderable]
+                draft = await self._save(
+                    extraction_id, draft.model_copy(update={"review_items": [*draft.review_items, *items]}), positions_changed=False
+                )
         except Exception:
             await self.extraction_database.save_draft(extraction_id, original)
             raise
-        return InstructionResult(draft=draft, changes=changes, questions=questions, rejected=rejected)
+        return InstructionResult(draft=draft, changes=changes, questions=questions, rejected=[*rejected, *not_orderable])
+
+    # After an instruction the quantities of each version of an article stand together and ascending, where the version first
+    # appears, and a position that repeats a version with a quantity it already has goes (Tim, 23.12.2026: «auch wenn die anweisung
+    # später kommt, sollen die staffelmengen korrekt geordnet sein und es darf keine doppelten mengen … geben»). The position of an
+    # article's one-off costs moves with it.
+    async def _tidied_tiers(self, extraction_id: str, draft: QuoteDraft) -> tuple[QuoteDraft, list[str]]:
+        heads = [position for position in draft.positions if not position.ancillary_for]
+        order, repeated = tier_order([position.to_quote_line() for position in heads])
+        changes = []
+        shown = [position for position in draft.positions if not position.closing]
+        numbers = {position.id: number for number, position in enumerate(shown, start=1)}
+        for index in sorted(repeated, reverse=True):
+            position = heads[index]
+            draft = await self.delete_position(extraction_id, position.id)
+            changes.append(
+                f"Pos. {numbers.get(position.id, index + 1)} entfernt: gleiche Ausführung und Menge {position.quantity:g} wie darüber"
+            )
+        kept = {position.id for position in draft.positions}
+        attached: dict[str, list[DraftPosition]] = {}
+        for position in draft.positions:
+            if position.ancillary_for:
+                attached.setdefault(position.ancillary_for, []).append(position)
+        ordered = [heads[index] for index in order if heads[index].id in kept]
+        if [position.id for position in ordered] == [position.id for position in draft.positions if not position.ancillary_for]:
+            return draft, changes
+        ids = [item.id for position in ordered for item in [position, *attached.pop(position.id, [])]]
+        ids += [position.id for rest in attached.values() for position in rest]
+        if ids != [position.id for position in draft.positions]:
+            draft = await self.order_positions(extraction_id, DraftPositionOrder(position_ids=ids))
+            changes.append("Staffelmengen aufsteigend geordnet")
+        return draft, changes
+
+    # The tool makes no shop position the shop would not sell (Tim, 23.12.2026): a quantity below the article's minimum or below the
+    # minimum of its finishing is not taken, the salesperson gets the reason under «Zu prüfen». Several colours together count with
+    # their total (tier_quantity).
+    def _not_orderable(self, draft: QuoteDraft, position_id: str) -> str:
+        position = next((position for position in draft.positions if position.id == position_id), None)
+        shop = self.onlineshop_controller
+        if shop is None or position is None or position.source != PositionSource.SHOP or not position.product_reference:
+            return ""
+        minimum = shop.orderable_minimum(position.product_reference, position.finishing, position.finishing_sides, position.variant_text)
+        if not minimum or max(position.quantity, position.tier_quantity) >= minimum:
+            return ""
+        return (
+            f"{_first_line(position.description)}: {position.quantity:g} Stk. nicht übernommen, im Onlineshop erst ab "
+            f"{minimum:g} Stk. bestellbar (mit dieser Veredelung)."
+        )
 
     # What the model sees of a position: no price, no purchase price; a shop article also with its colours, sizes and finishings.
     def _instruction_position(self, number: int, position: DraftPosition) -> dict:
