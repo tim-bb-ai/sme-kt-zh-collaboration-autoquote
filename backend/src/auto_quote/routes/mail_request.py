@@ -7,7 +7,6 @@ from auto_quote.controllers.mail_request import (
     EML_MEDIA_TYPE,
     MailRequestController,
     SampleOrderInput,
-    SampleOrderLink,
     SampleRequest,
 )
 from auto_quote.controllers.user_profile import UserProfileController
@@ -89,13 +88,6 @@ def create_mail_request_router(
             extraction_id, order, user_profile_controller.get_profile(user.id).name
         )
         return Response(content=data, media_type=EML_MEDIA_TYPE, headers={"Content-Disposition": f'attachment; filename="{file_name}"'})
-
-    # The same order as a mailto link: it opens as a new mail in the salesperson's mail program (Tim, 15.12.2026).
-    @router.post(ApiPaths.EXTRACTION_SAMPLE_ORDER_LINK)
-    async def create_sample_order_link(extraction_id: str, order: SampleOrderInput, user: CurrentUser) -> SampleOrderLink:
-        return await mail_request_controller.build_sample_order_mailto(
-            extraction_id, order, user_profile_controller.get_profile(user.id).name
-        )
 
     return router
 

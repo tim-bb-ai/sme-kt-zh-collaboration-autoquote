@@ -23,7 +23,7 @@ from auto_quote.mail.logo_links import download_logo, find_logo_links
 from auto_quote.mail.placeholders import person_details
 from auto_quote.mail.reader import IncomingMail, MailReadError, read_mail
 from auto_quote.mail.reply import Signature, build_reply_eml, signature_from_lines, signature_from_mail, signature_from_template
-from auto_quote.mail.sample_order import SampleOrderTemplateError, SampleRow, fill_sample_order, sample_order_mailto
+from auto_quote.mail.sample_order import SampleOrderTemplateError, SampleRow, fill_sample_order
 from auto_quote.mail.writer import OutgoingAttachment, reply_subject, split_subject
 from auto_quote.models.extraction import (
     Extraction,
@@ -99,11 +99,6 @@ SAMPLE_URGENT_WORDS = re.compile(
     r"\b(dringend\w*|eilig\w*|asap|so schnell wie möglich|schnellstmöglich|express|bis morgen|urgent\w*|au plus vite|urgente)\b",
     re.IGNORECASE,
 )
-
-
-# A mailto link with the sample order; "" when it would be too long for one.
-class SampleOrderLink(BaseModel):
-    url: str
 
 
 class SampleShipping(StrEnum):
@@ -490,12 +485,6 @@ class MailRequestController:
         except SampleOrderTemplateError as e:
             raise ConflictError(str(e)) from e
         return f"Musterbestellung{f'_{number}' if number else ''}_{date.today():%Y-%m-%d}.eml", eml
-
-    # The same order as a link that opens a new mail to the sample store; "" when there are too many samples for a link (the caller
-    # takes the draft above then).
-    async def build_sample_order_mailto(self, extraction_id: str, order: SampleOrderInput, signed_by: str = "") -> SampleOrderLink:
-        template, rows, subject, _, sender = await self._sample_order(extraction_id, order, signed_by)
-        return SampleOrderLink(url=sample_order_mailto(template, rows, subject, sender))
 
     # The store's template, the samples, the subject, the quote number and who signs the order: the person who orders it (signed_by, the
     # user of the tool, Tim 22.12.2026), else the quote's salesperson.

@@ -60,8 +60,7 @@ export interface QuoteWorkspace {
     downloadReplyMail: () => Promise<void>;
     // The project for layout proposals as a JSON file for the AI assistant that creates it in the CRM.
     downloadLayoutProject: () => Promise<void>;
-    // Opens the sample order as a new mail to the sample store, filled with the quote's articles or empty; with too many samples for a
-    // mailto link, it comes as an Outlook draft (.eml).
+    // The sample order to the sample store as an Outlook draft (.eml) with its table, filled with the quote's articles or empty.
     openSampleOrder: (order: SampleOrderInput) => Promise<void>;
     // Hands the quote over to enventa; true when the package was written.
     handOver: (confirm: HandoverConfirmation) => Promise<boolean>;
@@ -290,11 +289,6 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
                 return;
             }
             await runTask(WorkspaceTasks.PREPARING_MAIL, async () => {
-                const link = await quoteDraftService.createSampleOrderLink(extraction.id, order);
-                if (link.url !== "") {
-                    window.location.href = link.url;
-                    return;
-                }
                 const file = await quoteDraftService.createSampleOrderEml(extraction.id, order);
                 downloadFile(file.blob, file.fileName);
             });

@@ -24,7 +24,7 @@ _BODY = re.compile(r"<body\b[^>]*>(.*?)(?:</body>|\Z)", re.IGNORECASE | re.DOTAL
 _PICTURES = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 # Word writes a picture twice: in its own drawing format, inside a conditional comment, and as a normal picture for everyone else.
 # Outlook lists the first one as an attachment, so only the normal picture stays (Tim, 21.12.2026).
-_WORD_DRAWINGS = re.compile(
+WORD_DRAWINGS = re.compile(
     r"<!--\[if[^\]]*\]>(?!<!-->).*?<!\[endif\]-->|<v:shape\b.*?</v:shape>|<!\[if[^>]*>|<!\[endif\]>|(?<=\s)v:shapes=(?:\"[^\"]*\"|'[^']*')",
     re.IGNORECASE | re.DOTALL,
 )
@@ -146,7 +146,7 @@ def build_reply_eml(
         text += "\n\n" + "\n".join(f"{label}: {value}" for label, value in header) + "\n\n" + original.body
         original_styles, original_html = _document_parts(original.html_body)
         styles += original_styles
-        original_html = _PICTURES.sub("", _WORD_DRAWINGS.sub("", original_html))
+        original_html = _PICTURES.sub("", WORD_DRAWINGS.sub("", original_html))
         content += _empty_line() + _header_block(header) + _empty_line() + (original_html or _paragraphs(original.body))
 
     message.set_content(text + "\n", charset="utf-8")
@@ -177,7 +177,7 @@ def build_reply_eml(
 # The signature out of a mail saved from the person's own Outlook: a new, empty mail that holds nothing but the signature.
 def signature_from_mail(mail: IncomingMail) -> Signature:
     styles, content = _document_parts(mail.html_body)
-    content = _WORD_DRAWINGS.sub("", content)
+    content = WORD_DRAWINGS.sub("", content)
     images = []
     for item in mail.attachments:
         if item.content_id and f"cid:{item.content_id}" in content:

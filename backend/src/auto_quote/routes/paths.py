@@ -27,7 +27,6 @@ class ApiPaths:
     EXTRACTION_LAYOUT_PROJECT = f"{EXTRACTION}/layout-project.json"
     EXTRACTION_SAMPLE_REQUEST = f"{EXTRACTION}/sample-request"
     EXTRACTION_SAMPLE_ORDER_EML = f"{EXTRACTION}/sample-order.eml"
-    EXTRACTION_SAMPLE_ORDER_LINK = f"{EXTRACTION}/sample-order-link"
     QUOTE_DRAFT = f"{EXTRACTION}/draft"
     QUOTE_HEADER_OPTIONS = f"{API}/quote-header-options"
     USER_PROFILE = f"{API}/user-profile"

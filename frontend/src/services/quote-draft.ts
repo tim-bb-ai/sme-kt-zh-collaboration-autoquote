@@ -616,11 +616,6 @@ class QuoteDraftService extends ApiClient {
         return this.postForFile(`${EXTRACTIONS_PATH}/${extractionId}/sample-order.eml`, order);
     }
 
-    // The same order as a mailto link that opens a new mail; "" when there are too many samples for a link.
-    createSampleOrderLink(extractionId: string, order: SampleOrderInput): Promise<{ url: string }> {
-        return this.post<{ url: string }>(`${EXTRACTIONS_PATH}/${extractionId}/sample-order-link`, order);
-    }
-
     getQuotePdf(extractionId: string): Promise<DownloadedFile> {
         return this.getFile(`${EXTRACTIONS_PATH}/${extractionId}/quote.pdf`);
     }

@@ -27,8 +27,8 @@ interface Props {
     onClose: () => void;
 }
 
-// «Muster bestellen» (Tim, 14.12.2026): the order to the sample store, opened as a new mail (mailto), filled with the quote's articles
-// (supplier number, link, colour, VK, customer number, way of sending), also when the customer did not ask for samples (Tim,
+// «Muster bestellen» (Tim, 14.12.2026): the order to the sample store as an Outlook draft with the store's table (Tim, 23.12.2026), filled with the
+// quote's articles (supplier number, link, colour, VK, customer number, way of sending), also when the customer did not ask for samples (Tim,
 // 21.12.2026); by choice it opens empty for the salesperson to fill in. Every field can be changed before the mail opens.
 export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose }) => {
     const { t } = useTranslation();
