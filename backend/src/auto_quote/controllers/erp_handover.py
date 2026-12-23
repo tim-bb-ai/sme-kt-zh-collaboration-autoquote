@@ -119,6 +119,7 @@ class ErpHandoverController:
         pdf = await self.extraction_controller.render_quote_pdf(extraction_id)
         customer = draft.customer
         documents = self._documents(extraction_id, draft, await self.extraction_database.get_extraction_by_id(extraction_id), created)
+        documents += self._extension_documents(draft, calculation, [document.file for document, _ in documents])
         positions = [self._position(index + 1, position, _line(calculation, index)) for index, position in enumerate(draft.positions)]
         # A following position of the same article goes over with the text the PDF prints («Ausführung wie oben, jedoch: …») and the
         # line it refers to, so the robot duplicates that position as the guide says («Pos. dupl.»).
@@ -317,6 +318,24 @@ class ErpHandoverController:
                 documents.append(
                     (HandoverDocument(file=file, kind=kind, original_name="Auszug Preisliste", line_numbers=line_numbers), content)
                 )
+        return documents
+
+    # The reference documents of the local extensions (see LocalExtension.handover_documents), named like the others.
+    def _extension_documents(
+        self, draft: QuoteDraft, calculation: QuoteCalculation | None, taken: list[str]
+    ) -> list[tuple[HandoverDocument, Path | bytes]]:
+        documents: list[tuple[HandoverDocument, Path | bytes]] = []
+        prefix = safe_file_name(draft.number or "ohne-Nummer")
+        names = set(taken)
+        for extra in self.extensions.handover_documents(draft, calculation):
+            kind = safe_file_name(extra.kind) or "Dokument"
+            file, count = f"{prefix}_{kind}{extra.suffix}", 1
+            while file in names:
+                count += 1
+                file = f"{prefix}_{kind}_{count}{extra.suffix}"
+            names.add(file)
+            document = HandoverDocument(file=file, kind=extra.kind, original_name=extra.original_name, line_numbers=extra.line_numbers)
+            documents.append((document, extra.content))
         return documents
 
     def _price_list_entry(self, position: DraftPosition) -> bool:

@@ -8,13 +8,14 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from auto_quote.models.quote import QuoteLine
-from auto_quote.models.quote_calculation import CalculatedComponent
+from auto_quote.models.quote_calculation import CalculatedComponent, QuoteCalculation
 from auto_quote.models.quote_draft import DraftPosition, QuoteDraft
 
 
 # Local extensions: optional modules in the data folder (data/erweiterungen/<name>/__init__.py, git-ignored) that a company keeps for
 # itself. The repository holds only this frame: an extension may add or fill rows of a position's P-Konfig, open a page of its own next
-# to the P-Konfig, leave out the template's notice and react to a document replaced in the admin area. Without extensions the tool
+# to the P-Konfig, leave out the template's notice, add reference documents to the handover to the ERP and react to a document replaced
+# in the admin area. Without extensions the tool
 # works as before. Each module defines create_extension(services) and returns a LocalExtension.
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,16 @@ class ExtensionPanel(BaseModel):
 class PositionContext(BaseModel):
     line: QuoteLine
     position: DraftPosition | None = None
+
+
+# A reference document an extension adds to the handover to the ERP, e.g. a calculation it keeps for itself. The kind is part of the
+# file name (<quote number>_<kind><suffix>); line_numbers are the positions of the draft it is about, counted from 1.
+class ExtensionDocument(BaseModel):
+    kind: str
+    content: bytes
+    suffix: str = ".pdf"
+    original_name: str = ""
+    line_numbers: list[int] = []
 
 
 class LocalExtension:
@@ -69,6 +80,10 @@ class LocalExtension:
     # A document of the admin area was replaced (see DocumentSlots); path is the new file.
     def document_replaced(self, document_id: str, path: Path) -> None:
         return None
+
+    # Reference documents for the handover of the quote, made from the draft and its calculation (None without positions).
+    def handover_documents(self, draft: QuoteDraft, calculation: QuoteCalculation | None) -> list[ExtensionDocument]:
+        return []
 
 
 # What the tool hands to the extensions: the data folder and the parts of the app by name (filled while the app is put together).
@@ -112,6 +127,9 @@ class Extensions:
     def document_replaced(self, document_id: str, path: Path) -> None:
         for item in self.items:
             _safe(lambda item=item: item.document_replaced(document_id, path), None)
+
+    def handover_documents(self, draft: QuoteDraft, calculation: QuoteCalculation | None) -> list[ExtensionDocument]:
+        return [document for item in self.items for document in _safe(lambda item=item: item.handover_documents(draft, calculation), [])]
 
     def routers(self) -> list[APIRouter]:
         return [router for item in self.items if (router := _safe(item.router, None)) is not None]
