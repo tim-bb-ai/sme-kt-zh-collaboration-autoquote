@@ -36,6 +36,7 @@ from auto_quote.price_lists.calculation import (
     decimal,
     round_cent,
 )
+from auto_quote.utils.offer_text import tier_groups
 
 
 # Source shown in the P-Konfig for components copied from the ERP's product configurator into the calculation file.
@@ -62,6 +63,8 @@ IMPORT_QUOTA_SOURCES = (PositionSource.CATALOGUE, PositionSource.URL, PositionSo
 IMPORT_QUOTA_LABEL = "IQ"
 # Between the note of purchasing and the lines of the extensions in the Memo field: two empty lines.
 MEMO_SEPARATOR = "\n\n\n"
+# A higher quantity of a price tier should not cost more per piece (Tim, 23.12.2026); it is a point of «Zu prüfen».
+TIER_PRICE_HINT = "Stückpreis {price:.2f} höher als bei {quantity} Stk. ({lower:.2f}), Staffel prüfen"
 MARGIN_CAP_NOTE = "Margen-Obergrenze: LF {before:g} auf {after:g}"
 MARGIN_STEP_NOTE = " (Stufe bis CHF {up_to:g}: {percentage:g} %)"
 # The lowered LF has two decimals as in enventa (Tim, 09.12.2026), cut down so the margin never goes above the limit.
@@ -136,7 +139,7 @@ class QuoteCalculationController:
                         position,
                     )
                 )
-        return QuoteCalculation(lines=lines)
+        return QuoteCalculation(lines=_with_tier_price_hints(quote.lines, lines))
 
     # A position from «URL mit Screenshot» or «Lieferantenofferte» is calculated from the supplier article it carries.
     def _supplier_line(self, line: QuoteLine, position: DraftPosition) -> LineCalculation | None:
@@ -635,6 +638,21 @@ def _margin_percent(price: Decimal, cost_price: Decimal) -> float | None:
     if price == 0:
         return None
     return float(((price - cost_price) / price * HUNDRED).quantize(CENT, rounding=ROUND_HALF_UP))
+
+
+# Within the quantities of one version, each quantity whose price per piece is above the one of the quantity below gets a hint.
+def _with_tier_price_hints(quote_lines: list[QuoteLine], lines: list[LineCalculation]) -> list[LineCalculation]:
+    lines = list(lines)
+    for group in tier_groups(quote_lines):
+        for lower, higher in zip(group, group[1:], strict=False):
+            if quote_lines[higher].quantity <= quote_lines[lower].quantity:
+                continue
+            price, lower_price = lines[higher].quoted_price, lines[lower].quoted_price
+            if price > lower_price + 0.005:
+                quantity = f"{quote_lines[lower].quantity:,.0f}".replace(",", "'")
+                hint = TIER_PRICE_HINT.format(price=price, quantity=quantity, lower=lower_price)
+                lines[higher] = lines[higher].model_copy(update={"checks": [*lines[higher].checks, hint]})
+    return lines
 
 
 POSITION_STEP = 10

@@ -255,6 +255,17 @@ def tier_order(lines: list[QuoteLine]) -> tuple[list[int], list[int]]:
     return grouped, repeated
 
 
+# The quantities of one version of an article (same article, title, colour and text) as indexes, quantities ascending; only versions
+# with more than one quantity.
+def tier_groups(lines: list[QuoteLine]) -> list[list[int]]:
+    versions: dict[tuple[str, ...], list[int]] = {}
+    for index, line in enumerate(lines):
+        if line.type == QuoteLineType.PRODUCT and line.product_reference:
+            key = (_key(line.product_reference), _key(_title(line.description)), *_version(line))
+            versions.setdefault(key, []).append(index)
+    return [sorted(version, key=lambda index: lines[index].quantity) for version in versions.values() if len(version) > 1]
+
+
 # The quote as it is printed (PDF, translation): its lines with the texts of printed_lines.
 def printed_quote(quote: Quote | None) -> Quote | None:
     if quote is None:
