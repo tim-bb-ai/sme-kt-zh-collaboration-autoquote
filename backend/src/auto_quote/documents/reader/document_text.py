@@ -1,3 +1,5 @@
+import asyncio
+
 from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType, get_document_type
 from auto_quote.models.document_file import DocumentFileStorage
 
@@ -14,7 +16,7 @@ async def read_document_text(
     if document_reader is None:
         raise ValueError(f"Unsupported document type: {file_name}")
     content = await document_file_storage.get_document_file_content(file_name)
-    text = document_reader.read_text(content)
+    text = await asyncio.to_thread(document_reader.read_text, content)
     if not text:
         raise ValueError(f"No text found in {file_name}, it may be a scanned document")
     return text

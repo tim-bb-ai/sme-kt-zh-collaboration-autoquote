@@ -5,6 +5,7 @@ import re
 from datetime import date
 from enum import StrEnum
 from pathlib import Path
+from urllib.parse import urlparse
 
 from loguru import logger
 from pydantic import BaseModel
@@ -188,7 +189,7 @@ class MailRequestController:
     async def create_from_mail(self, file_name: str, data: bytes, reply_language: ReplyLanguage, created_by: str = "") -> Extraction:
         mail = await self._receive(file_name, data)
         extraction = await self.extraction_controller.create_extraction(
-            ExtractionInput(message=self._compose_message([mail]), reply_language=reply_language)
+            ExtractionInput(message=await asyncio.to_thread(self._compose_message, [mail]), reply_language=reply_language)
         )
         return await self.extraction_database.save_extraction(extraction.model_copy(update={"mails": [mail], "created_by": created_by}))
 
@@ -202,7 +203,9 @@ class MailRequestController:
             )
         mails = [*self._mails_of(extraction), mail]
         extraction = extraction.model_copy(update={"mails": mails})
-        return await self.extraction_controller.continue_extraction(extraction, self._compose_message(mails, extraction.sales_answers))
+        return await self.extraction_controller.continue_extraction(
+            extraction, await asyncio.to_thread(self._compose_message, mails, extraction.sales_answers)
+        )
 
     # Only the category changes; reading the details again with it is a separate step (reextract), as it costs a model call.
     async def update_attachment(self, extraction_id: str, attachment_id: str, category: AttachmentCategory) -> Extraction:
@@ -228,7 +231,7 @@ class MailRequestController:
         if not extraction.mails:
             raise ConflictError(f"Extraction {extraction_id} was not made from a mail")
         return await self.extraction_controller.continue_extraction(
-            extraction, self._compose_message(extraction.mails, extraction.sales_answers)
+            extraction, await asyncio.to_thread(self._compose_message, extraction.mails, extraction.sales_answers)
         )
 
     # Missing details answered by the salesperson (e.g. the sizes after a call): the run goes on as with a further customer mail.
@@ -241,7 +244,7 @@ class MailRequestController:
         sales_answers = [*(answer for answer in extraction.sales_answers if answer.key not in keys), *given]
         extraction = extraction.model_copy(update={"sales_answers": sales_answers})
         if extraction.mails:
-            message = self._compose_message(extraction.mails, sales_answers)
+            message = await asyncio.to_thread(self._compose_message, extraction.mails, sales_answers)
         else:
             message = extraction.message.split(SALES_ANSWERS_HEADING)[0].rstrip() + "\n\n" + _sales_answers_text(sales_answers)
         return await self.extraction_controller.continue_extraction(extraction, message)
@@ -549,19 +552,30 @@ class MailRequestController:
             return article.erp_supplier_number
         return reference.split("_")[0] if "_" in reference else ""
 
-    # The customer's own link to the article (shop links carry the number as «140-00343» or «variant=140_00344»), else the article's
+    # The customer's own link to the article in the shop (shop links carry the number as «140-00343» or «variant=140_00344»), else the article's
     # shop page, else the maker's page of a supplier article.
     def _sample_link(self, position: DraftPosition, links: list[str]) -> str:
         reference = (position.product_reference or "").strip()
         if reference:
             forms = {reference, reference.replace("_", "-")}
-            found = next((link for link in links if any(form in link for form in forms)), "")
+            # Only links to the shop itself: the sample order goes to colleagues, who trust its links.
+            found = next((link for link in links if self._is_shop_link(link) and any(form in link for form in forms)), "")
             if found:
                 return found
             shop_link = self.onlineshop_controller.product_link(reference, position.color) if self.onlineshop_controller is not None else ""
             if shop_link:
                 return shop_link
         return position.supplier_article.url if position.supplier_article is not None else ""
+
+    def _is_shop_link(self, link: str) -> bool:
+        if self.onlineshop_controller is None:
+            return False
+        try:
+            host = urlparse(link).hostname or ""
+            shop = urlparse(self.onlineshop_controller.get_config().shop_url).hostname or ""
+        except ValueError:
+            return False
+        return bool(shop) and host.removeprefix("www.") == shop.removeprefix("www.")
 
     def _staff_code(self, name: str) -> str:
         if not name.strip() or self.staff_directory is None:
@@ -573,7 +587,7 @@ class MailRequestController:
 
     async def _receive(self, file_name: str, data: bytes) -> ReceivedMail:
         try:
-            incoming = read_mail(file_name, data)
+            incoming = await asyncio.to_thread(read_mail, file_name, data)
         except MailReadError as e:
             raise ConflictError(str(e)) from e
         mail_id = generate_id()
@@ -586,7 +600,9 @@ class MailRequestController:
             attachment_id = generate_id()
             stored_name = f"{index + 1:02d}_{safe_file_name(incoming_attachment.file_name)}"
             (folder / stored_name).write_bytes(incoming_attachment.data)
-            text = read_attachment_text(incoming_attachment.file_name, incoming_attachment.data, self.document_readers)
+            text = await asyncio.to_thread(
+                read_attachment_text, incoming_attachment.file_name, incoming_attachment.data, self.document_readers
+            )
             texts[attachment_id] = text
             rule = classify_by_rule(incoming_attachment.file_name, len(incoming_attachment.data), incoming_attachment.inline)
             attachments.append(

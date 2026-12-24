@@ -8,6 +8,7 @@ from email.utils import formataddr
 
 from auto_quote.mail.placeholders import fill_html_placeholders, fill_placeholders
 from auto_quote.mail.reader import IncomingMail, html_to_text
+from auto_quote.mail.safe_html import safe_mail_html
 from auto_quote.mail.writer import OutgoingAttachment
 from auto_quote.models.quote import QuoteLanguage
 
@@ -20,8 +21,6 @@ SIGNATURE_CID_PREFIX = "signatur-"
 _STYLE = re.compile(r"<style\b.*?</style>", re.IGNORECASE | re.DOTALL)
 _SCRIPT = re.compile(r"<script\b.*?</script>", re.IGNORECASE | re.DOTALL)
 _BODY = re.compile(r"<body\b[^>]*>(.*?)(?:</body>|\Z)", re.IGNORECASE | re.DOTALL)
-# Pictures of the customer's mail (their logo, their signature) stay out: only the quote is attached (Tim, 21.12.2026).
-_PICTURES = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
 # Word writes a picture twice: in its own drawing format, inside a conditional comment, and as a normal picture for everyone else.
 # Outlook lists the first one as an attachment, so only the normal picture stays (Tim, 21.12.2026).
 WORD_DRAWINGS = re.compile(
@@ -128,9 +127,10 @@ def build_reply_eml(
     if to_email:
         message["To"] = formataddr((to_name, to_email)) if to_name else to_email
     message["Subject"] = subject
-    if original is not None and original.message_id:
+    # Outlook sorts the reply into the conversation by these; a mail with a broken id just starts a new one.
+    if original is not None and original.message_id.isascii() and original.message_id:
         message["In-Reply-To"] = original.message_id
-        message["References"] = " ".join([*original.references, original.message_id])
+        message["References"] = " ".join([*(reference for reference in original.references if reference.isascii()), original.message_id])
 
     text = body.strip()
     styles = ""
@@ -144,9 +144,9 @@ def build_reply_eml(
     if original is not None:
         header = _header_lines(original, language)
         text += "\n\n" + "\n".join(f"{label}: {value}" for label, value in header) + "\n\n" + original.body
-        original_styles, original_html = _document_parts(original.html_body)
+        # Pictures of the customer's mail (their logo, their signature) stay out: only the quote is attached (Tim, 21.12.2026).
+        original_styles, original_html = safe_mail_html(original.html_body)
         styles += original_styles
-        original_html = _PICTURES.sub("", WORD_DRAWINGS.sub("", original_html))
         content += _empty_line() + _header_block(header) + _empty_line() + (original_html or _paragraphs(original.body))
 
     message.set_content(text + "\n", charset="utf-8")

@@ -25,10 +25,7 @@
     },
     "devDependencies": {
         "@tailwindcss/vite": "^4.1.18",
-        "@tanstack/devtools-vite": "0.8.5",
         "@tanstack/eslint-config": "0.4.0",
-        "@tanstack/react-devtools": "0.10.13",
-        "@tanstack/react-router-devtools": "1.167.2",
         "@tanstack/router-cli": "1.167.46",
         "@tanstack/router-plugin": "1.168.48",
         "@types/node": "^22.10.2",

@@ -30,8 +30,7 @@ from auto_quote.controllers.translation import TranslationController
 from auto_quote.controllers.usage import UsageTracker
 from auto_quote.controllers.user_profile import UserProfileController
 from auto_quote.documents.reader.document_reader import DocumentType
-from auto_quote.documents.reader.docx import DOCXDocumentReader
-from auto_quote.documents.reader.pdf import PDFDocumentReader
+from auto_quote.documents.reader.isolated import IsolatedDocumentReader
 from auto_quote.documents.reader.txt import TXTDocumentReader
 from auto_quote.documents.renderer.quote_renderer import QuoteRenderer
 from auto_quote.documents.renderer.reportlab import ReportLabQuoteRenderer
@@ -65,6 +64,7 @@ from auto_quote.routes.translation import create_translation_router
 from auto_quote.routes.usage import UsageScopeMiddleware, create_usage_router
 from auto_quote.routes.user_profile import create_user_profile_router
 from auto_quote.server import create_app
+from auto_quote.utils.request_guard import RequestGuardMiddleware
 
 
 BACKEND_FOLDER = Path(__file__).resolve().parents[2]
@@ -149,7 +149,11 @@ embedding_model = OpenAIEmbeddingModel(
 )
 
 # One reader per supported document type; files of any other type are ignored.
-document_readers = {DocumentType.PDF: PDFDocumentReader(), DocumentType.DOCX: DOCXDocumentReader(), DocumentType.TXT: TXTDocumentReader()}
+document_readers = {
+    DocumentType.PDF: IsolatedDocumentReader(DocumentType.PDF),
+    DocumentType.DOCX: IsolatedDocumentReader(DocumentType.DOCX),
+    DocumentType.TXT: TXTDocumentReader(),
+}
 document_file_storage = FileSystemDocumentFileStorage(folder=DATA_FOLDER / "documents")
 indexed_document_database = JSONFileIndexedDocumentDatabase(json_file_path=DATA_FOLDER / "indexed_documents.json")
 document_vector_store = ChromaDocumentVectorStore(db_path=DATA_FOLDER / "chroma")
@@ -356,3 +360,5 @@ document_slot_controller = DocumentSlotController(
 app.include_router(
     create_extensions_router(extensions=extensions, document_slot_controller=document_slot_controller, auth_provider=auth_provider)
 )
+# Added last, so it sees every request first.
+app.add_middleware(RequestGuardMiddleware)

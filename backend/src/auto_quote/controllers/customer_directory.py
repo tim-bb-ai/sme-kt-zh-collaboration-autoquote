@@ -157,6 +157,13 @@ FREE_MAIL_DOMAINS = {
 _ADDRESS = re.compile(r"[\w.+-]+@[\w.-]+")
 
 
+# Whether the customer list knows the address or its mail domain (not a free-mail one) for this customer.
+def is_customer_address(customer: Customer, email: str) -> bool:
+    address = email.strip().casefold()
+    domain = address.rpartition("@")[2]
+    return address in _addresses(customer) or (domain not in FREE_MAIL_DOMAINS and domain in _domains(customer))
+
+
 def _addresses(customer: Customer) -> set[str]:
     return {address.casefold() for address in _ADDRESS.findall(customer.email)}
 

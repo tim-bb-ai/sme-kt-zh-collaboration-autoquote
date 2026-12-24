@@ -1,11 +1,13 @@
 import re
-from io import BytesIO
 from pathlib import PurePath
 
-from openpyxl import load_workbook
+from loguru import logger
 
 from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType, get_document_type
+from auto_quote.documents.reader.isolated import read_isolated
+from auto_quote.documents.reader.worker import EXCEL
 from auto_quote.models.received_mail import AttachmentCategory
+from auto_quote.utils.untrusted import tame_text
 
 
 # Reading and first sorting of mail attachments, without the model. What the rules cannot decide is left to the model
@@ -19,7 +21,6 @@ IGNORED_EXTENSIONS = {".ics", ".vcf", ".p7s", ".p7m"}
 SMALL_IMAGE_BYTES = 20_000
 # Outlook names pictures pasted into the mail text image001.png, image002.jpg, ...
 PASTED_IMAGE = re.compile(r"^image\d{3}\.(png|jpe?g|gif)$", re.IGNORECASE)
-MAX_EXCEL_ROWS = 400
 
 
 def classify_by_rule(file_name: str, size: int, inline: bool) -> tuple[AttachmentCategory, str] | None:
@@ -50,28 +51,14 @@ def read_attachment_text(file_name: str, data: bytes, document_readers: dict[Doc
     extension = PurePath(file_name).suffix.lower()
     try:
         if extension in EXCEL_EXTENSIONS:
-            return _read_excel(data) or None
+            return tame_text(read_isolated(EXCEL, data)) or None
         document_type = get_document_type(file_name)
         if document_type is None or document_type not in document_readers:
             return None
-        return document_readers[document_type].read_text(data) or None
-    except Exception:
+        return tame_text(document_readers[document_type].read_text(data)) or None
+    except Exception as e:
+        logger.warning(f"Attachment {file_name} could not be read: {e}")
         return None
-
-
-def _read_excel(data: bytes) -> str:
-    workbook = load_workbook(BytesIO(data), read_only=True, data_only=True)
-    parts = []
-    for sheet in workbook.worksheets:
-        rows = []
-        for row in sheet.iter_rows(max_row=MAX_EXCEL_ROWS, values_only=True):
-            values = [str(value) for value in row if value is not None and str(value).strip()]
-            if values:
-                rows.append(" | ".join(values))
-        if rows:
-            parts.append(f"[{sheet.title}]\n" + "\n".join(rows))
-    workbook.close()
-    return "\n\n".join(parts).strip()
 
 
 def safe_file_name(file_name: str) -> str:

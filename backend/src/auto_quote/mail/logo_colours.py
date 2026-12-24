@@ -5,6 +5,8 @@ from pathlib import Path
 
 from loguru import logger
 
+from auto_quote.utils.untrusted import MAX_IMAGE_PIXELS
+
 
 # Counts the print colours of a logo picture (PNG, JPG, GIF, BMP, WebP): the tool then quotes a print with that many colours instead
 # of guessing one (Tim, 10.12.2026, R01: both logos red and black, quoted 1-farbig). SVG files are read for their fill and stroke
@@ -20,6 +22,7 @@ SAME_DIRECTION = 0.975
 # A colour needs this share of the inked pixels to count; smaller ones are shadows or noise.
 MIN_SHARE = 0.03
 MAX_COLOURS = 6
+MAX_SVG_BYTES = 5 * 1024 * 1024
 # A lighter shade of the same colour is a print colour of its own when it fills areas (Tim, 10.12.2026, R02: dark and light green,
 # quoted 2-farbig). A pixel is part of an area when its neighbours up to this distance have nearly its colour; soft edges never are.
 AREA_REACH = 2
@@ -33,13 +36,20 @@ SHADE_DISTANCE = 0.2
 
 def count_logo_colours(file_name: str, data: bytes) -> tuple[int, list[str]] | None:
     if Path(file_name).suffix.lower() == SVG_EXTENSION:
-        return count_svg_colours(data)
+        try:
+            return count_svg_colours(data) if len(data) <= MAX_SVG_BYTES else None
+        except ValueError as e:
+            logger.warning(f"Logo {file_name} could not be read: {e}")
+            return None
     if Path(file_name).suffix.lower() not in IMAGE_EXTENSIONS:
         return None
     try:
         from PIL import Image
 
-        image = Image.open(io.BytesIO(data)).convert("RGBA")
+        image = Image.open(io.BytesIO(data))
+        if image.width * image.height > MAX_IMAGE_PIXELS:
+            raise ValueError(f"{image.width} x {image.height} pixels")
+        image = image.convert("RGBA")
     # Any unreadable picture just has no colour count.
     except Exception as e:
         logger.warning(f"Logo {file_name} could not be read: {e}")
@@ -143,7 +153,7 @@ def logo_colours_line(file_name: str, colours: tuple[int, list[str]]) -> str:
 
 # SVG: the colours its shapes are filled or outlined with (attributes, style attributes and the style sheet). Without any colour the
 # shapes are black. Gradients and embedded pictures give no count, like photos. The text is searched, not parsed as XML.
-_SVG_PAINT = re.compile(r"(?<![-\w])(?:fill|stroke)\s*[:=]\s*[\"']?\s*([^;\"'\s>}]+)", re.IGNORECASE)
+_SVG_PAINT = re.compile(r"(?<![-\w])(?:fill|stroke)\s*[:=]\s*(?:[\"']\s*)?([^;\"'\s>}]+)", re.IGNORECASE)
 _SVG_SHAPE = re.compile(r"<(?:path|rect|circle|ellipse|polygon|polyline|line|text)\b", re.IGNORECASE)
 _SVG_NO_COUNT = re.compile(r"<(?:linearGradient|radialGradient|image|pattern)\b", re.IGNORECASE)
 _HEX = re.compile(r"^#([0-9a-f]{3}|[0-9a-f]{6})$", re.IGNORECASE)
@@ -176,6 +186,8 @@ def count_svg_colours(data: bytes) -> tuple[int, list[str]] | None:
             continue
         if all(max(abs(p - q) for p, q in zip(rgb, other, strict=True)) > AREA_TOLERANCE for other in colours):
             colours.append(rgb)
+            if len(colours) > MAX_COLOURS:
+                return None
     if not colours:
         return (1, ["Schwarz"]) if _SVG_SHAPE.search(text) else None
     names: list[str] = []

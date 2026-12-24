@@ -64,7 +64,7 @@ class DocumentSlotController:
     def _slot(self, document_id: str) -> DocumentSlot:
         slot = next((slot for slot in self._slots() if slot.id == document_id), None)
         if slot is None:
-            raise NotFoundError(f"Dokument {document_id} nicht gefunden")
+            raise NotFoundError("Dokument", document_id)
         return slot
 
     def _path(self, slot: DocumentSlot) -> Path:
@@ -104,7 +104,7 @@ class DocumentSlotController:
     def file(self, document_id: str) -> Path:
         path = self._path(self._slot(document_id))
         if not path.is_file():
-            raise NotFoundError("Datei fehlt")
+            raise NotFoundError("Datei", document_id)
         return path
 
     # The new file replaces the current one, which goes to the archive first; then the extensions hear of it.
@@ -127,7 +127,7 @@ class DocumentSlotController:
         slot = self._slot(document_id)
         source = self._archive(slot) / Path(version).name
         if not source.is_file():
-            raise NotFoundError("Version nicht gefunden")
+            raise NotFoundError("Version", version)
         content = source.read_bytes()
         path = self._path(slot)
         self._keep(slot, path)

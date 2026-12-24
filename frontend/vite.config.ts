@@ -1,5 +1,4 @@
 import { defineConfig, searchForWorkspaceRoot } from "vite";
-import { devtools } from "@tanstack/devtools-vite";
 
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 
@@ -13,7 +12,7 @@ const BRANDING_FOLDER = "../branding";
 
 const config = defineConfig({
     resolve: { tsconfigPaths: true },
-    plugins: [devtools(), tailwindcss(), tanstackRouter({ target: "react", autoCodeSplitting: true }), viteReact()],
+    plugins: [tailwindcss(), tanstackRouter({ target: "react", autoCodeSplitting: true }), viteReact()],
     server: {
         proxy: {
             "/api": BACKEND_URL,

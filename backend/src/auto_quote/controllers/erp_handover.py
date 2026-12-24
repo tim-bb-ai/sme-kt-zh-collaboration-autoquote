@@ -189,7 +189,7 @@ class ErpHandoverController:
 
     # One folder per handover: <quote number>_<date>-<time>; a second handover of the same quote gets its own folder.
     def _new_folder(self, number: str, created: datetime) -> Path:
-        name = f"{number or 'ohne-Nummer'}_{created:%Y%m%d-%H%M%S}"
+        name = f"{safe_file_name(number or 'ohne-Nummer')}_{created:%Y%m%d-%H%M%S}"
         folder = self.handover_folder / name
         suffix = 2
         while folder.exists():
@@ -358,7 +358,7 @@ class ErpHandoverController:
     # A source file is stored with the supplier articles, or (an offer read from the customer's mail) is an attachment of the run.
     def _source_file(self, extraction_id: str, name: str, extraction: Extraction) -> Path | None:
         if self.supplier_files_folder is not None:
-            stored = self.supplier_files_folder / safe_file_name(extraction_id) / name
+            stored = self.supplier_files_folder / safe_file_name(extraction_id) / Path(name).name
             if stored.is_file():
                 return stored
         if self.requests_folder is not None:

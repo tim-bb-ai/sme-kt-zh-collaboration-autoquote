@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import html
+import http.client
 import json
 import math
 import mimetypes
@@ -43,7 +44,9 @@ from auto_quote.models.supplier_article import (
 )
 from auto_quote.price_lists.calculation import EXCHANGE_RATE_LABEL, SUPPLIER_FACTOR_LABEL, calculate_components, sales_price
 from auto_quote.utils.json_schema import build_strict_object
-from auto_quote.utils.public_url import PublicRedirects, is_public_url
+from auto_quote.utils.markup import drop_elements, drop_tags
+from auto_quote.utils.public_url import is_public_url, open_public_url, read_limited
+from auto_quote.utils.untrusted import tame_text
 
 
 CHF = "CHF"
@@ -56,8 +59,6 @@ MAX_PAGE_CHARS = 15_000
 MAX_OFFER_CHARS = 30_000
 MAX_IMAGES = 8
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
-_SCRIPT = re.compile(r"<(script|style|noscript|svg)\b.*?</\1>", re.IGNORECASE | re.DOTALL)
-_TAG = re.compile(r"<[^>]+>")
 _SPACE = re.compile(r"[ \t\r\f\v]+")
 _BLANK_LINES = re.compile(r"\n\s*\n+")
 
@@ -323,7 +324,7 @@ class SupplierArticleController:
 
     # A stored screenshot or offer of the run, or the attachment of the run's mails it was read from.
     async def source_file(self, extraction_id: str, file_name: str) -> UploadedFile:
-        path = self.files_folder / safe_file_name(extraction_id) / safe_file_name(file_name)
+        path = self.files_folder / safe_file_name(extraction_id) / PurePath(file_name).name
         if path.is_file():
             return UploadedFile(file_name=path.name, content_type=mimetypes.guess_type(path.name)[0] or "", data=path.read_bytes())
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -650,13 +651,13 @@ def _page_text(url: str) -> tuple[str, str | None]:
         return "", "Adresse nicht öffentlich erreichbar, nur die Screenshots werden verwendet"
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "de-CH,de;q=0.9"})
     try:
-        with urllib.request.build_opener(PublicRedirects()).open(request, timeout=PAGE_TIMEOUT_SECONDS) as response:
+        with open_public_url(request, timeout=PAGE_TIMEOUT_SECONDS) as response:
             charset = response.headers.get_content_charset() or "utf-8"
-            raw = response.read(3_000_000).decode(charset, errors="replace")
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+            raw = read_limited(response, 3_000_000).decode(charset, errors="replace")
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, LookupError, ValueError) as e:
         logger.info(f"Supplier page {url} not readable: {e}")
         return "", "Seite nicht lesbar, nur die Screenshots werden verwendet"
-    text = html.unescape(_TAG.sub("\n", _SCRIPT.sub(" ", raw)))
+    text = tame_text(html.unescape(drop_tags(drop_elements(raw, ("script", "style", "noscript", "svg"), " "), "\n")))
     lines = [_SPACE.sub(" ", line).strip() for line in text.splitlines()]
     text = _BLANK_LINES.sub("\n", "\n".join(line for line in lines if line)).strip()
     return text[:MAX_PAGE_CHARS], None if text else "Seite ohne lesbaren Text, nur die Screenshots werden verwendet"

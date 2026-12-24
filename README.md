@@ -191,7 +191,7 @@ uv sync
 make dev
 ```
 
-The API is served on [http://localhost:8000](http://localhost:8000), with its interactive docs on `/docs`. `make dev` reloads on code
+The API is served on [http://localhost:8000](http://localhost:8000), with its interactive docs on `/docs` when `API_DOCS=true` is set. `make dev` reloads on code
 changes; restart it after changing the env file or the JSON files in `backend/data/` by hand.
 
 Lint and format:

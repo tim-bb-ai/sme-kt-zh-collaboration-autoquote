@@ -1,3 +1,4 @@
+import os
 from collections.abc import Awaitable, Callable
 
 from fastapi import FastAPI, Request, status
@@ -39,7 +40,11 @@ def create_app(
     product_controller: ProductController,
     auth_provider: AuthProvider,
 ) -> FastAPI:
-    app = FastAPI(title=APP_TITLE)
+    # The interactive docs load their scripts from another server, so they are there only when asked for.
+    has_docs = os.getenv("API_DOCS", "false").lower() == "true"
+    app = FastAPI(
+        title=APP_TITLE, docs_url="/docs" if has_docs else None, redoc_url=None, openapi_url="/openapi.json" if has_docs else None
+    )
     app.include_router(
         create_extraction_configuration_router(
             extraction_configuration_controller=extraction_configuration_controller, auth_provider=auth_provider

@@ -15,7 +15,10 @@ from auto_quote.models.received_mail import AttachmentUpdate
 from auto_quote.routes.paths import ApiPaths
 
 
-SCRIPTABLE_TYPES = {"image/svg+xml", "text/html", "application/xhtml+xml", "text/xml", "application/xml"}
+# Only these open in the browser; a customer's file of any other type (a web page, a script) is downloaded, never shown by the tool.
+INLINE_TYPES = {"application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "text/plain"}
+SVG_TYPE = "image/svg+xml"
+DOWNLOAD_TYPE = "application/octet-stream"
 
 
 def create_mail_request_router(
@@ -57,11 +60,16 @@ def create_mail_request_router(
     @router.get(ApiPaths.EXTRACTION_ATTACHMENT)
     async def get_attachment(extraction_id: str, attachment_id: str, user: CurrentUser) -> Response:
         attachment, data = await mail_request_controller.get_attachment(extraction_id, attachment_id)
-        media_type = attachment.content_type or "application/octet-stream"
-        headers = {"Content-Disposition": f"inline; filename*=UTF-8''{_quote(attachment.file_name)}", "X-Content-Type-Options": "nosniff"}
-        # A customer's SVG or HTML file may carry scripts: shown inline, it runs without them.
-        if media_type in SCRIPTABLE_TYPES:
-            headers["Content-Security-Policy"] = "sandbox"
+        media_type = attachment.content_type.split(";")[0].strip().lower()
+        opens = media_type in INLINE_TYPES or media_type == SVG_TYPE
+        headers = {
+            "Content-Disposition": f"{'inline' if opens else 'attachment'}; filename*=UTF-8''{_quote(attachment.file_name)}",
+            "X-Content-Type-Options": "nosniff",
+        }
+        # A drawing may carry scripts and links to other servers: it is shown without either.
+        if media_type == SVG_TYPE:
+            headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+        media_type = media_type if opens else DOWNLOAD_TYPE
         return Response(content=data, media_type=media_type, headers=headers)
 
     @router.get(ApiPaths.EXTRACTION_FOLLOW_UP_EML)

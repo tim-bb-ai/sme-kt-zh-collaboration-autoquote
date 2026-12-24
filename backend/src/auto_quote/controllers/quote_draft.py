@@ -8,7 +8,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from auto_quote.controllers.customer_directory import CustomerDirectory
+from auto_quote.controllers.customer_directory import CustomerDirectory, is_customer_address
 from auto_quote.controllers.onlineshop import (
     FINISHING_SEPARATOR,
     FINISHING_TEXT_PREFIX,
@@ -113,6 +113,7 @@ PHONE_FIELD_KEYS = ("telefon", "phone")
 QUESTION_FIELD_KEYS = ("fragen", "questions")
 MAX_SUGGESTIONS = 3
 REVIEW_MISSING_PRODUCT = "Kein Shopartikel gefunden für «{description}»"
+REVIEW_SENDER = "Absender prüfen: {email} ist beim Kunden {company} ({number}) nicht hinterlegt, erkannt nur am Firmennamen"
 REVIEW_CUSTOMER_QUESTION = "{question}"
 REVIEW_EMPTY_LINE = "Leere Zeile «{description}» ohne Artikel und ohne Preis weggelassen; bitte prüfen, ob sie in die Offerte gehört"
 REVIEW_GRAPHIC_LINE = (
@@ -427,7 +428,13 @@ class QuoteDraftController:
         logger.info(
             f"Customer {found.number} taken from the customer list for the request of {draft.customer.email or draft.customer.company}"
         )
-        return draft.model_copy(update={"customer": customer, "header": header})
+        review_items = list(draft.review_items)
+        email = draft.customer.email
+        # Anyone can write a known company's name into a mail, so sales looks at the sender before the quote goes out.
+        if email and not is_own_address(email, self.own_mail_domains) and not is_customer_address(found, email):
+            text = REVIEW_SENDER.format(company=found.company, number=found.number, email=email)
+            review_items.append(ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=text))
+        return draft.model_copy(update={"customer": customer, "header": header, "review_items": review_items})
 
     async def get_draft(self, extraction_id: str) -> QuoteDraft:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
