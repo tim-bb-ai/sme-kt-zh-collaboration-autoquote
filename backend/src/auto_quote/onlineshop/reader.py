@@ -1,5 +1,4 @@
 import csv
-import re
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,7 +27,6 @@ from auto_quote.onlineshop.models import (
 ARTICLE_FAMILY_PREFIX = "article_"
 TECHNIQUE_FAMILY = "drucktechnik"
 ERP_DESIGNATION_FIELD = "Druckbezeichnung_eNVenta-de_CH"
-ERP_ARTICLE_PATTERN = re.compile(r"\d+_[A-Za-z0-9_.\-]+")
 DISCOUNT_GROUP_FAMILY = "rabattgruppe"
 SUPPLIER_FAMILY = "lieferant"
 # The export's colour fields of a variant: the main colour, then the colours of further parts (e.g. clip, button).
@@ -264,7 +262,7 @@ def read_techniques(techniques_file: Path) -> dict[str, PrintTechnique]:
                 setup_currency=(row.get("drucktechnik_setupkosten_currency") or "CHF").strip() or "CHF",
                 setup_sales=_number(row.get("drucktechnik_setupkosten_sales")),
                 supplier=(row.get("supplier") or "").strip(),
-                erp_article=_erp_article(row.get(ERP_DESIGNATION_FIELD)),
+                erp_article=_text(row.get(ERP_DESIGNATION_FIELD)),
             )
     return techniques
 
@@ -297,7 +295,7 @@ def _json_technique(record: dict[str, Any]) -> PrintTechnique | None:
         setup_sales=_number(record.get("drucktechnik_setupkosten_sales")),
         supplier=_text(record.get("supplier")),
         lead_times=lead_times,
-        erp_article=_erp_article(record.get(ERP_DESIGNATION_FIELD)),
+        erp_article=_text(record.get(ERP_DESIGNATION_FIELD)),
     )
 
 
@@ -311,13 +309,6 @@ def _lead_times(items: Any, from_key: str, days_key: str) -> list[LeadTime]:
         ),
         key=lambda lead_time: lead_time.from_quantity,
     )
-
-
-# The technique's ERP designation is its article number when it is a single code like «<supplier>_s1_sd_2»; a text such as «<supplier>·Prägung»
-# only describes it.
-def _erp_article(value: Any) -> str:
-    text = _text(value)
-    return text if ERP_ARTICLE_PATTERN.fullmatch(text) else ""
 
 
 def _discount_steps(items: Any) -> list[DiscountStep]:

@@ -34,8 +34,8 @@ class PrintTechnique(BaseModel):
     supplier: str = ""
     # Working days the print takes, from a quantity on (lieferzeit_drucktechnik); empty when the export has none.
     lead_times: list[LeadTime] = []
-    # The ERP article of the technique where the export names one: its ERP designation is then a single code (<number>_…), not a text
-    # with spaces or separators. Empty otherwise: the technique's own code is its number.
+    # The short name of the technique in the ERP (its ERP designation in the export): the article number there when the technique's own
+    # code is too long. Empty when the export has none.
     erp_article: str = ""
 
 

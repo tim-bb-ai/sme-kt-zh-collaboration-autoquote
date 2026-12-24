@@ -56,9 +56,12 @@ ARTICLE_PLACEHOLDER = "{article}"
 # Endings of the rows the online shop and the price lists give a finishing's one-off costs and handling (e.g. "<technique>_setup").
 ABOVE_STEPS_NOTE = "Über der höchsten Stufe: Artikel «inklusive» mit dem Betrag, bitte prüfen"
 ABOVE_STEPS_WARNING = "Nebenkosten über der höchsten Stufe: EK als VP übernommen, bitte prüfen"
-# The longest article number the ERP takes: 30 characters, five of them kept for endings such as «_P» (Tim, 23.12.2026).
-ERP_NUMBER_LENGTH = 25
-LONG_NUMBER_NOTE = "Artikelnummer mit {length} Zeichen zu lang für das ERP (höchstens {limit}), im PIM kürzen"
+# The ERP takes article numbers of up to 30 characters. A technique's code of up to 25 is its number there, a longer one goes by its
+# short name from the export (Tim, 24.12.2026); both get the ending of the P-Konfig.
+ERP_NUMBER_LENGTH = 30
+ERP_CODE_LENGTH = 25
+ERP_NUMBER_ENDING = "_P"
+LONG_NUMBER_NOTE = "Artikelnummer mit «{ending}» {length} Zeichen lang, das ERP erlaubt {limit}: kurze Nummer im PIM eintragen"
 ANCILLARY_LABEL = "Nebenkosten"
 # Margen-Obergrenze (Tim, 08.12.2026): it applies to articles entered new, from a URL or a supplier offer, only.
 MARGIN_CAP_SOURCES = (PositionSource.URL, PositionSource.SUPPLIER_OFFER)
@@ -291,12 +294,11 @@ class QuoteCalculationController:
             elif row.reference.endswith(HANDLING_SUFFIX) and settings.handling_article:
                 changes = {"reference": settings.handling_article}
             elif row.group == ComponentGroup.FINISHING and (technique := self._shop_technique(row)) is not None:
-                # A shop technique is an ERP article of its own: named with its ERP designation in the export where that is an article
-                # number, else with its own code (Tim, 14. and 23.12.2026). The ERP takes no longer number than the limit.
-                reference = technique.erp_article or row.reference
+                # A shop technique is an ERP article of its own, named with its code or, when that is too long, its short name.
+                reference = row.reference if len(row.reference) <= ERP_CODE_LENGTH else technique.erp_article or row.reference
                 changes = {"reference": reference}
-                if len(reference) > ERP_NUMBER_LENGTH:
-                    text = LONG_NUMBER_NOTE.format(length=len(reference), limit=ERP_NUMBER_LENGTH)
+                if (length := len(reference + ERP_NUMBER_ENDING)) > ERP_NUMBER_LENGTH:
+                    text = LONG_NUMBER_NOTE.format(ending=ERP_NUMBER_ENDING, length=length, limit=ERP_NUMBER_LENGTH)
                     changes["note"] = f"{text}; {row.note}".strip("; ")
             elif row.reference.endswith(FINISHING_SUFFIX):
                 # The finishing of a supplier article by its kind (engraving, embroidery ...), else the general finishing article.
