@@ -88,6 +88,10 @@ class SalesAnswersInput(BaseModel):
 
 class Extraction(ExtractionInput, ExtractionResult):
     id: str
+    # Empty only for a quote started without a request (see started_empty), until a customer mail is added.
+    message: str = ""
+    # Started by the salesperson as an empty quote, without a request to read (Tim, 24.12.2026).
+    started_empty: bool = False
     adjustments: list[QuoteAdjustment]
     draft: QuoteDraft | None = None
     # The customer mails the run was made from, oldest first; empty for a run started from pasted text.
@@ -112,6 +116,11 @@ class ExtractionDatabase(ABC):
 
     @abstractmethod
     async def get_extraction_by_id(self, extraction_id: str) -> Extraction:
+        pass
+
+    # A run without a request: nothing was read, the salesperson fills in the draft by hand.
+    @abstractmethod
+    async def create_empty_extraction(self, created_by: str) -> Extraction:
         pass
 
     # Stores the whole extraction as given, e.g. after a further customer mail changed the message and the result.

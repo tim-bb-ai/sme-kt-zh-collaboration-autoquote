@@ -26,6 +26,8 @@ body {
     --font-mono: ui-monospace, monospace;
     --color-ink: var(--ink);
     --color-surface: var(--surface);
+    --color-canvas: var(--canvas);
+    --shadow-panel: 0 1px 3px rgb(0 0 0 / 0.04), 0 4px 14px rgb(0 0 0 / 0.03);
     --color-highlight: var(--highlight);
     --color-warning: var(--warning);
     --color-warning-foreground: var(--warning-foreground);
@@ -76,7 +78,7 @@ body {
     --color-bb-grau-dunkel: #4b4b4b;
 }
 
-/* bb look: white ground, neutral greys and black ink, with the bb CI colours as accents; 4px radius. The brand colours (--primary,
+/* bb look: white panels on a very light grey, black ink, with the bb CI colours as accents; 10px radius (Tim, 24.12.2026). The brand colours (--primary,
    --ink) and the optional brand font (--brand-font) come from branding/branding.json. */
 :root {
     --background: #ffffff;
@@ -97,10 +99,12 @@ body {
     --input: #c9c9c9;
     --ring: var(--primary);
     --surface: #f3f3f3;
+    /* The page behind the white panels. */
+    --canvas: #f8f8f8;
     --highlight: #e4e4e4;
     --warning: #f59e0b;
     --warning-foreground: #000000;
-    --radius: 0.25rem;
+    --radius: 0.625rem;
 }
 
 @layer base {

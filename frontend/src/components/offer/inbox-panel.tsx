@@ -4,11 +4,10 @@ import { useTranslation } from "react-i18next";
 import { RefreshCw, Upload } from "lucide-react";
 import { cn } from "cn";
 import { ActionButton, Panel, PanelLabel } from "@/components/offer/fields";
+import { MAIL_FILE_TYPES, isMailFile } from "@/lib/mail-file";
 import { AttachmentCategories, quoteDraftService } from "@/services/quote-draft";
 import type { AttachmentCategory, ReceivedAttachment } from "@/services/quote-draft";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
-
-const MAIL_EXTENSIONS = [".msg", ".eml"];
 
 const CATEGORY_CLASS_NAMES: Record<AttachmentCategory, string> = {
     [AttachmentCategories.REQUEST]: "bg-bb-blau-25",
@@ -26,8 +25,6 @@ const extensionOf = (fileName: string): string => {
               .slice(0, 4)
         : "–";
 };
-
-const isMailFile = (file: File): boolean => MAIL_EXTENSIONS.some((extension) => file.name.toLowerCase().endsWith(extension));
 
 // Images in the body of a mail that the tool set aside, mostly logos and icons of signatures: hidden unless asked for (Tim, 22.12.2026).
 // One the salesperson placed stays in sight.
@@ -87,15 +84,15 @@ export const InboxPanel: FunctionComponent<Props> = ({ workspace }) => {
                 onDragLeave={() => setIsDragging(false)}
                 onDrop={onDrop}
                 className={cn(
-                    "flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border-2 border-dashed border-bb-grau-hell px-3 py-5 text-center transition-colors",
+                    "flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border border-dashed border-bb-grau-hell bg-canvas px-3 py-5 text-center transition-colors",
                     isDragging && "border-ink bg-bb-blau-25",
                     isBusy && "cursor-wait opacity-60",
                 )}
             >
                 <Upload className="size-5" />
-                <span className="text-sm font-semibold">{extraction === null ? t("offer.inbox.dropTitle") : t("offer.inbox.dropFurther")}</span>
+                <span className="text-sm font-semibold">{mails.length === 0 ? t("offer.inbox.dropTitle") : t("offer.inbox.dropFurther")}</span>
                 <span className="text-xs text-muted-foreground">{t("offer.inbox.dropHint")}</span>
-                <input ref={fileInput} type="file" accept={MAIL_EXTENSIONS.join(",")} className="hidden" onChange={(event) => takeFiles(event.target.files)} />
+                <input ref={fileInput} type="file" accept={MAIL_FILE_TYPES} className="hidden" onChange={(event) => takeFiles(event.target.files)} />
             </div>
             {fileError !== null && <p className="text-xs text-destructive">{fileError}</p>}
             {mails.map((mail, mailIndex) => (

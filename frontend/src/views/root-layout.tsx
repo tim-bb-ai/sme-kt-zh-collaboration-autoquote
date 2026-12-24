@@ -4,7 +4,7 @@ import { Header } from "@/components/header";
 
 export const RootLayout: FunctionComponent = () => {
     return (
-        <div className="min-h-screen bg-background">
+        <div className="min-h-screen bg-canvas">
             <Header />
             <main className="page-container pt-8 pb-16">
                 <Outlet />

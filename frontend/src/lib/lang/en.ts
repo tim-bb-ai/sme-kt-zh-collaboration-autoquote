@@ -14,7 +14,6 @@ export const app = {
     header: {
         mainNavigation: "Main",
         product: "Auto Quote",
-        tagline: "Quotes for bb trading",
         version: "Version {{version}}",
         versionDate: "As of {{date}}",
         userHint: "Set in the admin, click here to change it",

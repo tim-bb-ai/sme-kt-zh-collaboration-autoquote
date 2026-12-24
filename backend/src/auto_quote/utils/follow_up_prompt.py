@@ -3,10 +3,16 @@ import re
 from auto_quote.models.extraction import ExtractedField, FieldStatus, ReplyLanguage
 from auto_quote.models.follow_up_configuration import FollowUpConfigurationInput
 from auto_quote.models.quote import Quote
+from auto_quote.models.quote_draft import addressed_contact
 from auto_quote.utils.extraction_prompt import format_understood_fields
 
 
 REPLY_INSTRUCTION = "Write a reply to the customer message below."
+# A quote the salesperson started empty (Tim, 24.12.2026): the request came by phone or in person, so there is no message to answer.
+NO_MESSAGE_INSTRUCTION = (
+    "Write the email that brings the customer our quote. The customer did not write an email (they asked by phone or in person), so there "
+    "is no message to answer: thank them for the request without saying how it came, and add no wish they would have had."
+)
 
 # The salesperson sends the reply from Outlook, which adds their own signature (Tim, 30.11.2026: no signature in the mail). So the
 # mail ends with the greeting; this stays out of the editable configuration.
@@ -79,6 +85,16 @@ def build_follow_up_prompt(
         else _build_quote_task(instructions=configuration.quote_instructions, quote=quote, articles=articles or [])
     )
 
+    if not message.strip():
+        # Without a message there is no language to follow: the texts are German, the output translates them.
+        language = ReplyLanguage.GERMAN if reply_language == ReplyLanguage.SAME_AS_MESSAGE else reply_language
+        return (
+            f"{NO_MESSAGE_INSTRUCTION}\n\n"
+            f"{task}\n\n"
+            f"{_describe_recipient(quote)}\n\n"
+            f"Write the email in {REPLY_LANGUAGE_INSTRUCTIONS[language]}. {SIGN_OFF_INSTRUCTION}"
+        )
+
     return (
         f"{REPLY_INSTRUCTION}\n\n"
         f"{task}\n\n"
@@ -86,6 +102,13 @@ def build_follow_up_prompt(
         f"Write the reply in {REPLY_LANGUAGE_INSTRUCTIONS[reply_language]}. {SIGN_OFF_INSTRUCTION}\n\n"
         f"Customer message:\n<message>\n{message}\n</message>"
     )
+
+
+def _describe_recipient(quote: Quote | None) -> str:
+    contact = addressed_contact(quote.contact, quote.salutation).strip() if quote is not None else ""
+    if not contact:
+        return "The contact's name is not known: greet with «Guten Tag»."
+    return f"The email goes to: {contact}"
 
 
 def _build_missing_information_task(instructions: str, missing_fields: list[ExtractedField]) -> str:

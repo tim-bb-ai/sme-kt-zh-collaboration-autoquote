@@ -12,6 +12,7 @@ import { PipelinePanel } from "@/components/offer/pipeline-panel";
 import { PositionCard } from "@/components/offer/position-card";
 import { ReviewPanel, openReviewCount } from "@/components/offer/review-panel";
 import { SourceDialog, SourceTabKeys } from "@/components/offer/source-dialog";
+import { StartView } from "@/components/offer/start-view";
 import { TotalBar } from "@/components/offer/total-bar";
 import { TranslationPanel } from "@/components/offer/translation-panel";
 import { ErpHandoverDialog } from "@/components/offer/erp-handover-dialog";
@@ -56,17 +57,22 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
     const firstMail = extraction?.mails?.[0];
     const customerLine = [draft?.customer.company, draft?.customer.contact].filter((part) => part !== undefined && part.trim() !== "").join(" · ");
     const hasQuote = draft !== null && draft.positions.length > 0;
+    // A quote started empty has nothing the model wrote: no positions to rebuild from, and no mail to answer before it has a position.
+    const hasModelQuote = extraction !== null && (extraction.quote !== null || extraction.adjustments.length > 0);
+    const isWithoutRequest = extraction?.started_empty === true && (extraction.mails?.length ?? 0) === 0;
     // A new position starts with the quantity of the first product position, else the quantity the request asks for (test 08.12.2026:
     // a supplier article got 100 although the customer asked for 250).
     const requestedQuantity = Number(extraction?.fields.find((field) => field.key === "menge")?.value);
     const quantityHint = positions[0]?.quantity ?? (requestedQuantity > 0 ? requestedQuantity : 100);
     const lastHandover = draft?.erp_handovers.at(-1);
 
+    if (extraction === null) {
+        return <StartView workspace={workspace} />;
+    }
+
     return (
-        <div className="flex flex-col gap-5">
-            {/* The view keeps the bb CI's white ground instead of the app's background. */}
-            <div aria-hidden="true" className="fixed inset-0 -z-10 bg-white" />
-            <header className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border bg-white/95 px-4 py-3 backdrop-blur sm:-mx-10 sm:px-10">
+        <div className="-mt-8 flex flex-col gap-5">
+            <header className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border bg-canvas/95 px-4 py-4 backdrop-blur sm:-mx-10 sm:px-10">
                 {/* The title keeps a readable width; the buttons move to the next line instead of squeezing it. */}
                 <div className="min-w-0 flex-[1_1_22rem]">
                     <div className="flex flex-wrap items-baseline gap-x-3">
@@ -142,15 +148,15 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                         <FileText />
                         {t("offer.toolbar.pdf")}
                     </ActionButton>
-                    <ActionButton onClick={() => void workspace.downloadLayoutProject()} disabled={extraction === null} title={t("offer.layout.hint")}>
+                    <ActionButton onClick={() => void workspace.downloadLayoutProject()} title={t("offer.layout.hint")}>
                         <Palette />
                         {t("offer.layout.button")}
                     </ActionButton>
-                    <ActionButton onClick={() => setIsOrderingSamples(true)} disabled={extraction === null} title={t("offer.samples.hint")}>
+                    <ActionButton onClick={() => setIsOrderingSamples(true)} title={t("offer.samples.hint")}>
                         <PackageOpen />
                         {t("offer.samples.button")}
                     </ActionButton>
-                    <ActionButton onClick={() => void workspace.downloadReplyMail()} disabled={extraction === null}>
+                    <ActionButton onClick={() => void workspace.downloadReplyMail()} disabled={isWithoutRequest && !hasQuote}>
                         <Mail />
                         {t("offer.toolbar.replyMail")}
                     </ActionButton>
@@ -175,61 +181,50 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                     <InboxPanel workspace={workspace} />
                     <PipelinePanel workspace={workspace} openReviewCount={reviewCount} />
                     <ReviewPanel workspace={workspace} />
-                    {extraction !== null && (
-                        <button
-                            type="button"
-                            onClick={onNewRun}
-                            className="cursor-pointer self-start text-xs text-muted-foreground underline-offset-2 hover:text-ink hover:underline"
-                        >
-                            {t("offer.newRun")}
-                        </button>
-                    )}
+                    <ActionButton onClick={onNewRun} className="self-start">
+                        <Plus />
+                        {t("offer.newRun")}
+                    </ActionButton>
                 </aside>
 
                 <div className="flex min-w-0 flex-col gap-4">
-                    {extraction === null ? (
-                        <EmptyState isReading={task !== null} />
-                    ) : (
-                        <>
-                            <CustomerBlock workspace={workspace} />
-                            {hasQuote && <InstructionPanel workspace={workspace} />}
-                            <div className="flex items-center justify-between gap-3 pt-3">
-                                <PanelLabel>{t("offer.positions.label")}</PanelLabel>
-                                <div className="flex gap-2">
-                                    {hasQuote && (
-                                        <ActionButton variant="ghost" onClick={() => setIsConfirmingReset(true)} title={t("offer.positions.resetHint")}>
-                                            <RotateCcw />
-                                            {t("offer.positions.reset")}
-                                        </ActionButton>
-                                    )}
-                                    <ActionButton onClick={() => setIsAdding(true)} disabled={draft === null}>
-                                        <Plus />
-                                        {t("offer.positions.add")}
-                                    </ActionButton>
-                                </div>
-                            </div>
-                            {positions.length === 0 && (
-                                <div className="rounded-lg border border-dashed border-bb-grau-hell px-5 py-8 text-center text-sm text-muted-foreground">
-                                    {t("offer.positions.empty")}
-                                </div>
+                    <CustomerBlock workspace={workspace} />
+                    {hasQuote && <InstructionPanel workspace={workspace} />}
+                    <div className="flex items-center justify-between gap-3 pt-3">
+                        <PanelLabel>{t("offer.positions.label")}</PanelLabel>
+                        <div className="flex gap-2">
+                            {hasQuote && hasModelQuote && (
+                                <ActionButton variant="ghost" onClick={() => setIsConfirmingReset(true)} title={t("offer.positions.resetHint")}>
+                                    <RotateCcw />
+                                    {t("offer.positions.reset")}
+                                </ActionButton>
                             )}
-                            {draft !== null &&
-                                positions.map((position, index) => (
-                                    <PositionCard
-                                        key={position.id}
-                                        position={position}
-                                        number={index + 1}
-                                        calculation={calculation?.lines[draft.positions.indexOf(position)]}
-                                        isFirst={index === 0}
-                                        isLast={index === positions.length - 1}
-                                        workspace={workspace}
-                                    />
-                                ))}
-                            {hasQuote && <ClosingSection workspace={workspace} />}
-                            {hasQuote && <TranslationPanel workspace={workspace} />}
-                            {hasQuote && <TotalBar workspace={workspace} />}
-                        </>
+                            <ActionButton onClick={() => setIsAdding(true)} disabled={draft === null}>
+                                <Plus />
+                                {t("offer.positions.add")}
+                            </ActionButton>
+                        </div>
+                    </div>
+                    {positions.length === 0 && (
+                        <div className="rounded-lg border border-dashed border-bb-grau-hell px-5 py-8 text-center text-sm text-muted-foreground">
+                            {t(isWithoutRequest ? "offer.positions.emptyByHand" : "offer.positions.empty")}
+                        </div>
                     )}
+                    {draft !== null &&
+                        positions.map((position, index) => (
+                            <PositionCard
+                                key={position.id}
+                                position={position}
+                                number={index + 1}
+                                calculation={calculation?.lines[draft.positions.indexOf(position)]}
+                                isFirst={index === 0}
+                                isLast={index === positions.length - 1}
+                                workspace={workspace}
+                            />
+                        ))}
+                    {hasQuote && <ClosingSection workspace={workspace} />}
+                    {hasQuote && <TranslationPanel workspace={workspace} />}
+                    {hasQuote && <TotalBar workspace={workspace} />}
                 </div>
             </div>
 
@@ -258,7 +253,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
             )}
             {isHandingOver && <ErpHandoverDialog workspace={workspace} onClose={() => setIsHandingOver(false)} />}
             {isOrderingSamples && <SampleOrderDialog workspace={workspace} onClose={() => setIsOrderingSamples(false)} />}
-            {extraction !== null && draft !== null && (draft.shop_alerts ?? []).length > 0 && <ShopAlertDialog extractionId={extraction.id} alerts={draft.shop_alerts ?? []} />}
+            {draft !== null && (draft.shop_alerts ?? []).length > 0 && <ShopAlertDialog extractionId={extraction.id} alerts={draft.shop_alerts ?? []} />}
             {isConfirmingReset && (
                 <ConfirmDialog
                     title={t("offer.positions.resetTitle")}
@@ -273,17 +268,6 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                     }}
                 />
             )}
-        </div>
-    );
-};
-
-const EmptyState: FunctionComponent<{ isReading: boolean }> = ({ isReading }) => {
-    const { t } = useTranslation();
-    return (
-        <div className="flex min-h-[22rem] flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-bb-grau-hell bg-bb-blau-25/40 px-6 text-center">
-            {isReading && <LoaderCircle className="size-6 animate-spin" />}
-            <h2 className="text-xl font-bold">{isReading ? t("offer.empty.readingTitle") : t("offer.empty.title")}</h2>
-            <p className="max-w-md text-sm text-muted-foreground">{isReading ? t("offer.empty.readingText") : t("offer.empty.text")}</p>
         </div>
     );
 };

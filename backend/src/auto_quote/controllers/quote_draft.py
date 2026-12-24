@@ -236,6 +236,10 @@ INSTRUCTION_SYSTEM_PROMPT = (
 )
 
 
+# What a salesperson can set on a quote before it has positions, besides customer and header.
+TYPED_FIELDS = ("title", "scope_of_work", "terms", "language", "currency")
+
+
 class QuoteDraftController:
     """Keeps the quote draft the salesperson edits in the one-screen view (see QuoteDraft). The draft is made from the latest quote of the
     run the first time it is asked for; from then on every change goes into the draft and the positions are priced by code, not by the
@@ -448,7 +452,9 @@ class QuoteDraftController:
         draft = await self._make_draft(extraction)
         # The reply mail was written for the quote of the model.
         draft = draft.model_copy(update={"reply_articles": article_names(draft)})
-        if extraction.draft is not None:
+        if extraction.draft is not None and extraction.started_empty:
+            draft = _with_request(extraction.draft, draft)
+        elif extraction.draft is not None:
             kept = extraction.draft.customer
             customer = draft.customer.model_copy(
                 update={"number": kept.number, "email": kept.email or draft.customer.email, "phone": kept.phone}
@@ -1732,6 +1738,19 @@ def _without_colour(description: str, colours: str | None) -> str:
 # The print colours of the finishing line («2-farbig Rot/Schwarz») are no article colour.
 def _without_finishing(details: str) -> str:
     return "\n".join(line for line in details.splitlines() if not line.strip().startswith(f"{FINISHING_LABEL}:"))
+
+
+# A quote started empty that got a customer mail (Tim, 24.12.2026): what the salesperson filled in stays, the mail (made) fills the rest.
+# Positions entered by hand stay as they are; without any, those of the mail's quote come in.
+def _with_request(draft: QuoteDraft, made: QuoteDraft) -> QuoteDraft:
+    typed = {key: value for key, value in draft.customer.model_dump().items() if value}
+    customer = made.customer.model_copy(update=typed)
+    if draft.positions:
+        review_items = [*draft.review_items, *made.review_items]
+        return draft.model_copy(update={"customer": customer, "review_items": review_items, "outdated": False})
+    empty = QuoteDraft()
+    kept = {key: value for key in TYPED_FIELDS if (value := getattr(draft, key)) != getattr(empty, key)}
+    return made.model_copy(update={**kept, "customer": customer, "header": draft.header, "number": made.number or draft.number})
 
 
 def _titled_articles(positions: list[DraftPosition]) -> list[str]:

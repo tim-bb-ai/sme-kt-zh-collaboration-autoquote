@@ -8,6 +8,7 @@ import type {
     DraftPositionUpdate,
     HandoverConfirmation,
     InstructionResult,
+    QuoteCurrency,
     QuoteDraft,
     QuoteDraftUpdate,
     SampleOrderInput,
@@ -17,6 +18,7 @@ import { downloadFile } from "@/lib/download";
 // What runs in the background right now; the left column shows it in the AI steps.
 export const WorkspaceTasks = {
     READING_MAIL: "readingMail",
+    CREATING_EMPTY: "creatingEmpty",
     ADDING_MAIL: "addingMail",
     REEXTRACTING: "reextracting",
     ANSWERING: "answering",
@@ -29,6 +31,12 @@ export const WorkspaceTasks = {
 
 export type WorkspaceTask = (typeof WorkspaceTasks)[keyof typeof WorkspaceTasks];
 
+// Language and currency chosen before the quote exists; undefined leaves them as the customer's mail has them (else German and CHF).
+export interface QuoteStart {
+    language?: QuoteLanguage;
+    currency?: QuoteCurrency;
+}
+
 export interface QuoteWorkspace {
     extraction: Extraction | null;
     draft: QuoteDraft | null;
@@ -38,7 +46,9 @@ export interface QuoteWorkspace {
     error: string | null;
     attachmentsChanged: boolean;
     dismissError: () => void;
-    dropMail: (file: File) => Promise<void>;
+    dropMail: (file: File, start?: QuoteStart) => Promise<void>;
+    // Starts a quote without a customer mail (Tim, 24.12.2026); a mail can still be dropped later.
+    createEmpty: (start?: QuoteStart) => Promise<void>;
     reextract: () => Promise<void>;
     // Missing details the salesperson answers himself (e.g. sizes after a call to the customer).
     answerMissing: (answers: SalesAnswer[]) => Promise<void>;
@@ -154,15 +164,30 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         [extraction, showDraft],
     );
 
+    // Shows a new run; what was chosen before it existed is set once it is open, so an error there does not hide the quote.
+    const openNewRun = useCallback(
+        async (run: Extraction, { language, currency }: QuoteStart) => {
+            const runDraft = await quoteDraftService.getDraft(run.id);
+            setExtraction(run);
+            showDraft(run.id, runDraft);
+            setAttachmentsChanged(false);
+            onRunCreated(run.id);
+            const update: QuoteDraftUpdate = {
+                ...(language !== undefined && language !== runDraft.language ? { language } : {}),
+                ...(currency !== undefined && currency !== runDraft.currency ? { currency } : {}),
+            };
+            if (Object.keys(update).length > 0) {
+                showDraft(run.id, await quoteDraftService.updateDraft(run.id, update));
+            }
+        },
+        [onRunCreated, showDraft],
+    );
+
     const dropMail = useCallback(
-        async (file: File) => {
+        async (file: File, start: QuoteStart = {}) => {
             if (extraction === null) {
                 await runTask(WorkspaceTasks.READING_MAIL, async () => {
-                    const run = await quoteDraftService.createFromMail(file, ReplyLanguages.SAME_AS_MESSAGE);
-                    setExtraction(run);
-                    showDraft(run.id, await quoteDraftService.getDraft(run.id));
-                    setAttachmentsChanged(false);
-                    onRunCreated(run.id);
+                    await openNewRun(await quoteDraftService.createFromMail(file, ReplyLanguages.SAME_AS_MESSAGE), start);
                 });
                 return;
             }
@@ -172,7 +197,12 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
                 showDraft(run.id, await quoteDraftService.getDraft(run.id));
             });
         },
-        [extraction, onRunCreated, runTask, showDraft],
+        [extraction, openNewRun, runTask, showDraft],
+    );
+
+    const createEmpty = useCallback(
+        (start: QuoteStart = {}) => runTask(WorkspaceTasks.CREATING_EMPTY, async () => openNewRun(await quoteDraftService.createEmpty(), start)),
+        [openNewRun, runTask],
     );
 
     const reextract = useCallback(async () => {
@@ -347,6 +377,7 @@ export const useQuoteWorkspace = (extractionId: string | undefined, onRunCreated
         attachmentsChanged,
         dismissError: () => setError(null),
         dropMail,
+        createEmpty,
         reextract,
         answerMissing,
         setAttachmentCategory,

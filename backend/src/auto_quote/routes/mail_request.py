@@ -37,6 +37,11 @@ def create_mail_request_router(
         created_by = user_profile_controller.get_profile(user.id).name
         return await mail_request_controller.create_from_mail(file.filename or "mail.msg", await file.read(), reply_language, created_by)
 
+    # A quote without a customer mail: the salesperson fills in customer and positions by hand.
+    @router.post(ApiPaths.EMPTY_EXTRACTIONS)
+    async def create_empty(user: CurrentUser) -> Extraction:
+        return await mail_request_controller.create_empty(user_profile_controller.get_profile(user.id).name)
+
     # A further mail of the customer, e.g. the answer to the follow-up, continues the run.
     @router.post(ApiPaths.EXTRACTION_MAILS)
     async def add_mail(extraction_id: str, user: CurrentUser, file: Annotated[UploadFile, File()]) -> Extraction:

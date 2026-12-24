@@ -6,6 +6,7 @@ from auto_quote.models.extraction import (
     ExtractionInput,
     ExtractionResult,
     FollowUp,
+    FollowUpType,
     QuoteAdjustment,
     QuoteAdjustmentInput,
 )
@@ -34,6 +35,23 @@ class JSONFileExtractionDatabase(ExtractionDatabase):
             quote=extraction_result.quote,
             follow_up=extraction_result.follow_up,
             adjustments=[],
+            create_timestamp=timestamp,
+            update_timestamp=timestamp,
+        )
+        self.store.save_record(record_id=extraction.id, record=extraction)
+        return extraction
+
+    async def create_empty_extraction(self, created_by: str) -> Extraction:
+        timestamp = get_current_timestamp()
+        extraction = Extraction(
+            id=generate_id(),
+            started_empty=True,
+            fields=[],
+            similar_documents=[],
+            quote=None,
+            follow_up=FollowUp(type=FollowUpType.QUOTE, missing_field_keys=[], email=""),
+            adjustments=[],
+            created_by=created_by,
             create_timestamp=timestamp,
             update_timestamp=timestamp,
         )

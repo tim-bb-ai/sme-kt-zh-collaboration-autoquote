@@ -16,6 +16,7 @@ class ApiPaths:
 
     EXTRACTIONS = f"{API}/extractions"
     MAIL_EXTRACTIONS = f"{EXTRACTIONS}/from-mail"
+    EMPTY_EXTRACTIONS = f"{EXTRACTIONS}/empty"
     EXTRACTION = f"{EXTRACTIONS}/{{extraction_id}}"
     QUOTE_ADJUSTMENTS = f"{EXTRACTION}/quote-adjustments"
     EXTRACTION_QUOTE_PDF = f"{EXTRACTION}/quote.pdf"

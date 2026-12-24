@@ -54,7 +54,7 @@ export const TranslationPanel: FunctionComponent<{ workspace: QuoteWorkspace }> 
     };
 
     return (
-        <section className="flex flex-col rounded-lg border border-border bg-white">
+        <section className="flex flex-col rounded-xl border border-border bg-white shadow-panel">
             <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-5 py-2.5">
                 <PanelLabel>{t("offer.translation.label", { language: LANGUAGE_LABELS[language] ?? language })}</PanelLabel>
                 <span className="text-xs text-muted-foreground">{t("offer.translation.hint")}</span>

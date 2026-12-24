@@ -569,6 +569,11 @@ class QuoteDraftService extends ApiClient {
         return this.postForm<Extraction>(`${EXTRACTIONS_PATH}/from-mail`, formData);
     }
 
+    // A quote without a customer mail: customer and positions are filled in by hand.
+    createEmpty(): Promise<Extraction> {
+        return this.post<Extraction>(`${EXTRACTIONS_PATH}/empty`);
+    }
+
     addMail(extractionId: string, file: File): Promise<Extraction> {
         const formData = new FormData();
         formData.append("file", file);

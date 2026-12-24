@@ -20,7 +20,7 @@ export const ClosingSection: FunctionComponent<{ workspace: QuoteWorkspace }> = 
     const configured = closing.find((position) => position.id === configuring);
 
     return (
-        <section className="flex flex-col rounded-lg border border-border bg-white">
+        <section className="flex flex-col rounded-xl border border-border bg-white shadow-panel">
             <div className="border-b border-border px-5 py-2.5">
                 <PanelLabel>{t("offer.texts.label")}</PanelLabel>
             </div>

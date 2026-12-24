@@ -96,7 +96,7 @@ export const PanelLabel: FunctionComponent<{ children: ReactNode; className?: st
 );
 
 export const Panel: FunctionComponent<{ children: ReactNode; className?: string }> = ({ children, className }) => (
-    <section className={cn("rounded-lg border border-border bg-white p-4", className)}>{children}</section>
+    <section className={cn("rounded-xl border border-border bg-white p-4 shadow-panel", className)}>{children}</section>
 );
 
 const FIELD_CLASS_NAME =

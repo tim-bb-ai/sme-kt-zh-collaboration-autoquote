@@ -201,7 +201,7 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
     );
 
     return (
-        <section className="rounded-lg border border-border bg-white">
+        <section className="rounded-xl border border-border bg-white shadow-panel">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-2.5">
                 <PanelLabel>{t("offer.customer.label")}</PanelLabel>
                 {customer.number.trim() === "" && <span className="rounded bg-bb-gelb-50 px-2 py-0.5 text-xs">{t("offer.customer.numberMissing")}</span>}

@@ -117,6 +117,8 @@ export interface Extraction extends ExtractionInput {
     quote: Quote | null;
     follow_up: FollowUp;
     adjustments: QuoteAdjustment[];
+    // Started as an empty quote, without a request (Tim, 24.12.2026).
+    started_empty?: boolean;
     // The customer mails of a run started from a mail (see services/quote-draft.ts); empty for pasted text.
     mails?: ReceivedMail[];
     // Missing details the salesperson answered himself (e.g. after a call to the customer).

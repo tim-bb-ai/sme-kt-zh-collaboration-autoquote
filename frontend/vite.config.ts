@@ -15,7 +15,8 @@ const config = defineConfig({
     plugins: [tailwindcss(), tanstackRouter({ target: "react", autoCodeSplitting: true }), viteReact()],
     server: {
         proxy: {
-            "/api": BACKEND_URL,
+            // The backend refuses calls whose origin is not the host they came to, so the host stays as the browser sent it.
+            "/api": { target: BACKEND_URL, changeOrigin: false },
         },
         fs: {
             allow: [searchForWorkspaceRoot(process.cwd()), BRANDING_FOLDER],

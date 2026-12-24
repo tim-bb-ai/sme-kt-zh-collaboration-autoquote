@@ -185,6 +185,10 @@ class ExtractionController:
             if current_draft is not None:
                 draft_changes["reply_articles"] = articles
             changes["draft"] = extraction.draft.model_copy(update=draft_changes)
+        if extraction.started_empty and not extraction.message and extraction.draft is not None:
+            # The first mail of a quote started empty: the draft takes over what it says (see _with_request in quote_draft.py).
+            draft = changes.get("draft", extraction.draft)
+            changes["draft"] = draft.model_copy(update={"outdated": True})
         if new_quote is not None:
             changes["quote"] = new_quote
             # A draft made while details were missing has no positions yet; it is made again from the new quote.
@@ -226,11 +230,16 @@ class ExtractionController:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         follow_up = get_latest_follow_up(extraction)
         draft = get_current_draft(extraction)
+        # A quote started empty has no mail yet; it is written for the draft as it is now, each time, as nothing else says what changed.
+        without_request = extraction.started_empty and not extraction.message
+        if without_request and draft is None:
+            raise ConflictError("Die Offerte hat noch keine Positionen. Bitte zuerst eine Position hinzufügen.")
         if draft is None or follow_up.type != FollowUpType.QUOTE:
             return follow_up
         articles = article_names(draft)
         # A draft without reply_articles is older than the current reply mail (21.12.2026): its mail is written again once (Tim, 22.12.2026).
-        if not articles or (draft.reply_articles is not None and set(articles) == set(draft.reply_articles)):
+        unchanged = not articles or (draft.reply_articles is not None and set(articles) == set(draft.reply_articles))
+        if unchanged and not without_request:
             return follow_up
         follow_up = await self._write_follow_up(
             message=extraction.message,

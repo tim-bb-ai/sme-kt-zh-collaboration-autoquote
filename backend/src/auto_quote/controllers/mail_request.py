@@ -193,6 +193,10 @@ class MailRequestController:
         )
         return await self.extraction_database.save_extraction(extraction.model_copy(update={"mails": [mail], "created_by": created_by}))
 
+    # No model call: there is nothing to read. A customer mail can still be added later (see add_mail).
+    async def create_empty(self, created_by: str = "") -> Extraction:
+        return await self.extraction_database.create_empty_extraction(created_by)
+
     async def add_mail(self, extraction_id: str, file_name: str, data: bytes) -> Extraction:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         mail = await self._receive(file_name, data)

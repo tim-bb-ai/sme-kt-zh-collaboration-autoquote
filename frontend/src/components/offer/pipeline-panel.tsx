@@ -98,11 +98,16 @@ export const PipelinePanel: FunctionComponent<{ workspace: QuoteWorkspace; openR
                 {extraction !== null && (
                     <>
                         {(extraction.mails?.length ?? 0) > 0 && <Step state="done">{t("offer.pipeline.mailRead", { count: attachments.length })}</Step>}
-                        <Step state={missingShown.length === 0 ? "done" : "warning"} marker={missingShown.length > 0 ? missingShown.length : undefined}>
-                            {missingShown.length === 0
-                                ? t("offer.pipeline.fieldsComplete")
-                                : t("offer.pipeline.fieldsMissing", { fields: missingShown.map((field) => field.label).join(", ") })}
-                        </Step>
+                        {/* A quote started empty has no request the details could come from. */}
+                        {extraction.fields.length === 0 ? (
+                            <Step state="done">{t("offer.pipeline.startedEmpty")}</Step>
+                        ) : (
+                            <Step state={missingShown.length === 0 ? "done" : "warning"} marker={missingShown.length > 0 ? missingShown.length : undefined}>
+                                {missingShown.length === 0
+                                    ? t("offer.pipeline.fieldsComplete")
+                                    : t("offer.pipeline.fieldsMissing", { fields: missingShown.map((field) => field.label).join(", ") })}
+                            </Step>
+                        )}
                         {needsCustomer ? (
                             <>
                                 <Step state="warning" marker="?">

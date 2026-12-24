@@ -41,7 +41,7 @@ export const InstructionPanel: FunctionComponent<{ workspace: QuoteWorkspace }> 
     };
 
     return (
-        <section className="flex flex-col gap-3 rounded-lg border border-border bg-bb-blau-50 p-4">
+        <section className="flex flex-col gap-3 rounded-xl border border-border bg-bb-blau-50 p-4 shadow-panel">
             <PanelLabel>{t("offer.instruction.label")}</PanelLabel>
             <AutoTextarea
                 value={text}
