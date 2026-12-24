@@ -1,11 +1,11 @@
-import ipaddress
 import re
-import socket
 import urllib.request
 from pathlib import PurePosixPath
 from urllib.parse import unquote, urlparse
 
 from loguru import logger
+
+from auto_quote.utils.public_url import PublicRedirects, is_public_url
 
 
 # A logo the customer only links in the mail («Unser Firmenlogo finden Sie hier: https://…/logo.svg») is fetched like an attachment,
@@ -31,10 +31,10 @@ def find_logo_links(text: str) -> list[str]:
 
 # The file name and content of a linked picture; None when it cannot be fetched or is not a public picture of a sensible size.
 def download_logo(url: str) -> tuple[str, bytes] | None:
-    if not _is_public(url):
+    if not is_public_url(url):
         logger.info(f"Logo link {url} skipped: not a public address")
         return None
-    opener = urllib.request.build_opener(_PublicRedirects())
+    opener = urllib.request.build_opener(PublicRedirects())
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Auto Quote logo fetch)"})
     try:
         with opener.open(request, timeout=TIMEOUT_SECONDS) as response:
@@ -49,22 +49,3 @@ def download_logo(url: str) -> tuple[str, bytes] | None:
         return None
     name = PurePosixPath(unquote(urlparse(url).path)).name or "logo"
     return name, data
-
-
-def _is_public(url: str) -> bool:
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return False
-    try:
-        addresses = {info[4][0] for info in socket.getaddrinfo(parsed.hostname, parsed.port or None)}
-    except OSError:
-        return False
-    return bool(addresses) and all(ipaddress.ip_address(address.split("%")[0]).is_global for address in addresses)
-
-
-# Follows a redirect only to another public address.
-class _PublicRedirects(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not _is_public(newurl):
-            return None
-        return super().redirect_request(req, fp, code, msg, headers, newurl)

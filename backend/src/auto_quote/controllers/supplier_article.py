@@ -43,6 +43,7 @@ from auto_quote.models.supplier_article import (
 )
 from auto_quote.price_lists.calculation import EXCHANGE_RATE_LABEL, SUPPLIER_FACTOR_LABEL, calculate_components, sales_price
 from auto_quote.utils.json_schema import build_strict_object
+from auto_quote.utils.public_url import PublicRedirects, is_public_url
 
 
 CHF = "CHF"
@@ -644,9 +645,12 @@ def _data_url(file: UploadedFile) -> str:
 def _page_text(url: str) -> tuple[str, str | None]:
     if not url.lower().startswith(("http://", "https://")):
         return "", "Die URL muss mit http:// oder https:// beginnen"
+    if not is_public_url(url):
+        logger.info(f"Supplier page {url} skipped: not a public address")
+        return "", "Adresse nicht öffentlich erreichbar, nur die Screenshots werden verwendet"
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "de-CH,de;q=0.9"})
     try:
-        with urllib.request.urlopen(request, timeout=PAGE_TIMEOUT_SECONDS) as response:
+        with urllib.request.build_opener(PublicRedirects()).open(request, timeout=PAGE_TIMEOUT_SECONDS) as response:
             charset = response.headers.get_content_charset() or "utf-8"
             raw = response.read(3_000_000).decode(charset, errors="replace")
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
