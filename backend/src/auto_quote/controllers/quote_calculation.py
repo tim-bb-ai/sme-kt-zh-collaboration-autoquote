@@ -26,6 +26,7 @@ from auto_quote.models.quote_calculation import (
 )
 from auto_quote.models.quote_configuration import MarginStep
 from auto_quote.models.quote_draft import DraftPosition, PkonfigArticles, PkonfigAutomatic, PositionSource, SetupArticleRule
+from auto_quote.onlineshop.models import PrintTechnique
 from auto_quote.price_lists.calculation import (
     CENT,
     HUNDRED,
@@ -55,6 +56,9 @@ ARTICLE_PLACEHOLDER = "{article}"
 # Endings of the rows the online shop and the price lists give a finishing's one-off costs and handling (e.g. "<technique>_setup").
 ABOVE_STEPS_NOTE = "Über der höchsten Stufe: Artikel «inklusive» mit dem Betrag, bitte prüfen"
 ABOVE_STEPS_WARNING = "Nebenkosten über der höchsten Stufe: EK als VP übernommen, bitte prüfen"
+# The longest article number the ERP takes: 30 characters, five of them kept for endings such as «_P» (Tim, 23.12.2026).
+ERP_NUMBER_LENGTH = 25
+LONG_NUMBER_NOTE = "Artikelnummer mit {length} Zeichen zu lang für das ERP (höchstens {limit}), im PIM kürzen"
 ANCILLARY_LABEL = "Nebenkosten"
 # Margen-Obergrenze (Tim, 08.12.2026): it applies to articles entered new, from a URL or a supplier offer, only.
 MARGIN_CAP_SOURCES = (PositionSource.URL, PositionSource.SUPPLIER_OFFER)
@@ -286,17 +290,16 @@ class QuoteCalculationController:
                     changes["note"] = f"{ABOVE_STEPS_NOTE}; {row.note}".strip("; ")
             elif row.reference.endswith(HANDLING_SUFFIX) and settings.handling_article:
                 changes = {"reference": settings.handling_article}
-            elif row.group == ComponentGroup.FINISHING and (article := self._technique_erp_article(row)):
-                # A shop technique the ERP has as an article of its own (its ERP designation in the export is an article number) is
-                # named with it instead of the general finishing article (Tim, 14.12.2026).
-                changes = {"reference": article}
-            elif row.group == ComponentGroup.FINISHING and self._is_own_technique(row):
-                # A shop technique the company keeps itself (not from a supplier's data feed) is an ERP article of its own: its code
-                # stays in the P-Konfig instead of the general finishing article (Tim, 11.12.2026).
-                changes = {}
-            elif row.reference.endswith(FINISHING_SUFFIX) or (row.group == ComponentGroup.FINISHING and self._is_shop_technique(row)):
-                # The finishing of a supplier or shop article by its kind (engraving, embroidery ...), else the general finishing
-                # article; a shop print the article price includes (nothing per piece) the general «included» one (Tim, 08.12.2026).
+            elif row.group == ComponentGroup.FINISHING and (technique := self._shop_technique(row)) is not None:
+                # A shop technique is an ERP article of its own: named with its ERP designation in the export where that is an article
+                # number, else with its own code (Tim, 14. and 23.12.2026). The ERP takes no longer number than the limit.
+                reference = technique.erp_article or row.reference
+                changes = {"reference": reference}
+                if len(reference) > ERP_NUMBER_LENGTH:
+                    text = LONG_NUMBER_NOTE.format(length=len(reference), limit=ERP_NUMBER_LENGTH)
+                    changes["note"] = f"{text}; {row.note}".strip("; ")
+            elif row.reference.endswith(FINISHING_SUFFIX):
+                # The finishing of a supplier article by its kind (engraving, embroidery ...), else the general finishing article.
                 article = self._finishing_article(row, settings)
                 changes = {"reference": article} if article else {}
             elif row.reference.endswith(TRANSPORT_SUFFIX) and settings.transport_article:
@@ -313,30 +316,12 @@ class QuoteCalculationController:
         return mapped
 
     def _finishing_article(self, row: CalculatedComponent, settings: PkonfigArticles) -> str:
-        if settings.finishing_included_article and not row.reference.endswith(FINISHING_SUFFIX):
-            if not row.cost_price_per_unit and not row.gross_price_per_unit:
-                return settings.finishing_included_article
         text = row.label.casefold()
         rule = next((rule for rule in settings.finishing_rules if any(word.casefold() in text for word in rule.words)), None)
         return rule.article if rule is not None else settings.finishing_article
 
-    def _technique_erp_article(self, row: CalculatedComponent) -> str:
-        if self.onlineshop_controller is None:
-            return ""
-        technique = self.onlineshop_controller.get_index().techniques.get(row.reference)
-        return technique.erp_article if technique is not None else ""
-
-    def _is_shop_technique(self, row: CalculatedComponent) -> bool:
-        return self.onlineshop_controller is not None and row.reference in self.onlineshop_controller.get_index().techniques
-
-    # A shop technique not from a supplier's data feed: the feeds' codes carry the supplier code of the export's supplier records
-    # (<number>_<supplier code>_…). Without those records in the index no technique counts as one of its own.
-    def _is_own_technique(self, row: CalculatedComponent) -> bool:
-        if not self._is_shop_technique(row):
-            return False
-        suppliers = self.onlineshop_controller.get_index().suppliers if self.onlineshop_controller is not None else {}
-        parts = row.reference.split("_")
-        return bool(suppliers) and (len(parts) < 3 or parts[1] not in suppliers)
+    def _shop_technique(self, row: CalculatedComponent) -> PrintTechnique | None:
+        return self.onlineshop_controller.get_index().techniques.get(row.reference) if self.onlineshop_controller is not None else None
 
     # The rule (row of ERP articles) of a one-off cost: by the technique's kind and colours, as costs per colour and per motif (full
     # colour) are different ERP articles (Tim, 03.12.2026), and by the row's text.

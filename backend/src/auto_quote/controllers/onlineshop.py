@@ -472,8 +472,9 @@ class OnlineshopController:
         rules = self.get_config().colours_counted_together
         return rules.get(article.sku, rules.get(article_supplier(article)))
 
-    # What to check with the supplier when the colours of an article are priced by their total: the purchase prices that would be higher
-    # with each colour's own quantity. Empty where they stay the same or the supplier is known to add the colours up.
+    # What to check with the supplier when the colours of an article are priced by their total, with the purchase prices that would be
+    # higher with each colour's own quantity. Always said (Tim, 23.12.2026), as no system keeps how a supplier counts; empty only where
+    # the settings say that this one adds the colours up.
     def tier_hint(
         self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str, tier_quantity: float
     ) -> str:
@@ -481,14 +482,15 @@ class OnlineshopController:
             return ""
         own = self._price(product_reference, quantity, finishing, finishing_sides, details)
         total = self._price(product_reference, tier_quantity, finishing, finishing_sides, details)
-        if own is None or total is None:
-            return ""
         texts = []
-        for alone, together in zip(own.components, total.components, strict=False):
+        for alone, together in zip(own.components if own else [], total.components if total else [], strict=False):
             if not together.flat and round(alone.purchase_price - together.purchase_price, 2) > 0:
                 texts.append(f"{together.label.split(' (')[0]} CHF {together.purchase_price:.2f} statt {alone.purchase_price:.2f}")
         if not texts:
-            return ""
+            return (
+                f"Preis mit der Staffel für {tier_quantity:g} Stk. gerechnet, alle Farben zusammen. "
+                "Bitte beim Lieferanten klären, ob er die Farben zusammenzählt."
+            )
         return (
             f"EK mit der Staffel für {tier_quantity:g} Stk. gerechnet, alle Farben zusammen: {'; '.join(dict.fromkeys(texts))} bei "
             f"{quantity:g} Stk. allein. Bitte beim Lieferanten klären, ob er die Farben zusammenzählt."
