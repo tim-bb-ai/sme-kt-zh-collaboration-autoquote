@@ -17,6 +17,8 @@ export const app: typeof englishApp = {
         mainNavigation: "Hauptnavigation",
         product: "Auto Quote",
         tagline: "Offerten für bb trading",
+        version: "Version {{version}}",
+        versionDate: "Stand {{date}}",
         userHint: "Eingetragen im Admin, hier klicken zum Ändern",
         userMissing: "Name eintragen",
         userMissingHint: "Wer arbeitet gerade mit dem Tool? Hier klicken und den Namen eintragen.",

@@ -15,6 +15,8 @@ export const app = {
         mainNavigation: "Main",
         product: "Auto Quote",
         tagline: "Quotes for bb trading",
+        version: "Version {{version}}",
+        versionDate: "As of {{date}}",
         userHint: "Set in the admin, click here to change it",
         userMissing: "Enter your name",
         userMissingHint: "Who is using the tool? Click here and enter the name.",

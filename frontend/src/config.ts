@@ -1,5 +1,6 @@
 import brandingFile from "../../branding/branding.json";
 import logoUrl from "../../branding/logo.png";
+import versionFile from "./version.json";
 
 // Font files by weight (300 light, 400 regular, 500 medium, 700 bold), as paths relative to the branding folder.
 interface BrandFont {
@@ -29,6 +30,9 @@ export const APP_CONFIG = {
     logo: logoUrl,
     logoAlt: branding.logoAlt,
     logoHeaderHeightPx: branding.logoHeaderHeightPx ?? DEFAULT_LOGO_HEADER_HEIGHT_PX,
+    // Raised with every release (1, 1.1 … 1.9, 2 …), so a tester can say which version a finding belongs to.
+    version: versionFile.version,
+    versionDate: versionFile.date.split("-").reverse().join("."),
 };
 
 export const BRAND_COLORS = branding.colors;

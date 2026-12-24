@@ -21,7 +21,15 @@ export const Header: FunctionComponent = () => {
                     <img src={APP_CONFIG.logo} alt={APP_CONFIG.logoAlt} style={{ height: APP_CONFIG.logoHeaderHeightPx }} className="w-auto max-w-full" />
                     <span aria-hidden="true" className="h-9 w-px bg-border" />
                     <span className="flex flex-col leading-tight">
-                        <span className="font-heading text-lg font-bold text-ink">{t("header.product")}</span>
+                        <span className="flex items-center gap-2">
+                            <span className="font-heading text-lg font-bold text-ink">{t("header.product")}</span>
+                            <span
+                                title={t("header.versionDate", { date: APP_CONFIG.versionDate })}
+                                className="rounded-full bg-ink px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white"
+                            >
+                                {t("header.version", { version: APP_CONFIG.version })}
+                            </span>
+                        </span>
                         <span className="text-xs text-muted-foreground">{t("header.tagline")}</span>
                     </span>
                 </Link>
