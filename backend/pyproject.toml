@@ -16,7 +16,6 @@ dependencies = [
     "openpyxl~=3.1.5",
     "pydantic~=2.14.1",
     "pypdf~=7.4.2",
-    "pypdfium2>=5.15.2",
     "python-docx~=1.2.0",
     "python-dotenv~=1.2.4",
     "python-multipart~=0.0.32",
@@ -29,8 +28,16 @@ dynamic = ["version"]
 dev = [
     "ipykernel~=7.4.0",
     "pre-commit~=4.7.0",
+    # Only the notebooks draw PDF pages.
+    "pypdfium2>=5.15.2",
     "ruff~=0.16.10",
 ]
+
+# A release waits a week before it is used: manipulated ones are usually found and removed within hours or days.
+[tool.uv]
+exclude-newer = "7 days"
+# Virus scanners that read encrypted traffic use a certificate of their own, which only the system knows.
+system-certs = true
 
 [tool.hatch.version]
 path = "src/auto_quote/__init__.py"

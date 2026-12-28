@@ -35,6 +35,7 @@ from auto_quote.onlineshop.search import ShopArticleInfo
 from auto_quote.price_lists.calculation import EXCHANGE_RATE_LABEL
 from auto_quote.price_lists.catalogue import catalogue_key
 from auto_quote.price_lists.excerpt import price_list_excerpt_pdf
+from auto_quote.utils.keystrokes import typed_safely
 from auto_quote.utils.line_order import arrange_lines
 from auto_quote.utils.offer_text import printed_lines, variant_of, without_title_gap
 
@@ -159,7 +160,7 @@ class ErpHandoverController:
                 shutil.copyfile(source, folder / document.file)
         # The JSON file comes last and appears at once (written under another name, then renamed), so the robot never reads half a file.
         partial = folder / f"{PACKAGE_FILE_NAME}.part"
-        partial.write_text(json.dumps(package.model_dump(mode="json"), ensure_ascii=False, indent=2), encoding="utf-8")
+        partial.write_text(json.dumps(typed_safely(package.model_dump(mode="json")), ensure_ascii=False, indent=2), encoding="utf-8")
         partial.rename(folder / PACKAGE_FILE_NAME)
         logger.info(f"Quote {draft.number} handed over to the ERP in {folder}")
 

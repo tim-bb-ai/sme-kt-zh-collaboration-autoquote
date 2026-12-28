@@ -8,8 +8,9 @@ from collections import OrderedDict
 from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType
 
 
-# A prepared PDF, Word or Excel file can keep its reader busy for minutes or fill the memory. Such files are therefore read by a
-# program of their own, which is ended after a while; the tool itself goes on in any case. It does not know the API key.
+# A prepared PDF, Word or Excel file or picture can keep its reader busy for minutes or fill the memory. Such files are therefore read by a
+# program of their own, which is ended after a while; the tool itself goes on in any case. It does not know the API key,
+# takes no settings from the machine it runs on (-I), and gives up its rights before it opens the file (see sandbox.py).
 READ_SECONDS = 60
 MAX_REMEMBERED = 100
 _START = "import sys; sys.path[:0] = sys.argv[2:]; from auto_quote.documents.reader.worker import main; main(sys.argv[1])"
@@ -40,7 +41,7 @@ def read_isolated(kind: str, content: bytes) -> str:
             return _remembered[key]
     try:
         result = subprocess.run(
-            [sys.executable, "-X", "utf8", "-s", "-B", "-c", _START, kind, *(path for path in sys.path if path)],
+            [sys.executable, "-I", "-X", "utf8", "-B", "-c", _START, kind, *(path for path in sys.path if path)],
             input=content,
             capture_output=True,
             timeout=READ_SECONDS,

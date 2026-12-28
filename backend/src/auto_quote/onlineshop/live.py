@@ -13,6 +13,7 @@ from pathlib import Path
 from loguru import logger
 
 from auto_quote.onlineshop.models import PriceTier, ShopArticle, ShopVariant
+from auto_quote.utils.public_url import read_limited
 
 
 # Today's sales prices from bbtrading.ch, read the way the shop's own product page reads them (checked 27.11.2026):
@@ -27,6 +28,8 @@ _PRODUCT_ID = re.compile(r'redirectParameters\[productId\]" type="hidden" value=
 _USER_AGENT = "Mozilla/5.0 (compatible; AutoQuote/1.0)"
 # A failed lookup is not repeated for this long, so a shop that is down does not slow every line down.
 _FAILURE_SECONDS = 300
+# Far above the largest product page.
+MAX_ANSWER_BYTES = 20 * 1024 * 1024
 # The type the shop gives a technique whose setup counts per print colour.
 PER_COLOUR_TYPE = "NumberOfColours"
 
@@ -191,7 +194,7 @@ class LiveShopPrices:
         request = urllib.request.Request(self.base_url + path, headers={"User-Agent": _USER_AGENT, "Accept-Language": "de-CH"})
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                return response.read().decode("utf-8")
+                return read_limited(response, MAX_ANSWER_BYTES).decode("utf-8")
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 logger.warning(f"Shop prices not readable ({path}): {e}")

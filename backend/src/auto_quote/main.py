@@ -77,6 +77,7 @@ DIVERS_ARTICLES_FILE = DATA_FOLDER / "divers_artikel.json"
 QUOTE_CALCULATION_FILE = DATA_FOLDER / "quote_calculation" / "calculation.json"
 PRICE_LIST_DATA_FILE = DATA_FOLDER / "price_lists" / "price_lists.json"
 ONLINESHOP_DATA_FOLDER = DATA_FOLDER / "onlineshop"
+OPENAI_BASE_URL = "https://api.openai.com/v1"
 ENV = os.getenv("ENV", "local")
 # Local extensions (data/erweiterungen, git-ignored, see auto_quote.extensions): loaded at the end, once every part they may use exists.
 EXTENSIONS_FOLDER = DATA_FOLDER / "erweiterungen"
@@ -135,7 +136,8 @@ branding_font_files = (
     else {}
 )
 
-llm_base_url = os.getenv("LLM_BASE_URL") or None
+# Named here, so an OPENAI_BASE_URL set on the machine the tool runs on cannot send the key and the requests to another server.
+llm_base_url = os.getenv("LLM_BASE_URL") or OPENAI_BASE_URL
 llm_api_key = os.environ["LLM_API_KEY"]
 # Tokens of every model call per quote run, priced with the list prices set in the admin; both files stay in the local data folder.
 usage_tracker = UsageTracker(
