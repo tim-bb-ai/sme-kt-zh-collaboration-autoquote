@@ -77,12 +77,15 @@ export const PipelinePanel: FunctionComponent<{ workspace: QuoteWorkspace; openR
     const attachments = extraction?.mails?.flatMap((mail) => mail.attachments) ?? [];
     const requiredFields = extraction?.fields.filter((field) => field.is_required) ?? [];
     const missingFields = requiredFields.filter((field) => MISSING_STATUSES.includes(field.status));
-    const needsCustomer = extraction?.follow_up.type === FollowUpTypes.MISSING_INFORMATION;
+    const pricedPositions = draft?.positions.filter((position) => !position.closing) ?? [];
+    // No mail goes to the customer (a complaint, only a sample wanted, an earlier order the salesperson looks up; Tim, 28.12.2026); the
+    // reason stands under «Zu prüfen». With a position the reply is written for the quote.
+    const isWithoutReply = extraction !== null && extraction.follow_up.email.trim() === "";
+    const needsCustomer = extraction?.follow_up.type === FollowUpTypes.MISSING_INFORMATION && !(isWithoutReply && pricedPositions.length > 0);
     // What the reply mail asks the customer for (required details, and the sizes of a textile); the salesperson may answer it here.
     const askedKeys: string[] = needsCustomer ? extraction.follow_up.missing_field_keys : [];
     const askedFields = extraction?.fields.filter((field) => askedKeys.includes(field.key)) ?? [];
     const missingShown = askedFields.length > 0 ? askedFields : missingFields;
-    const pricedPositions = draft?.positions.filter((position) => !position.closing) ?? [];
     const withoutPrice = draft?.positions_without_price.length ?? 0;
 
     return (
@@ -102,7 +105,10 @@ export const PipelinePanel: FunctionComponent<{ workspace: QuoteWorkspace; openR
                         {extraction.fields.length === 0 ? (
                             <Step state="done">{t("offer.pipeline.startedEmpty")}</Step>
                         ) : (
-                            <Step state={missingShown.length === 0 ? "done" : "warning"} marker={missingShown.length > 0 ? missingShown.length : undefined}>
+                            <Step
+                                state={missingShown.length === 0 ? "done" : isWithoutReply && !needsCustomer ? "open" : "warning"}
+                                marker={missingShown.length > 0 ? missingShown.length : undefined}
+                            >
                                 {missingShown.length === 0
                                     ? t("offer.pipeline.fieldsComplete")
                                     : t("offer.pipeline.fieldsMissing", { fields: missingShown.map((field) => field.label).join(", ") })}
@@ -111,7 +117,7 @@ export const PipelinePanel: FunctionComponent<{ workspace: QuoteWorkspace; openR
                         {needsCustomer ? (
                             <>
                                 <Step state="warning" marker="?">
-                                    {t("offer.pipeline.askCustomer")}
+                                    {t(isWithoutReply ? "offer.pipeline.lookUp" : "offer.pipeline.askCustomer")}
                                 </Step>
                                 {askedFields.length > 0 && (
                                     <SalesAnswerForm

@@ -1,10 +1,11 @@
+import asyncio
 import re
 from collections.abc import Callable
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from loguru import logger
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from auto_quote.controllers.customer_directory import CustomerDirectory
 from auto_quote.controllers.onlineshop import without_link_variants
@@ -13,8 +14,12 @@ from auto_quote.controllers.quote_draft import (
     ARTICLE_NUMBER_FIELD_KEYS,
     COMPANY_FIELD_KEYS,
     EMAIL_FIELD_KEYS,
+    MESSAGE_KIND_FIELD_KEYS,
+    MESSAGE_KIND_SAMPLE,
+    MESSAGE_KINDS_WITHOUT_QUOTE,
     POSTAL_CITY_FIELD_KEYS,
     STREET_FIELD_KEYS,
+    WISH_DATE_FIELD_KEYS,
 )
 from auto_quote.controllers.retrieval import RetrievalController
 from auto_quote.controllers.staff_directory import StaffDirectory
@@ -32,6 +37,7 @@ from auto_quote.models.extraction import (
     FieldStatus,
     FollowUp,
     FollowUpType,
+    PictureArticle,
     QuoteAdjustmentInput,
     ReplyLanguage,
     SimilarDocument,
@@ -41,7 +47,7 @@ from auto_quote.models.extraction import (
 )
 from auto_quote.models.extraction_configuration import ExtractionConfiguration, ExtractionConfigurationDatabase
 from auto_quote.models.follow_up_configuration import FollowUpConfigurationDatabase
-from auto_quote.models.quote import Quote, QuoteCurrency
+from auto_quote.models.quote import Quote, QuoteCurrency, QuoteLineType
 from auto_quote.models.quote_draft import ReviewItem, ReviewKind, article_names
 from auto_quote.utils.extraction_prompt import (
     EXTRACTION_SYSTEM_PROMPT,
@@ -52,19 +58,41 @@ from auto_quote.utils.extraction_prompt import (
 from auto_quote.utils.follow_up_prompt import build_follow_up_prompt, remove_placeholder_lines
 from auto_quote.utils.ids import generate_id
 from auto_quote.utils.offer_text import printed_quote
+from auto_quote.utils.picture_prompt import (
+    PICTURE_RESULT_NAME,
+    PICTURE_SYSTEM_PROMPT,
+    RequestPicture,
+    build_picture_prompt,
+    build_picture_schema,
+    parse_picture_result,
+    readable_pictures,
+)
+from auto_quote.utils.request_checks import earlier_order, late_wish
 
 
 EXTRACTION_RESULT_NAME = "extraction"
 MISSING_STATUSES = {FieldStatus.MISSING, FieldStatus.PARTIAL}
-# A textile needs its sizes: they come from the request or, at the latest, from the answer to the follow-up (Tim, 30.11.2026).
-SIZES_FIELD = "groessen"
+# A textile without sizes is quoted at once and the reply asks for them (Tim, 28.12.2026; before, the quote waited for the sizes).
+SIZES_QUESTION = "Which sizes, and how many pieces of each size"
+SIZES_PRICE = "The quoted price is for the sizes {sizes}; the sizes {others} have another price, which we quote once we know the split"
+# The reply names the earliest day when the wished one is not possible (Tim, 28.12.2026).
+LATE_WISH_NOTE = (
+    "Delivery by the wished date ({wish}) is not possible. When the customer orders today, delivery is possible on about {earliest} at the "
+    "earliest: name this date"
+)
 ARTICLE_FIELD = "artikel"
 QUANTITY_FIELD = "menge"
 # The sender of the customer's mail in the message («Von: Name <address>»).
+_MAIL_DAY = re.compile(r"^=== [^\n=]{1,60} vom (\d{4}-\d{2}-\d{2}) ===$", re.MULTILINE)
 _SENDER = re.compile(r"^Von:.*?<?([\w.+-]+@[\w.-]+)>?\s*$", re.MULTILINE)
-TEXTILE_WORDS = re.compile(
-    r"t-?shirt|polo|hoodie|pulli|pullover|sweat|jacke|weste|fleece|softshell|hemd|bluse|trikot|kapuzen|textil", re.IGNORECASE
-)
+
+
+# What the tool makes of a request: a quote with its reply, a question to the customer, or neither.
+class _Answer(BaseModel):
+    follow_up: FollowUp
+    quote: Quote | None = None
+    similar_documents: list[SimilarDocument] = []
+    picture_articles: list[PictureArticle] = []
 
 
 class ExtractionController:
@@ -99,26 +127,82 @@ class ExtractionController:
         self.extensions = extensions or Extensions()
         self.customer_directory = customer_directory
 
-    async def create_extraction(self, extraction_input: ExtractionInput) -> Extraction:
+    # pictures: those of the request that may show the article; they are only looked at when the text names none.
+    async def create_extraction(self, extraction_input: ExtractionInput, pictures: list[RequestPicture] | None = None) -> Extraction:
         extraction_configuration = await self.extraction_configuration_database.get_extraction_configuration()
         extracted_fields = await self._extract_fields(extraction_configuration=extraction_configuration, message=extraction_input.message)
         extracted_fields = self._with_known_customer(extracted_fields, extraction_input.message)
-        missing_fields, similar_documents, quote = await self._build_quote(extraction_input.message, extracted_fields)
-
-        follow_up = await self._write_follow_up(
-            message=extraction_input.message,
-            extracted_fields=extracted_fields,
-            missing_fields=missing_fields,
-            reply_language=extraction_input.reply_language,
-            quote=quote,
+        answer = await self._answer_request(extraction_input.message, extracted_fields, extraction_input.reply_language, pictures or [])
+        extraction_result = ExtractionResult(
+            fields=extracted_fields,
+            similar_documents=answer.similar_documents,
+            quote=answer.quote,
+            follow_up=answer.follow_up,
+            picture_articles=answer.picture_articles,
         )
-        extraction_result = ExtractionResult(fields=extracted_fields, similar_documents=similar_documents, quote=quote, follow_up=follow_up)
         extraction = await self.extraction_database.create_extraction(
             extraction_input=extraction_input, extraction_result=extraction_result
         )
         # The model calls that built the run count for it.
         assign_run(extraction.id)
         return extraction
+
+    # What the customer gets (Tim, 28.12.2026). Neither quote nor mail: a complaint or advertising, a request for nothing but a sample
+    # (the sample order is enough), an earlier order named by its number (the salesperson looks up the article there and enters it) and
+    # an article shown only in a picture (the salesperson chooses among similar ones; the reply is written for the quote then). Sales
+    # reads why (see quote_draft.py). answered: the salesperson filled in details, so the quote is wanted.
+    async def _answer_request(
+        self,
+        message: str,
+        extracted_fields: list[ExtractedField],
+        reply_language: ReplyLanguage,
+        pictures: list[RequestPicture],
+        answered: bool = False,
+    ) -> _Answer:
+        no_mail = FollowUp(type=FollowUpType.QUOTE, missing_field_keys=[], email="")
+        if not answered and _is_kind(extracted_fields, (*MESSAGE_KINDS_WITHOUT_QUOTE, MESSAGE_KIND_SAMPLE)):
+            return _Answer(follow_up=no_mail)
+        missing_fields, similar_documents, quote = await self._build_quote(message, extracted_fields)
+        found: list[PictureArticle] = []
+        if quote is None and any(field.key == ARTICLE_FIELD for field in missing_fields):
+            found = await self._articles_in_pictures(message, pictures)
+            if earlier_order(message):
+                keys = [field.key for field in missing_fields]
+                return _Answer(
+                    follow_up=FollowUp(type=FollowUpType.MISSING_INFORMATION, missing_field_keys=keys, email=""), picture_articles=found
+                )
+            if found:
+                missing_fields = [field for field in missing_fields if field.key != ARTICLE_FIELD]
+                if not missing_fields or _only_quantity_missing(missing_fields):
+                    return _Answer(follow_up=no_mail, picture_articles=found)
+        follow_up = await self._write_follow_up(
+            message=message,
+            extracted_fields=extracted_fields,
+            missing_fields=missing_fields,
+            reply_language=reply_language,
+            quote=quote,
+        )
+        return _Answer(follow_up=follow_up, quote=quote, similar_documents=similar_documents, picture_articles=found)
+
+    # Without an answer of the model the request goes on as one without a picture.
+    async def _articles_in_pictures(self, message: str, pictures: list[RequestPicture]) -> list[PictureArticle]:
+        readable = await asyncio.to_thread(readable_pictures, pictures)
+        if not readable:
+            return []
+        names = [picture.file_name for picture, _ in readable]
+        try:
+            result = await self.llm.generate_json(
+                messages=[
+                    LLMMessage(role=LLMRole.SYSTEM, content=PICTURE_SYSTEM_PROMPT),
+                    LLMMessage(role=LLMRole.USER, content=build_picture_prompt(message, names), images=[url for _, url in readable]),
+                ],
+                json_schema=build_picture_schema(),
+                schema_name=PICTURE_RESULT_NAME,
+            )
+            return parse_picture_result(result, names)
+        except (LLMResponseError, TypeError, ValidationError) as e:
+            logger.warning(f"The pictures of the request could not be described: {e}")
+            return []
 
     # A quote is only worth building once every required detail is known; until then the follow-up asks for them. When only the quantity
     # is missing, shop articles are quoted with the shop's smallest quantities and the salesperson asks the customer (Tim, 14.12.2026); without
@@ -127,7 +211,9 @@ class ExtractionController:
         self, message: str, extracted_fields: list[ExtractedField]
     ) -> tuple[list[ExtractedField], list[SimilarDocument], Quote | None]:
         missing_fields = _missing_fields(extracted_fields)
-        quantity_missing = _only_quantity_missing(missing_fields)
+        # A budget without a quantity («as many as possible for CHF 1500») is quoted with the quantity that fits it.
+        budget_given = self.quote_controller.budget_of(extracted_fields) is not None
+        quantity_missing = _only_quantity_missing(missing_fields, budget_given)
         if missing_fields and not quantity_missing:
             return missing_fields, [], None
         similar_documents = await self.retrieval_controller.retrieve_similar_documents(query=message)
@@ -147,36 +233,40 @@ class ExtractionController:
     async def get_extraction(self, extraction_id: str) -> Extraction:
         return await self.extraction_database.get_extraction_by_id(extraction_id)
 
-    async def continue_extraction(self, extraction: Extraction, message: str) -> Extraction:
+    async def continue_extraction(self, extraction: Extraction, message: str, pictures: list[RequestPicture] | None = None) -> Extraction:
         extraction_configuration = await self.extraction_configuration_database.get_extraction_configuration()
         extracted_fields = await self._extract_fields(extraction_configuration=extraction_configuration, message=message)
         extracted_fields = self._with_known_customer(extracted_fields, message)
         latest_quote = get_latest_quote(extraction)
         current_draft = get_current_draft(extraction)
         articles = article_names(current_draft) if current_draft is not None else []
-        similar_documents = extraction.similar_documents
+        similar_documents, picture_articles = extraction.similar_documents, extraction.picture_articles
         new_quote = None
         if latest_quote is None:
-            missing_fields, found_documents, new_quote = await self._build_quote(message, extracted_fields)
+            answer = await self._answer_request(
+                message, extracted_fields, extraction.reply_language, pictures or [], answered=bool(extraction.sales_answers)
+            )
+            follow_up, new_quote, picture_articles = answer.follow_up, answer.quote, answer.picture_articles
             if new_quote is not None:
-                similar_documents = found_documents
+                similar_documents = answer.similar_documents
         else:
             missing_fields = _missing_fields(extracted_fields)
             # The quote already stands on the minimum quantity.
             if _only_quantity_missing(missing_fields):
                 missing_fields = []
-        follow_up = await self._write_follow_up(
-            message=message,
-            extracted_fields=extracted_fields,
-            missing_fields=missing_fields,
-            reply_language=extraction.reply_language,
-            quote=latest_quote or new_quote,
-            articles=articles,
-        )
+            follow_up = await self._write_follow_up(
+                message=message,
+                extracted_fields=extracted_fields,
+                missing_fields=missing_fields,
+                reply_language=extraction.reply_language,
+                quote=latest_quote,
+                articles=articles,
+            )
         changes: dict = {
             "message": message,
             "fields": extracted_fields,
             "similar_documents": similar_documents,
+            "picture_articles": picture_articles,
             **_with_follow_up(extraction, follow_up),
         }
         if new_quote is None and extraction.draft is not None and latest_quote is not None:
@@ -194,6 +284,9 @@ class ExtractionController:
             # A draft made while details were missing has no positions yet; it is made again from the new quote.
             if extraction.draft is not None:
                 changes["draft"] = extraction.draft.model_copy(update={"outdated": True, "reply_articles": None})
+        elif latest_quote is None and extraction.draft is not None and not extraction.started_empty:
+            # Still no quote: the points to check are read again from the new state (e.g. a picture that shows the article after all).
+            changes["draft"] = extraction.draft.model_copy(update={"outdated": True, "reply_articles": None})
         return await self.extraction_database.save_extraction(extraction.model_copy(update=changes))
 
     # The similar documents are reused, and the email is written again so it matches the adjusted quote. A draft edited in the
@@ -234,7 +327,8 @@ class ExtractionController:
         without_request = extraction.started_empty and not extraction.message
         if without_request and draft is None:
             raise ConflictError("Die Offerte hat noch keine Positionen. Bitte zuerst eine Position hinzufügen.")
-        if draft is None or follow_up.type != FollowUpType.QUOTE:
+        # Details the reply asks for are still missing. Without such a mail (see _answer_request) the articles the salesperson added count.
+        if draft is None or (follow_up.type != FollowUpType.QUOTE and follow_up.email):
             return follow_up
         articles = article_names(draft)
         # A draft without reply_articles is older than the current reply mail (21.12.2026): its mail is written again once (Tim, 22.12.2026).
@@ -325,6 +419,9 @@ class ExtractionController:
         articles: list[str] | None = None,
     ) -> FollowUp:
         follow_up_configuration = await self.follow_up_configuration_database.get_follow_up_configuration()
+        questions, notes = (
+            self._wishes_for_reply(message, extracted_fields, quote) if quote is not None and not missing_fields else ([], [])
+        )
         follow_up_prompt = build_follow_up_prompt(
             configuration=follow_up_configuration,
             message=message,
@@ -333,6 +430,8 @@ class ExtractionController:
             reply_language=reply_language,
             quote=quote,
             articles=articles,
+            questions=questions,
+            notes=notes,
         )
         email = await self.llm.generate_text(
             messages=[
@@ -345,6 +444,26 @@ class ExtractionController:
             missing_field_keys=[field.key for field in missing_fields],
             email=remove_placeholder_lines(email),
         )
+
+    # What the reply with a quote asks the customer (the sizes of a textile) and tells beyond the quote (the earliest delivery date).
+    def _wishes_for_reply(self, message: str, fields: list[ExtractedField], quote: Quote) -> tuple[list[str], list[str]]:
+        shop = self.quote_controller.onlineshop_controller
+        lines = [line for line in quote.lines if line.type == QuoteLineType.PRODUCT and line.product_reference]
+        questions, notes = [], []
+        if self.quote_controller.sizes_open(fields, lines):
+            questions.append(SIZES_QUESTION)
+            for line in lines if shop is not None else []:
+                prices = shop.size_prices(line.product_reference or "", line.quantity, f"{line.colour} {line.details}")
+                if len(prices) > 1:
+                    others = ", ".join(size for _, sizes in prices[1:] for size in sizes)
+                    questions.append(SIZES_PRICE.format(sizes=", ".join(prices[0][1]), others=others))
+                    break
+        wish = next((str(field.value) for field in fields if field.key in WISH_DATE_FIELD_KEYS and field.value), "")
+        days = shop.order_delivery_days(lines) if shop is not None and wish else 0
+        late = late_wish(wish, _mail_day(message), days, date.today())
+        if late is not None:
+            notes.append(LATE_WISH_NOTE.format(wish=wish, earliest=f"{late[1]:%d.%m.%Y}"))
+        return questions, notes
 
     async def _extract_fields(self, extraction_configuration: ExtractionConfiguration, message: str) -> list[ExtractedField]:
         extraction_prompt = build_extraction_prompt(
@@ -401,16 +520,25 @@ def _get_latest_quote(extraction: Extraction) -> Quote:
     return latest_quote
 
 
-# Required details that are missing, and the sizes when a textile is asked for without them.
 def _missing_fields(fields: list[ExtractedField]) -> list[ExtractedField]:
-    missing = [field for field in fields if field.is_required and field.status in MISSING_STATUSES]
-    article = next((field for field in fields if field.key == ARTICLE_FIELD), None)
-    sizes = next((field for field in fields if field.key == SIZES_FIELD), None)
-    if sizes is not None and sizes.status in MISSING_STATUSES and article is not None and TEXTILE_WORDS.search(str(article.value or "")):
-        missing.append(sizes)
-    return missing
+    return [field for field in fields if field.is_required and field.status in MISSING_STATUSES]
 
 
-# The request names everything but a quantity («ca. 100» is partial: the follow-up still asks).
-def _only_quantity_missing(missing_fields: list[ExtractedField]) -> bool:
-    return [(field.key, field.status) for field in missing_fields] == [(QUANTITY_FIELD, FieldStatus.MISSING)]
+# The day of the customer's latest mail in the message, None when it names none.
+def _mail_day(message: str) -> date | None:
+    days = _MAIL_DAY.findall(message)
+    try:
+        return date.fromisoformat(days[-1]) if days else None
+    except ValueError:
+        return None
+
+
+# What the mail is (field «art_der_nachricht»); without the field in the configuration every mail is a request for a quote.
+def _is_kind(fields: list[ExtractedField], kinds: tuple[str, ...]) -> bool:
+    return any(field.key in MESSAGE_KIND_FIELD_KEYS and field.value in kinds for field in fields)
+
+
+# The request names everything but a quantity («ca. 100» is partial: the follow-up still asks, unless a budget sets the quantity).
+def _only_quantity_missing(missing_fields: list[ExtractedField], budget_given: bool = False) -> bool:
+    statuses = MISSING_STATUSES if budget_given else {FieldStatus.MISSING}
+    return len(missing_fields) == 1 and missing_fields[0].key == QUANTITY_FIELD and missing_fields[0].status in statuses

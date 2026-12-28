@@ -3,6 +3,7 @@ import json
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from math import ceil
 from pathlib import Path
@@ -11,7 +12,7 @@ from loguru import logger
 
 from auto_quote.errors import ConfigurationFileError
 from auto_quote.models.product import Product, ProductDatabase, ProductInput
-from auto_quote.models.quote import ShopAlternative
+from auto_quote.models.quote import QuoteLine, ShopAlternative
 from auto_quote.models.quote_calculation import CalculatedComponent, CalculationComponent
 from auto_quote.onlineshop.catalogue import build_shop_product, format_finishings, is_shop_product
 from auto_quote.onlineshop.live import LiveShopPrices
@@ -36,6 +37,7 @@ from auto_quote.onlineshop.pricing import (
     round_to_step,
     sales_exchange_rate,
     stock_text,
+    tier_for,
 )
 from auto_quote.onlineshop.reader import read_shop_export
 from auto_quote.onlineshop.search import (
@@ -53,6 +55,7 @@ from auto_quote.price_lists.catalogue import is_price_list_product
 from auto_quote.utils.finishing_text import finishing_lines, finishing_text_lines, with_finishing_lines
 from auto_quote.utils.offer_text import finishing_parts
 from auto_quote.utils.product_reference import normalize_product_reference
+from auto_quote.utils.request_checks import numbers_like_own, similar_numbers
 
 
 # The newest file of each kind in the export folder is imported: the product export of the PIM (the RPA export with the articles, or the
@@ -71,6 +74,8 @@ SHOP_MINIMUM_DELIVERY_DAYS = 3
 FURTHER_QUANTITIES = 3
 # Alternatives for an article the customer cannot get as asked: the two most similar of the closest candidates (Tim, 14.12.2026).
 ALTERNATIVE_COUNT = 2
+# Where the search for the quantity that fits a budget stops.
+MAX_BUDGET_QUANTITY = 1_000_000
 ALTERNATIVE_CANDIDATES = 20
 SHOP_DEFAULT_DELIVERY_DAYS = 20
 FINISHING_TEXT_PREFIX = "Veredelung: "
@@ -381,6 +386,33 @@ class OnlineshopController:
         variant_sku = dict(self.articles_by_supplier_number(text)).get(product_reference.strip(), "") if article is not None else ""
         return next((variant for variant in article.variants if variant.sku == variant_sku), None) if article is not None else None
 
+    # Numbers of the text written like the shop's own that no article has, each with the articles whose number is one typing error away
+    # («100_0268» for «100_00268»).
+    def unknown_numbers(self, text: str) -> list[tuple[str, list[ShopArticle]]]:
+        articles = self.get_index().articles
+        return [
+            (number, [articles[reference] for reference in similar_numbers(number, articles)])
+            for number in numbers_like_own(text)
+            if self.article_for(number) is None
+        ]
+
+    # The colours the shop has for an article, in its order.
+    def article_colours(self, product_reference: str) -> list[str]:
+        article = self.find_article(product_reference)
+        return list(dict.fromkeys(variant.colour for variant in article.variants if variant.colour)) if article is not None else []
+
+    # The names of the techniques («Tampondruck») of these codes; without codes of all the shop offers for the article.
+    def technique_names(self, product_reference: str, codes: list[str] | None = None) -> list[str]:
+        article, index = self.find_article(product_reference), self.get_index()
+        if article is None:
+            return []
+        if codes is None:
+            main = next((variant for variant in article.variants if variant.sku == article.main_variant), None)
+            known = main is not None and 0 <= main.position_set < len(index.position_sets)
+            codes = [position.technique for position in index.position_sets[main.position_set]] if main is not None and known else []
+        labels = [index.techniques[code].label for code in codes if code in index.techniques]
+        return list(dict.fromkeys(label.split(",")[0].strip() for label in labels))
+
     # The supplier article numbers of the variants the text names, with their colour, for the quote prompt: «AB1234-05 (Grau)».
     def named_supplier_numbers(self, product_reference: str, text: str) -> str:
         article = self.find_article(product_reference)
@@ -559,6 +591,57 @@ class OnlineshopController:
             reached = total(largest)
         return [float(largest)]
 
+    # The largest quantity whose total stays within the budget, at least the smallest one that is quoted without a quantity (see
+    # quote_quantities), and that total (Tim, 28.12.2026: «as many as possible for CHF 1500»); None when the article has no price. Within a
+    # price step the total grows with the quantity, so the steps are searched from the largest down.
+    def budget_quantity(
+        self, product_reference: str, finishing: str, finishing_sides: int, details: str, budget: float
+    ) -> tuple[float, float] | None:
+        article = self.find_article(product_reference)
+        smallest = next(iter(self.quote_quantities(product_reference, finishing, finishing_sides, details)), 0)
+        if article is None or smallest <= 0:
+            return None
+
+        def total(quantity: float) -> float:
+            return round(round(self.price(product_reference, quantity, finishing, finishing_sides, details) or 0, 2) * quantity, 2)
+
+        first_total = total(smallest)
+        if first_total <= 0 or first_total >= budget:
+            return (smallest, first_total) if first_total > 0 else None
+        steps = {tier.from_quantity for tier in _choose_variant(article, details).sales_tiers}
+        for code in _technique_codes(finishing, finishing_sides):
+            technique = self.get_index().techniques.get(code)
+            steps |= {tier.from_quantity for tier in technique.sales_tiers} if technique is not None else set()
+        starts = sorted({smallest, *(ceil(step) for step in steps if step > smallest)}, reverse=True)
+        end = starts[0]
+        while end < MAX_BUDGET_QUANTITY and total(end) <= budget:
+            end *= 2
+        for start in starts:
+            if total(start) <= budget:
+                low, high = int(start), int(end)
+                while low < high:
+                    middle = (low + high + 1) // 2
+                    low, high = (middle, high) if total(middle) <= budget else (low, middle - 1)
+                return float(low), total(low)
+            end = start - 1
+        return smallest, first_total
+
+    # What the sizes of the variant's colour cost at that quantity, without finishing: the price of the quoted variant with its sizes first,
+    # then the other prices. Empty for articles without sizes.
+    def size_prices(self, product_reference: str, quantity: float, details: str) -> list[tuple[float, list[str]]]:
+        article = self.find_article(product_reference)
+        if article is None:
+            return []
+        chosen = _choose_variant(article, details)
+        prices: dict[float, list[str]] = {}
+        for variant in [chosen, *article.variants]:
+            size, tier = variant_size(variant), tier_for(variant.sales_tiers, quantity)
+            if size and tier is not None and variant.colour == chosen.colour and size not in prices.setdefault(tier.price, []):
+                prices[tier.price].append(size)
+        options = article_options(article, self.get_index()).sizes
+        order = {size: index for index, size in enumerate(options)}
+        return [(price, sorted(sizes, key=lambda size: order.get(size, len(order)))) for price, sizes in prices.items() if sizes]
+
     # The same finishing with another number of print colours («1-farbig» → «2-farbig») where the article offers it, e.g. for the
     # colours of the customer's logo (Tim, 10.12.2026); a finishing without colours or without that option stays.
     # The print position each finishing of a line gets («Auf Schaft», «Vorderseite»), chosen as the pricing chooses it.
@@ -608,6 +691,11 @@ class OnlineshopController:
     # The delivery time the shop's configurator shows (Tim, 14.12.2026: the tool picks the Liefertext, the salesperson confirms):
     # the supplier's longest time reached by the quantity plus the transport, the shop's default when that is under 3 days,
     # then the longest print time reached by the quantity of the chosen techniques.
+    # The longest delivery time of the shop articles, 0 without one.
+    def order_delivery_days(self, lines: Iterable[QuoteLine]) -> int:
+        times = [self.delivery_time(line.product_reference or "", line.quantity, line.finishing, line.finishing_sides) for line in lines]
+        return max((time.days for time in times if time is not None), default=0)
+
     def delivery_time(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int) -> ShopDeliveryTime | None:
         article = self.find_article(product_reference)
         if article is None:

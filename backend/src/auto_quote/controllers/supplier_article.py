@@ -19,7 +19,7 @@ from auto_quote.controllers.supplier_directory import SupplierDirectory
 from auto_quote.controllers.supplier_discounts import SupplierDiscounts
 from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType
 from auto_quote.errors import NotFoundError
-from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
+from auto_quote.llm.llm import LLM, PICTURE_TYPES, LLMMessage, LLMRole
 from auto_quote.mail.attachments import is_image, read_attachment_text, safe_file_name
 from auto_quote.mail.reader import MAIL_EXTENSIONS, MailReadError, read_mail
 from auto_quote.models.extraction import ExtractionDatabase
@@ -58,7 +58,6 @@ PAGE_TIMEOUT_SECONDS = 15
 MAX_PAGE_CHARS = 15_000
 MAX_OFFER_CHARS = 30_000
 MAX_IMAGES = 8
-IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
 _SPACE = re.compile(r"[ \t\r\f\v]+")
 _BLANK_LINES = re.compile(r"\n\s*\n+")
 
@@ -633,9 +632,9 @@ def _has_own_factor(factors: SupplierFactors, article: SupplierArticleData) -> b
 
 
 def _image_type(file: UploadedFile) -> str | None:
-    if file.content_type.startswith("image/") and file.content_type in IMAGE_TYPES.values():
+    if file.content_type.startswith("image/") and file.content_type in PICTURE_TYPES.values():
         return file.content_type
-    return IMAGE_TYPES.get(PurePath(file.file_name).suffix.lower())
+    return PICTURE_TYPES.get(PurePath(file.file_name).suffix.lower())
 
 
 def _data_url(file: UploadedFile) -> str:

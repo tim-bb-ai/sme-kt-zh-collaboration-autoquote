@@ -5,6 +5,10 @@ from typing import Any
 from pydantic import BaseModel
 
 
+# The picture formats the model reads, by file extension.
+PICTURE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+
+
 class LLMRole(StrEnum):
     SYSTEM = "system"
     USER = "user"

@@ -257,6 +257,8 @@ quote_calculation_controller = QuoteCalculationController(
     extensions=extensions,
     max_margin_percentage=lambda: quote_configuration_database.current_configuration().max_margin_percentage,
     max_margin_steps=lambda: quote_configuration_database.current_configuration().max_margin_steps,
+    exchange_rate=onlineshop_controller.quote_exchange_rate,
+    hides_margins=lambda: app_settings_controller.get_settings().demo_mode,
 )
 app.include_router(create_quote_calculation_router(quote_calculation_controller=quote_calculation_controller, auth_provider=auth_provider))
 app.include_router(

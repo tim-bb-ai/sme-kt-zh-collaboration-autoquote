@@ -12,13 +12,14 @@ from pydantic import BaseModel
 
 from auto_quote.controllers.extraction import ARTICLE_FIELD, ExtractionController
 from auto_quote.controllers.onlineshop import OnlineshopController
+from auto_quote.controllers.quote_draft import COLOUR_FIELD_KEYS
 from auto_quote.controllers.staff_directory import StaffDirectory, StaffMember
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.documents.reader.document_reader import DocumentReader, DocumentType
 from auto_quote.errors import ConflictError, LLMResponseError, NotFoundError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
-from auto_quote.mail.addresses import is_own_address
-from auto_quote.mail.attachments import classify_by_rule, read_attachment_text, safe_file_name
+from auto_quote.mail.addresses import is_no_reply_address, is_own_address
+from auto_quote.mail.attachments import SMALL_IMAGE_BYTES, classify_by_rule, is_image, read_attachment_text, safe_file_name
 from auto_quote.mail.logo_colours import count_logo_colours, logo_colours_line
 from auto_quote.mail.logo_links import download_logo, find_logo_links
 from auto_quote.mail.placeholders import person_details
@@ -51,6 +52,7 @@ from auto_quote.utils.layout_project import (
     read_layout_template,
     spot_colours,
 )
+from auto_quote.utils.picture_prompt import RequestPicture
 from auto_quote.utils.time import get_current_timestamp
 
 
@@ -73,6 +75,7 @@ CLASSIFICATION_SYSTEM_PROMPT = (
     "images, disclaimers, terms, old documents not about this request). Give a short German reason for each."
 )
 EML_MEDIA_TYPE = "message/rfc822"
+NO_REPLY = "Zu dieser Mail gibt es keine Antwort, der Grund steht links unter «Zu prüfen». Mit einer Position in der Offerte schreibt das Tool eine."
 # File name (without extension) of the company's signature in the signatures folder, for people without one of their own.
 SIGNATURE_TEMPLATE = "vorlage"
 # A customer asking for samples (Tim, 14.12.2026): «Muster», «Musteranfrage», «sample», «échantillon», «campione»; not a placeholder
@@ -189,7 +192,8 @@ class MailRequestController:
     async def create_from_mail(self, file_name: str, data: bytes, reply_language: ReplyLanguage, created_by: str = "") -> Extraction:
         mail = await self._receive(file_name, data)
         extraction = await self.extraction_controller.create_extraction(
-            ExtractionInput(message=await asyncio.to_thread(self._compose_message, [mail]), reply_language=reply_language)
+            ExtractionInput(message=await asyncio.to_thread(self._compose_message, [mail]), reply_language=reply_language),
+            self._pictures([mail]),
         )
         return await self.extraction_database.save_extraction(extraction.model_copy(update={"mails": [mail], "created_by": created_by}))
 
@@ -208,7 +212,7 @@ class MailRequestController:
         mails = [*self._mails_of(extraction), mail]
         extraction = extraction.model_copy(update={"mails": mails})
         return await self.extraction_controller.continue_extraction(
-            extraction, await asyncio.to_thread(self._compose_message, mails, extraction.sales_answers)
+            extraction, await asyncio.to_thread(self._compose_message, mails, extraction.sales_answers), self._pictures(mails)
         )
 
     # Only the category changes; reading the details again with it is a separate step (reextract), as it costs a model call.
@@ -235,7 +239,9 @@ class MailRequestController:
         if not extraction.mails:
             raise ConflictError(f"Extraction {extraction_id} was not made from a mail")
         return await self.extraction_controller.continue_extraction(
-            extraction, await asyncio.to_thread(self._compose_message, extraction.mails, extraction.sales_answers)
+            extraction,
+            await asyncio.to_thread(self._compose_message, extraction.mails, extraction.sales_answers),
+            self._pictures(extraction.mails),
         )
 
     # Missing details answered by the salesperson (e.g. the sizes after a call): the run goes on as with a further customer mail.
@@ -251,7 +257,7 @@ class MailRequestController:
             message = await asyncio.to_thread(self._compose_message, extraction.mails, sales_answers)
         else:
             message = extraction.message.split(SALES_ANSWERS_HEADING)[0].rstrip() + "\n\n" + _sales_answers_text(sales_answers)
-        return await self.extraction_controller.continue_extraction(extraction, message)
+        return await self.extraction_controller.continue_extraction(extraction, message, self._pictures(extraction.mails))
 
     async def get_attachment(self, extraction_id: str, attachment_id: str) -> tuple[ReceivedAttachment, bytes]:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -266,6 +272,8 @@ class MailRequestController:
     async def build_follow_up_eml(self, extraction_id: str) -> tuple[str, bytes]:
         # Written again first when the articles of the quote changed; the run is read afterwards, as it is stored then.
         follow_up = await self.extraction_controller.current_follow_up(extraction_id)
+        if not follow_up.email.strip():
+            raise ConflictError(NO_REPLY)
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
         text = remove_placeholder_lines(follow_up.email)
         if self.translation_controller is not None:
@@ -544,8 +552,33 @@ class MailRequestController:
             and position.source in SAMPLE_SOURCES
             and (position.product_reference or position.supplier_article is not None)
         ]
+        rows = rows or self._named_sample_rows(extraction, quantity, links, staff, reference)
         # An article quoted in several quantities is one sample.
         return [row for index, row in enumerate(rows) if row not in rows[:index]]
+
+    # Without a position (a customer who wants nothing but a sample gets no quote): the shop articles the request names by their number.
+    def _named_sample_rows(self, extraction: Extraction, quantity: str, links: list[str], staff: str, reference: str) -> list[SampleRow]:
+        shop = self.onlineshop_controller
+        if shop is None or (extraction.draft is not None and extraction.draft.positions):
+            return []
+        colours = next((str(field.value) for field in extraction.fields if field.key in COLOUR_FIELD_KEYS and field.value), "")
+        rows = []
+        for number, _ in shop.articles_by_supplier_number(extraction.message):
+            article = shop.find_article(number)
+            position = DraftPosition(
+                id=number, source=PositionSource.SHOP, type=QuoteLineType.PRODUCT, product_reference=number, description="", quantity=1
+            )
+            rows.append(
+                SampleRow(
+                    supplier=self._sample_supplier(position),
+                    quantity=quantity,
+                    link=self._sample_link(position, links),
+                    colour=(shop.named_colour(number, colours) if article is not None else "") or colours or SAMPLE_ANY_COLOUR,
+                    staff=staff,
+                    reference=reference,
+                )
+            )
+        return rows
 
     def _sample_supplier(self, position: DraftPosition) -> str:
         if position.supplier_article is not None and position.supplier_article.supplier_number:
@@ -722,6 +755,8 @@ class MailRequestController:
             heading = "Anfrage des Kunden" if index == 0 else "Weitere Mail des Kunden"
             if self._is_own(mail.sender_email):
                 sender = "eigene Adresse (weitergeleitet oder vom Verkauf erfasst), der Kunde steht im Text"
+            elif is_no_reply_address(mail.sender_email):
+                sender = f"{mail.sender_name or 'Formular'} (automatischer Absender ohne Postfach), der Kunde steht im Text"
             else:
                 sender = f"{mail.sender_name} <{mail.sender_email}>" if mail.sender_name else mail.sender_email
             lines = [
@@ -755,6 +790,20 @@ class MailRequestController:
             parts.append(_sales_answers_text(sales_answers))
         return "\n\n".join(parts)
 
+    # The pictures that may show the article, for a request that names none: the product pictures, else those in the mail text, which the
+    # rules take for a signature.
+    def _pictures(self, mails: list[ReceivedMail]) -> list[RequestPicture]:
+        found = [(mail, attachment) for mail in mails for attachment in mail.attachments if is_image(attachment.file_name)]
+        products = [(mail, attachment) for mail, attachment in found if attachment.category in TEXT_CATEGORIES]
+        inline = [
+            (mail, attachment)
+            for mail, attachment in found
+            if attachment.category == AttachmentCategory.IRRELEVANT
+            and attachment.category_source == CategorySource.RULE
+            and attachment.size >= SMALL_IMAGE_BYTES
+        ]
+        return [RequestPicture(attachment.file_name, self._attachment_path(mail, attachment)) for mail, attachment in products or inline]
+
     def _is_own(self, email: str) -> bool:
         return is_own_address(email, self.own_mail_domains)
 
@@ -764,7 +813,11 @@ class MailRequestController:
         domain = _mail_domain(mail.sender_email)
         if not domain or self._is_own(mail.sender_email):
             return True
-        domains = {_mail_domain(other.sender_email) for other in mails if not self._is_own(other.sender_email)} - {""}
+        domains = {
+            _mail_domain(other.sender_email)
+            for other in mails
+            if not self._is_own(other.sender_email) and not is_no_reply_address(other.sender_email)
+        } - {""}
         return not domains or domain in domains
 
     def _attachment_path(self, mail: ReceivedMail, attachment: ReceivedAttachment) -> Path:

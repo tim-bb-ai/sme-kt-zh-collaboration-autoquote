@@ -13,7 +13,7 @@ from auto_quote.documents.renderer.quote_renderer import QuoteRenderer
 from auto_quote.errors import LLMResponseError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
 from auto_quote.models.document_file import DocumentFileStorage
-from auto_quote.models.extraction import ExtractedField, SimilarDocument
+from auto_quote.models.extraction import ExtractedField, FieldStatus, SimilarDocument
 from auto_quote.models.indexed_document import DocumentCategory
 from auto_quote.models.product import Product, ProductDatabase
 from auto_quote.models.quote import Quote, QuoteCurrency, QuoteLine, QuoteLineType, ShopAlert
@@ -35,6 +35,7 @@ from auto_quote.utils.quote_prompt import (
     format_quote_request,
     parse_quote_result,
 )
+from auto_quote.utils.request_checks import is_worn, money, names_article
 
 
 NO_SIMILAR_OFFERS = "No similar offers found."
@@ -60,6 +61,21 @@ COLOUR_QUESTION = re.compile(r"druckfarbe|farbig", re.IGNORECASE)
 MINIMUM_QUESTION = re.compile(r"mindest|mindermenge", re.IGNORECASE)
 # A line of the article text that tells the customer the minimum quantity («Hinweise: Mindestbestellmenge 500 Stück»).
 MINIMUM_NOTE_LINE = re.compile(r"^\s*hinweis\w*:\s*mindest[^\n]*\n?", re.IGNORECASE | re.MULTILINE)
+# A budget instead of a quantity (Tim, 28.12.2026): the quantity that fits it is quoted.
+BUDGET_FIELD_KEYS = ("budget",)
+ARTICLE_FIELD_KEYS = ("artikel", "article")
+SIZE_FIELD_KEYS = ("groessen", "sizes")
+BUDGET_FITS = (
+    "{title}: Keine Menge angefragt, aber ein Budget von CHF {budget}. Dafür gibt es {quantity} Stk., total CHF {total} ohne MWST und "
+    "Porto. Die Antwortmail sagt das dem Kunden."
+)
+BUDGET_FITS_NOTE = "{title}: keine Menge genannt; offeriert ist die Menge, die in das Budget von CHF {budget} passt: {quantity} Stück."
+BUDGET_TOO_SMALL = (
+    "{title}: Das Budget von CHF {budget} reicht nicht. Offeriert ist die kleinste Menge, {quantity} Stk. für CHF {total} (ohne MWST und "
+    "Porto). Die Antwortmail sagt das dem Kunden."
+)
+BUDGET_TOO_SMALL_NOTE = "{title}: Das Budget von CHF {budget} reicht nicht; offeriert ist die kleinste mögliche Menge, {quantity} Stück."
+BUDGET_SHARED = "Der Kunde nennt ein Budget von CHF {budget} für mehrere Artikel."
 CURRENCY_SET = (
     "Der Kunde wünscht die Offerte in {currency}, sie ist auf {currency} gestellt. Gerechnet wird weiter in CHF, das PDF rechnet um."
 )
@@ -109,6 +125,25 @@ class QuoteController:
             feedback=None,
             quantity_missing=quantity_missing,
         )
+
+    # The budget of a request (field «budget»), in CHF; None without one or in a currency without a rate.
+    def budget_of(self, fields: list[ExtractedField]) -> float | None:
+        given = next((money(str(field.value)) for field in fields if field.key in BUDGET_FIELD_KEYS and field.value), None)
+        if given is None or self.onlineshop_controller is None:
+            return None
+        amount, currency = given
+        rate = 1.0 if currency == QuoteCurrency.CHF else self.onlineshop_controller.quote_exchange_rate(currency)
+        return round(amount * rate, 2) if rate else None
+
+    # Whether the sizes are still open: the request names none, and it is for a textile to wear or for a shop article that comes in sizes.
+    def sizes_open(self, fields: list[ExtractedField], lines: list[QuoteLine]) -> bool:
+        sizes = next((field for field in fields if field.key in SIZE_FIELD_KEYS), None)
+        if sizes is None or sizes.status not in (FieldStatus.MISSING, FieldStatus.PARTIAL):
+            return False
+        shop = self.onlineshop_controller
+        options = [shop.article_options(line.product_reference or "") for line in lines] if shop is not None else []
+        article = next((str(field.value) for field in fields if field.key in ARTICLE_FIELD_KEYS and field.value), "")
+        return is_worn(article) or any(option is not None and len(option.sizes) > 1 for option in options)
 
     # Whether a quote made without a requested quantity can stand: a shop article gave its minimum quantity and no article is left at 0.
     def has_minimum_quantities(self, quote: Quote) -> bool:
@@ -216,7 +251,12 @@ class QuoteController:
         except ValidationError as e:
             logger.error(f"Error parsing the quote returned by the model: {e}")
             raise LLMResponseError("The model returned a quote that does not match the build_quote tool") from e
-        new_quote = self._with_order_tiers(self._with_shop_rules(new_quote, message, products, quantity_missing), products)
+        new_quote = self._with_order_tiers(
+            self._with_shop_rules(
+                new_quote, message, products, quantity_missing, self.budget_of(extracted_fields) if quantity_missing else None
+            ),
+            products,
+        )
         new_quote = await self._with_alternatives(self._with_known_currency(new_quote, quote), quote)
         return self.quote_completer(new_quote, quote) if self.quote_completer is not None else new_quote
 
@@ -330,7 +370,10 @@ class QuoteController:
 
     # Shop articles follow the shop (Tim, 10.12.2026, R01): a quantity below the shop's minimum is quoted with the minimum, told to sales
     # and to the customer; a print gets as many colours as the customer's logos have, when the article offers that.
-    def _with_shop_rules(self, quote: Quote, message: str, products: list[Product], quantity_missing: bool = False) -> Quote:
+    # budget: what the customer wants to spend when the request names no quantity.
+    def _with_shop_rules(
+        self, quote: Quote, message: str, products: list[Product], quantity_missing: bool = False, budget: float | None = None
+    ) -> Quote:
         if self.onlineshop_controller is None:
             return quote
         shop = self.onlineshop_controller
@@ -349,6 +392,12 @@ class QuoteController:
         questions += colour_questions
         notes += colour_notes
         drop_minimum_questions = bool(colour_questions)
+        # A budget sets the quantity of one article; how several share it, the request does not say.
+        shop_articles = {
+            line.product_reference
+            for line in quote.lines
+            if line.type == QuoteLineType.PRODUCT and shop.find_article(line.product_reference or "") is not None
+        }
         for index, line in enumerate(quote.lines):
             product = by_reference.get(line.product_reference or "")
             description = line.description
@@ -393,10 +442,26 @@ class QuoteController:
                 if version in in_quantities:
                     continue
                 in_quantities.add(version)
-                quantities = shop.quote_quantities(product.product_reference, finishing, line.finishing_sides, variant_text) or [minimum]
-                price = self._price_line(product, minimum, finishing, line.finishing_sides, variant_text) or 0
-                least = shop.get_config().minimum_position_total
-                questions.append(_quantity_question(title, quantities, minimum, least if round(price * minimum, 2) < least else 0))
+                price_before = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, variant_text)
+                share = line.unit_price / price_before if price_before else 1.0
+                fitting = (
+                    shop.budget_quantity(product.product_reference, finishing, line.finishing_sides, variant_text, budget / share)
+                    if budget and share > 0 and len(shop_articles) == 1
+                    else None
+                )
+                if fitting is not None and budget:
+                    quantities = [fitting[0]]
+                    question, note = _budget_texts(title, budget, fitting[0], round(fitting[1] * share, 2))
+                    questions.append(question)
+                    notes.append(note)
+                else:
+                    quantities = shop.quote_quantities(product.product_reference, finishing, line.finishing_sides, variant_text) or [
+                        minimum
+                    ]
+                    price = self._price_line(product, minimum, finishing, line.finishing_sides, variant_text) or 0
+                    least = shop.get_config().minimum_position_total
+                    question = _quantity_question(title, quantities, minimum, least if round(price * minimum, 2) < least else 0)
+                    questions.append(f"{question} {BUDGET_SHARED.format(budget=_francs(budget))}" if budget else question)
             elif minimum and quantity < minimum and of_order is None:
                 drop_minimum_questions = True
                 wanted = "Übernommen sind" if line.quantity_taken else "Kunde wünscht"
@@ -460,11 +525,12 @@ class QuoteController:
         if self.onlineshop_controller is None:
             return []
         by_reference = {product.product_reference: product for product in products}
-        return [
-            by_reference[reference]
-            for reference, _ in self.onlineshop_controller.articles_by_supplier_number(text)
-            if reference in by_reference
-        ]
+        references = [reference for reference, _ in self.onlineshop_controller.articles_by_supplier_number(text)]
+        # A mistyped number of our own: the article goes along when the text also names it; sales reads that the number is not known
+        # (see QuoteDraftController._checks_of_request).
+        for _, similar in self.onlineshop_controller.unknown_numbers(text):
+            references += [article.sku for article in similar if article.sku not in references and names_article(text, article.name)]
+        return [by_reference[reference] for reference in references if reference in by_reference]
 
     # The finishings of a shop article, and the supplier article number the request names, are added for the prompt only; the
     # catalogue keeps the product as imported.
@@ -525,6 +591,18 @@ def _line_title(line: QuoteLine) -> str:
 # The text that picks the variant of a shop article: its colour and its details.
 def _variant_text(line: QuoteLine) -> str:
     return f"Artikelfarbe {line.colour}\n{line.details}" if line.colour else line.details
+
+
+def _francs(amount: float) -> str:
+    return f"{amount:,.2f}".replace(",", "'").removesuffix(".00")
+
+
+# What sales and the customer read about the quantity a budget gives.
+def _budget_texts(title: str, budget: float, quantity: float, total: float) -> tuple[str, str]:
+    values = {"title": title, "budget": _francs(budget), "quantity": f"{quantity:g}", "total": _francs(total)}
+    if total > budget:
+        return BUDGET_TOO_SMALL.format(**values), BUDGET_TOO_SMALL_NOTE.format(**values)
+    return BUDGET_FITS.format(**values), BUDGET_FITS_NOTE.format(**values)
 
 
 def _quantity_question(title: str, quantities: list[float], minimum: float, least: float) -> str:

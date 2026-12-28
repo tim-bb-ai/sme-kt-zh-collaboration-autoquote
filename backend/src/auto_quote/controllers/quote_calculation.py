@@ -9,7 +9,7 @@ from auto_quote.controllers.price_list import PriceListController
 from auto_quote.controllers.supplier_article import SOURCE_OFFER, SOURCE_URL, SupplierArticleController
 from auto_quote.errors import MissingQuoteError
 from auto_quote.extensions import Extensions, PositionContext
-from auto_quote.models.extraction import ExtractionDatabase, get_current_draft, get_latest_quote
+from auto_quote.models.extraction import Extraction, ExtractionDatabase, get_current_draft, get_latest_quote
 from auto_quote.models.quote import QuoteLine
 from auto_quote.models.quote_calculation import (
     CARTON_SUFFIX,
@@ -38,6 +38,7 @@ from auto_quote.price_lists.calculation import (
     round_cent,
 )
 from auto_quote.utils.offer_text import tier_groups
+from auto_quote.utils.request_checks import money, names_article
 
 
 # Source shown in the P-Konfig for components copied from the ERP's product configurator into the calculation file.
@@ -71,6 +72,12 @@ IMPORT_QUOTA_LABEL = "IQ"
 # Between the note of purchasing and the lines of the extensions in the Memo field: two empty lines.
 MEMO_SEPARATOR = "\n\n\n"
 # A higher quantity of a price tier should not cost more per piece (Tim, 23.12.2026); it is a point of «Zu prüfen».
+# The price the customer names, of another supplier or as a target (Tim, 28.12.2026): what would remain at that price.
+TARGET_PRICE_FIELD_KEYS = ("zielpreis",)
+QUANTITY_FIELD_KEYS = ("menge", "quantity")
+TARGET_PRICE = "Der Kunde nennt {price} pro Stück (Preis eines anderen Anbieters oder Zielpreis), offeriert sind CHF {quoted:.2f}."
+TARGET_MARGIN = " Bei seinem Preis bliebe eine Marge von {margin:.1f} % (CHF {amount:.2f} pro Stück)."
+TARGET_LOSS = " Bei seinem Preis wäre es ein Verlust von CHF {amount:.2f} pro Stück (EK CHF {cost:.2f})."
 TIER_PRICE_HINT = "Stückpreis {price:.2f} höher als bei {quantity} Stk. ({lower:.2f}), Staffel prüfen"
 MARGIN_CAP_NOTE = "Margen-Obergrenze: LF {before:g} auf {after:g}"
 MARGIN_STEP_NOTE = " (Stufe bis CHF {up_to:g}: {percentage:g} %)"
@@ -106,6 +113,10 @@ class QuoteCalculationController:
         extensions: Extensions | None = None,
         max_margin_percentage: Callable[[], float | None] | None = None,
         max_margin_steps: Callable[[], list[MarginStep]] | None = None,
+        # bb's quote rate of a currency (CHF per unit), for a price the customer names in another one.
+        exchange_rate: Callable[[str], float | None] | None = None,
+        # The Vorzeigemodus shows no real margin, also not in a hint.
+        hides_margins: Callable[[], bool] | None = None,
     ):
         self.extraction_database = extraction_database
         self.data_file = data_file
@@ -119,6 +130,8 @@ class QuoteCalculationController:
         self.max_margin_percentage = max_margin_percentage
         # The Margen-Obergrenze by position value; when set it replaces the single value.
         self.max_margin_steps = max_margin_steps
+        self.exchange_rate = exchange_rate
+        self.hides_margins = hides_margins
 
     async def get_quote_calculation(self, extraction_id: str) -> QuoteCalculation:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -146,7 +159,55 @@ class QuoteCalculationController:
                         position,
                     )
                 )
-        return QuoteCalculation(lines=_with_tier_price_hints(quote.lines, lines))
+        return QuoteCalculation(lines=self._with_target_price(extraction, positions, _with_tier_price_hints(quote.lines, lines)))
+
+    # The hint on the price the customer names, at the article it is for: the only one of the quote, else the one the customer names with
+    # it; of several quantities the requested one. The model asks sales when it is not clear which article is meant.
+    def _with_target_price(
+        self, extraction: Extraction, positions: list[DraftPosition], lines: list[LineCalculation]
+    ) -> list[LineCalculation]:
+        field = next((field for field in extraction.fields if field.key in TARGET_PRICE_FIELD_KEYS and field.value), None)
+        given = money(str(field.value)) if field is not None else None
+        if field is None or given is None or len(positions) != len(lines):
+            return lines
+        articles = [
+            index
+            for index, position in enumerate(positions)
+            if not position.closing and not position.ancillary_for and lines[index].quoted_price > 0
+        ]
+        names = {index: positions[index].description.strip().split("\n", 1)[0] for index in articles}
+        if len({positions[index].product_reference or names[index] for index in articles}) > 1:
+            evidence = field.evidence or ""
+            articles = [
+                index
+                for index in articles
+                if names_article(evidence, names[index]) or (positions[index].product_reference or "-") in evidence
+            ]
+            if len({positions[index].product_reference or names[index] for index in articles}) != 1:
+                return lines
+        if not articles:
+            return lines
+        wanted = next((str(field.value) for field in extraction.fields if field.key in QUANTITY_FIELD_KEYS), "")
+        index = next((index for index in articles if f"{positions[index].quantity:g}" == wanted), articles[0])
+        hint = self._target_price_hint(given, lines[index])
+        lines = list(lines)
+        lines[index] = lines[index].model_copy(update={"checks": [hint, *lines[index].checks]})
+        return lines
+
+    def _target_price_hint(self, given: tuple[float, str], line: LineCalculation) -> str:
+        amount, currency = given
+        shown = f"{currency} {amount:.2f}"
+        rate = 1.0 if currency == "CHF" else self.exchange_rate(currency) if self.exchange_rate is not None else None
+        price = round_cent(decimal(amount) * decimal(rate)) if rate else None
+        if price is not None and currency != "CHF":
+            shown += f" (CHF {price:.2f})"
+        text = TARGET_PRICE.format(price=shown, quoted=line.quoted_price)
+        if price is None or line.cost_price is None or (self.hides_margins is not None and self.hides_margins()):
+            return text
+        margin = price - decimal(line.cost_price)
+        if margin < 0:
+            return text + TARGET_LOSS.format(amount=-margin, cost=line.cost_price)
+        return text + TARGET_MARGIN.format(margin=_margin_percent(price, decimal(line.cost_price)) or 0, amount=margin)
 
     # A position from «URL mit Screenshot» or «Lieferantenofferte» is calculated from the supplier article it carries.
     def _supplier_line(self, line: QuoteLine, position: DraftPosition) -> LineCalculation | None:

@@ -34,6 +34,7 @@ class JSONFileExtractionDatabase(ExtractionDatabase):
             similar_documents=extraction_result.similar_documents,
             quote=extraction_result.quote,
             follow_up=extraction_result.follow_up,
+            picture_articles=extraction_result.picture_articles,
             adjustments=[],
             create_timestamp=timestamp,
             update_timestamp=timestamp,

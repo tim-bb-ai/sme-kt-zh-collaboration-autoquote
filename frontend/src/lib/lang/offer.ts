@@ -36,6 +36,7 @@ export const offerEn = {
         currencyHint: "The quote calculates in CHF; for EUR, GBP and USD the PDF preview converts with our quote rates",
         pdf: "PDF preview",
         replyMail: "Reply email",
+        noReply: "There is no reply to this mail yet. The reason stands on the left under “To check”.",
         erp: "Transfer to enventa",
     },
     shopAlert: {
@@ -149,6 +150,7 @@ export const offerEn = {
         fieldsComplete: "All required details found",
         fieldsMissing: "Missing: {{fields}}",
         askCustomer: "Ask the customer (reply email)",
+        lookUp: "Please look it up yourself, no mail to the customer",
         answerTitle: "Already know it? Enter it here",
         answerHint: "E.g. after a call to the customer. The tool then goes on as if the customer had answered.",
         answerPlaceholder: "Answer of the customer",
@@ -534,6 +536,7 @@ export const offerDe: typeof offerEn = {
         currencyHint: "Die Offerte rechnet in CHF; bei EUR, GBP und USD rechnet die PDF-Vorschau mit unseren Offertkursen um",
         pdf: "PDF-Vorschau",
         replyMail: "Antwortmail",
+        noReply: "Zu dieser Mail gibt es noch keine Antwort. Der Grund steht links unter «Zu prüfen».",
         erp: "Ins enventa übernehmen",
     },
     shopAlert: {
@@ -648,6 +651,7 @@ export const offerDe: typeof offerEn = {
         fieldsComplete: "Alle Pflichtangaben gefunden",
         fieldsMissing: "Es fehlt: {{fields}}",
         askCustomer: "Rückfrage an den Kunden (Antwortmail)",
+        lookUp: "Bitte selbst nachschauen, keine Rückfrage an den Kunden",
         answerTitle: "Schon bekannt? Hier eintragen",
         answerHint: "Zum Beispiel nach einem Anruf beim Kunden. Das Tool rechnet dann weiter, als hätte der Kunde geantwortet.",
         answerPlaceholder: "Antwort des Kunden",

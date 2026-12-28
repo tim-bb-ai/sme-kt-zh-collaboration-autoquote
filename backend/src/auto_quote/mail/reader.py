@@ -17,6 +17,9 @@ from auto_quote.utils.untrusted import MAX_HTML_CHARS, tame_line, tame_text
 # text and every attachment with its bytes. Embedded mails come as text attachments.
 
 MAIL_EXTENSIONS = {".msg", ".eml"}
+# Stands for the end of a table cell while the tags of a mail are taken out; several in a row are empty cells.
+_CELL_END = "\ue000"
+_EMPTY_CELLS = re.compile(rf"\s*{_CELL_END}[\s{_CELL_END}]*")
 _MESSAGE_ID = re.compile(r"<[^<>\s]+>")
 # Mails of the conversation named in the reply's header; a real one has a few dozen at most.
 MAX_REFERENCES = 50
@@ -190,10 +193,12 @@ def clean_text(text: str) -> str:
 
 def html_to_text(text: str) -> str:
     text = drop_elements(text, ("script", "style", "head"))
-    text = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", text)
+    # The cells of a table row stay apart: a web form sends «Menge» and «150» as two cells (test request 28.12.2026: «Menge150»).
+    text = re.sub(r"(?i)</t[dh]\s*>", f" {_CELL_END} ", text)
+    text = re.sub(r"(?i)<br\s*/?>|</(?:p|div|tr|li|h[1-6]|dt|dd|table)\s*>", "\n", text)
     text = drop_tags(text)
     text = html.unescape(text)
-    lines = [" ".join(line.split()) for line in text.splitlines()]
+    lines = [_EMPTY_CELLS.sub(" | ", " ".join(line.split()).strip(f" {_CELL_END}")) for line in text.splitlines()]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 

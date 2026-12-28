@@ -18,7 +18,7 @@ from auto_quote.controllers.onlineshop import (
     variant_colour_text,
     without_link_variants,
 )
-from auto_quote.controllers.quote import QuoteController
+from auto_quote.controllers.quote import ARTICLE_FIELD_KEYS, SIZE_FIELD_KEYS, QuoteController
 from auto_quote.controllers.quote_calculation import (
     IMPORT_QUOTA_LABEL,
     IMPORT_QUOTA_SOURCES,
@@ -33,8 +33,9 @@ from auto_quote.controllers.supplier_article import SOURCE_OFFER, SOURCE_URL, Su
 from auto_quote.controllers.translation import TranslationController
 from auto_quote.errors import ConflictError, NotFoundError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
-from auto_quote.mail.addresses import is_own_address
-from auto_quote.models.extraction import Extraction, ExtractionDatabase
+from auto_quote.mail.addresses import is_no_reply_address, is_own_address
+from auto_quote.mail.attachments import is_image
+from auto_quote.models.extraction import Extraction, ExtractionDatabase, PictureArticle
 from auto_quote.models.product import Product
 from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
 from auto_quote.models.quote_calculation import CalculatedComponent, CalculationComponent, ComponentGroup, LineCalculation
@@ -61,6 +62,7 @@ from auto_quote.models.quote_draft import (
     SupplierNote,
     article_names,
 )
+from auto_quote.models.received_mail import AttachmentCategory
 from auto_quote.models.supplier_article import SupplierArticleData
 from auto_quote.onlineshop.models import ShopDeliveryTime, ShopIndex
 from auto_quote.onlineshop.search import ShopArticleOptions, ShopSearchResult
@@ -71,6 +73,17 @@ from auto_quote.utils.json_schema import build_strict_object
 from auto_quote.utils.offer_text import FINISHING_LABEL, TEXTILE_SIZE_LABEL, capitalised_line, offer_text, tier_order
 from auto_quote.utils.order_tiers import OrderedColour, OrderQuantities, order_quantities
 from auto_quote.utils.quote_title import followed_title, same_kind
+from auto_quote.utils.request_checks import (
+    FINISHING_KINDS,
+    PRINT_INCLUDED,
+    earlier_order,
+    earliest_delivery,
+    is_other_finishing,
+    late_wish,
+    names_article,
+    sizes_total,
+    wish_date,
+)
 
 
 # The shop counts its delivery days on the calendar (it skips holidays, not weekends), so a week has 7 of them.
@@ -111,7 +124,68 @@ EMAIL_FIELD_KEYS = ("email",)
 PHONE_FIELD_KEYS = ("telefon", "phone")
 # Questions of the customer (e.g. price tiers, delivery time) become a point to answer in the reply.
 QUESTION_FIELD_KEYS = ("fragen", "questions")
+FINISHING_FIELD_KEYS = ("veredelung_verfahren",)
+WISH_DATE_FIELD_KEYS = ("wunschtermin",)
+SAMPLE_FIELD_KEYS = ("muster_gewuenscht",)
+MESSAGE_KIND_FIELD_KEYS = ("art_der_nachricht",)
+MESSAGE_KIND_REQUEST = "Offertanfrage"
+MESSAGE_KIND_ORDER = "Bestellung"
+# A customer who wants nothing but a sample gets no quote, only the sample order (Tim, 28.12.2026).
+MESSAGE_KIND_SAMPLE = "Musteranfrage"
+# A complaint or advertising gets neither a quote nor a reply; sales reads why.
+MESSAGE_KINDS_WITHOUT_QUOTE = ("Reklamation", "Werbung")
 MAX_SUGGESTIONS = 3
+MAX_PICTURE_SUGGESTIONS = 5
+# What the tool sees by itself in the request (Tim, 28.12.2026: 50 test requests with missing or contradicting details).
+REVIEW_ORDER = "Das ist eine Bestellung, keine Offertanfrage. Bitte prüfen, ob ein Auftrag statt einer Offerte nötig ist."
+REVIEW_NO_REQUEST = (
+    "Das ist keine Offertanfrage, sondern: {kind}. Darum gibt es hier keine Offerte und keine Antwortmail. Stimmt das nicht, "
+    "die Positionen von Hand hinzufügen."
+)
+REVIEW_OTHER_MAIL = "Die Mail ist vermutlich keine Offertanfrage. Bitte lesen, was der Kunde möchte."
+REVIEW_UNREADABLE = (
+    "Anhang «{name}» ist nicht lesbar (z. B. mit Passwort geschützt oder eingescannt). Bitte öffnen und prüfen, was darin steht."
+)
+REVIEW_PICTURE = "Anhang «{name}» ist ein Bild. Bitte anschauen, welcher Artikel gemeint ist."
+REVIEW_PICTURE_ARTICLE = "Foto «{name}»: {description}"
+REVIEW_PICTURE_NOTHING = ". Im Onlineshop ist nichts Ähnliches zu finden."
+REVIEW_EARLIER_ORDER = "Der Kunde verweist auf eine frühere Bestellung. Bitte dort nachschauen, welcher Artikel gemeint ist."
+REVIEW_EARLIER_NUMBER = (
+    "Der Kunde verweist auf den früheren Auftrag {number}. Bitte dort nachschauen und den Artikel oben unter «Schon bekannt? Hier "
+    "eintragen» erfassen, dann rechnet das Tool die Offerte. Eine Rückfrage an den Kunden gibt es nicht."
+)
+REVIEW_SAMPLE_ONLY = (
+    "Der Kunde möchte nur ein Muster. Darum gibt es keine Offerte und keine Antwortmail. Die Mail ans Musterlager erstellt der Knopf "
+    "«Muster bestellen» oben."
+)
+REVIEW_SAMPLE_ARTICLE = "Muster von «{article}»: Bitte den Artikel wählen, dann steht er in der Musterbestellung."
+REVIEW_NO_SIZES = "{title}: Der Kunde nennt keine Grössen, die Antwortmail fragt danach.{prices}"
+REVIEW_SIZE_PRICES = (
+    " Achtung, die Grössen kosten nicht gleich viel: Offeriert ist der Preis von {sizes}. Im Shop kostet der Artikel ohne Veredelung "
+    "CHF {price}, {others}."
+)
+REVIEW_UNKNOWN_NUMBER = "Artikelnummer {number} gibt es im Onlineshop nicht.{similar} Bitte prüfen, welcher Artikel gemeint ist."
+REVIEW_COLOUR = "{title}: Die Farbe «{colour}» gibt es im Onlineshop nicht. Verfügbar: {colours}."
+REVIEW_NO_FINISHING = "{title}: Der Kunde wünscht {wanted}, gerechnet ist ohne Veredelung. {options}"
+REVIEW_OTHER_FINISHING = "{title}: Der Kunde wünscht {wanted}, gerechnet ist {technique}. {options}"
+REVIEW_FINISHING_OPTIONS = "Im Onlineshop möglich: {options}."
+REVIEW_FINISHING_NONE = "Im Onlineshop ist für diesen Artikel keine Veredelung hinterlegt."
+REVIEW_SIZES = (
+    "{title}: Die Grössen ergeben zusammen {total} Stk., offeriert sind {quantity} Stk. Bitte die Aufteilung beim Kunden nachfragen."
+)
+REVIEW_WISH_PAST = "Wunschtermin {wish} liegt in der Vergangenheit. Bitte beim Kunden nachfragen."
+REVIEW_WISH_LATE = (
+    "Wunschtermin {wish} reicht nicht: Gemäss Shop dauert es ab Bestellung {days}, also bis {earliest}. Die Antwortmail nennt dem "
+    "Kunden diesen Termin."
+)
+REVIEW_WISH_OPEN = "Wunschtermin des Kunden: «{wish}». Gemäss Shop dauert es ab Bestellung {days}. Bitte prüfen, ob das reicht."
+REVIEW_SAMPLE = "Der Kunde wünscht ein Muster. Die Mail ans Musterlager erstellt der Knopf «Muster bestellen» oben."
+SAMPLE_QUESTION = re.compile(r"muster|sample|échantillon|campion", re.IGNORECASE)
+FINISHING_QUESTION = re.compile(r"veredel|technik", re.IGNORECASE)
+# Colour wishes that name no single colour.
+ANY_COLOUR = re.compile(r"divers|gemischt|assortiert|alle|verschieden|bunt|egal|mix", re.IGNORECASE)
+MAX_SHOWN_COLOURS = 12
+MAX_SIMILAR_NUMBERS = 3
 REVIEW_MISSING_PRODUCT = "Kein Shopartikel gefunden für «{description}»"
 REVIEW_SENDER = "Absender prüfen: {email} ist beim Kunden {company} ({number}) nicht hinterlegt, erkannt nur am Firmennamen"
 REVIEW_CUSTOMER_QUESTION = "{question}"
@@ -175,7 +249,6 @@ MARGIN_FIELDS = {
 # Sources whose article is a supplier article read by the model (see SupplierArticleController), not a catalogue product.
 SUPPLIER_SOURCES = {PositionSource.URL: SOURCE_URL, PositionSource.SUPPLIER_OFFER: SOURCE_OFFER}
 # Value of the request that gives the sizes of a textile (key of the extraction configuration).
-SIZE_FIELD_KEYS = ("groessen", "sizes")
 # Values of the request that give the colour of the article (keys of the extraction configuration).
 COLOUR_FIELD_KEYS = ("artikelfarbe", "farbe", "colour")
 ARTICLE_NUMBER_FIELD_KEYS = ("artikelnummer", "article_number")
@@ -1349,7 +1422,14 @@ class QuoteDraftController:
         quote = extraction.adjustments[-1].quote if extraction.adjustments else extraction.quote
         # The sender of the first mail from outside the company is the customer's contact, unless the quote or the request names
         # another; the request's address, e-mail and phone fill what the quote leaves empty.
-        sender = next((mail for mail in extraction.mails if not is_own_address(mail.sender_email, self.own_mail_domains)), None)
+        sender = next(
+            (
+                mail
+                for mail in extraction.mails
+                if not is_own_address(mail.sender_email, self.own_mail_domains) and not is_no_reply_address(mail.sender_email)
+            ),
+            None,
+        )
         values = {field.key: str(field.value).strip() for field in extraction.fields if field.value not in (None, "")}
         from_request = DraftCustomer(
             company=_first(values, COMPANY_FIELD_KEYS),
@@ -1366,13 +1446,21 @@ class QuoteDraftController:
             if question
         ]
         if quote is None:
+            review_items = [
+                *self._checks_of_mail(extraction, values, without_quote=True),
+                *[await self._picture_item(article, values) for article in extraction.picture_articles],
+                *await self._sample_items(extraction, values),
+                *review_items,
+            ]
             return QuoteDraft(customer=from_request, review_items=review_items)
         empty = [line for line in quote.lines if _is_empty_line(line) or _is_graphic_line(line)]
+        several = len({line.product_reference for line in quote.lines if line.type == QuoteLineType.PRODUCT and line.colour.strip()}) > 1
         positions = [
             await self._position_from_line(
                 line,
                 _first(values, SIZE_FIELD_KEYS),
-                _first(values, COLOUR_FIELD_KEYS),
+                # With several articles the colours of the request belong to all of them; a line with its own colour takes none of these.
+                "" if several and line.colour.strip() else _first(values, COLOUR_FIELD_KEYS),
                 without_link_variants(_first(values, ARTICLE_NUMBER_FIELD_KEYS), [mail.body for mail in extraction.mails])
                 + " "
                 + picture_variant_numbers([attachment.file_name for mail in extraction.mails for attachment in mail.attachments]),
@@ -1384,8 +1472,12 @@ class QuoteDraftController:
         # The tool writes the refill colours itself (all of them, or the one the request names): no question about it (Tim, 14.12.2026).
         refill_written = any(REFILL_LINE.search(position.description) for position in positions)
         questions = [question for question in quote.questions_for_sales if not (refill_written and REFILL_QUESTION.search(question))]
+        lines = [line for line in quote.lines if line not in empty]
+        asked = "\n".join([*questions, *(item.text for item in review_items)])
         review_items = [
+            *self._checks_of_mail(extraction, values, asked, [product.description for product in quote.missing_products]),
             *[ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=question) for question in questions],
+            *self._checks_of_positions(extraction, values, list(zip(lines, positions, strict=True)), asked),
             *[
                 await self._missing_product_item(product.description, product.quantity, product.customer_note)
                 for product in quote.missing_products
@@ -1425,6 +1517,165 @@ class QuoteDraftController:
             currency=quote.currency,
             positions=positions,
         )
+
+    # What the mail itself shows without the model: that it is no request, attachments the tool cannot read and article numbers the shop
+    # does not have.
+    def _checks_of_mail(
+        self, extraction: Extraction, values: dict[str, str], asked: str = "", missing: list[str] | None = None, without_quote: bool = False
+    ) -> list[ReviewItem]:
+        texts = []
+        kind = _first(values, MESSAGE_KIND_FIELD_KEYS)
+        # Neither a quote nor a reply, whatever the reason (see ExtractionController).
+        silent = without_quote and not extraction.follow_up.email.strip()
+        kind_without_quote = silent and kind in (*MESSAGE_KINDS_WITHOUT_QUOTE, MESSAGE_KIND_SAMPLE)
+        if kind == MESSAGE_KIND_ORDER:
+            texts.append(REVIEW_ORDER)
+        elif kind_without_quote:
+            texts.append(REVIEW_SAMPLE_ONLY if kind == MESSAGE_KIND_SAMPLE else REVIEW_NO_REQUEST.format(kind=kind))
+        elif kind and kind not in (MESSAGE_KIND_REQUEST, MESSAGE_KIND_SAMPLE):
+            texts.append(REVIEW_OTHER_MAIL)
+        described = {article.file_name for article in extraction.picture_articles}
+        for attachment in [attachment for mail in extraction.mails for attachment in mail.attachments]:
+            if attachment.has_text or attachment.category in (AttachmentCategory.LOGO, AttachmentCategory.IRRELEVANT):
+                continue
+            if not is_image(attachment.file_name):
+                texts.append(REVIEW_UNREADABLE.format(name=attachment.file_name))
+            elif without_quote and attachment.file_name not in described:
+                texts.append(REVIEW_PICTURE.format(name=attachment.file_name))
+        earlier = earlier_order(extraction.message) if without_quote and not kind_without_quote else None
+        if earlier is not None:
+            texts.append(REVIEW_EARLIER_NUMBER.format(number=earlier) if earlier and silent else REVIEW_EARLIER_ORDER)
+        shop = self.onlineshop_controller
+        for number, articles in shop.unknown_numbers(extraction.message) if shop is not None else []:
+            # Of several similar numbers those of an article the mail also names.
+            articles = [article for article in articles if names_article(extraction.message, article.name)] or articles
+            named = ", ".join(f"{article.sku} ({article.name})" for article in articles[:MAX_SIMILAR_NUMBERS])
+            if number in asked or (not named and any(number in description for description in missing or [])):
+                continue
+            texts.append(REVIEW_UNKNOWN_NUMBER.format(number=number, similar=f" Ähnlich: {named}." if named else ""))
+        return _question_items(texts)
+
+    # Where the positions differ from what the request wants: colour, finishing, sizes, delivery date and samples. What the model already
+    # asks (asked) is not said twice.
+    def _checks_of_positions(
+        self, extraction: Extraction, values: dict[str, str], pairs: list[tuple[QuoteLine, DraftPosition]], asked: str
+    ) -> list[ReviewItem]:
+        shop = self.onlineshop_controller
+        if shop is None:
+            return []
+        shop_pairs = [(line, position) for line, position in pairs if position.source == PositionSource.SHOP and position.product_reference]
+        single = len({position.product_reference for _, position in shop_pairs}) == 1 and len(shop_pairs) == len(
+            [position for _, position in pairs if not position.closing]
+        )
+        texts = []
+        for line, position in shop_pairs:
+            reference, title = position.product_reference or "", _first_line(position.description)
+            colour, colours = line.colour.strip() or (_first(values, COLOUR_FIELD_KEYS) if single else ""), shop.article_colours(reference)
+            unknown = colour and colours and not ANY_COLOUR.search(colour) and not shop.named_colour(reference, colour)
+            if unknown and colour.casefold() not in asked.casefold():
+                shown = ", ".join(colours[:MAX_SHOWN_COLOURS]) + (
+                    f" und {len(colours) - MAX_SHOWN_COLOURS} weitere" if len(colours) > MAX_SHOWN_COLOURS else ""
+                )
+                texts.append(REVIEW_COLOUR.format(title=title, colour=colour, colours=shown))
+            total = sizes_total(line.details) or (sizes_total(_first(values, SIZE_FIELD_KEYS)) if single else 0)
+            quantities = [other.quantity for _, other in shop_pairs if other.product_reference == reference]
+            if total and total != sum(quantities) and total not in quantities:
+                texts.append(REVIEW_SIZES.format(title=title, total=total, quantity=f"{position.quantity:g}"))
+            wanted = _first(values, FINISHING_FIELD_KEYS) if single else ""
+            if wanted in FINISHING_KINDS and not FINISHING_KINDS[wanted].search(asked) and not FINISHING_QUESTION.search(asked):
+                texts.append(self._finishing_check(position, title, wanted))
+        if self.quote_controller.sizes_open(extraction.fields, [line for line, _ in shop_pairs]):
+            texts += self._size_checks([position for _, position in shop_pairs])
+        texts += [self._wish_date_check(extraction, _first(values, WISH_DATE_FIELD_KEYS), [position for _, position in shop_pairs])]
+        if _first(values, SAMPLE_FIELD_KEYS).casefold() == "true" and not SAMPLE_QUESTION.search(asked):
+            texts.append(REVIEW_SAMPLE)
+        return _question_items(texts)
+
+    def _finishing_check(self, position: DraftPosition, title: str, wanted: str) -> str:
+        shop, reference = self.onlineshop_controller, position.product_reference or ""
+        if shop is None:
+            return ""
+        names = shop.technique_names(reference)
+        options = REVIEW_FINISHING_OPTIONS.format(options=", ".join(names)) if names else REVIEW_FINISHING_NONE
+        if not position.finishing:
+            # A print some articles have in their price and their name.
+            if not names and wanted == "Druck" and PRINT_INCLUDED.search(position.description):
+                return ""
+            return REVIEW_NO_FINISHING.format(title=title, wanted=wanted, options=options)
+        chosen = shop.technique_names(reference, _finishing_codes(position.finishing, position.finishing_sides))
+        if not chosen or not all(is_other_finishing(wanted, name) for name in chosen):
+            return ""
+        return REVIEW_OTHER_FINISHING.format(title=title, wanted=wanted, technique=", ".join(chosen), options=options)
+
+    # The wished date against the longest delivery time of the shop articles, counted from today; «morgen» counts from the day of the mail.
+    def _wish_date_check(self, extraction: Extraction, wish: str, positions: list[DraftPosition]) -> str:
+        shop, today = self.onlineshop_controller, date.today()
+        if not wish or shop is None:
+            return ""
+        days = shop.order_delivery_days([position.to_quote_line() for position in positions])
+        sent = next((mail.sent_at[:10] for mail in reversed(extraction.mails) if mail.sent_at), "")
+        sent_day = date.fromisoformat(sent) if sent else None
+        wished = wish_date(wish, sent_day or today)
+        if wished is None:
+            return REVIEW_WISH_OPEN.format(wish=wish, days=_days(days)) if days else ""
+        shown = f"{wished:%d.%m.%Y}"
+        if not wish.strip().startswith(wished.isoformat()):
+            shown = f"«{wish}» ({shown})"
+        if wished < today:
+            return REVIEW_WISH_PAST.format(wish=shown)
+        if late_wish(wish, sent_day, days, today) is None:
+            return ""
+        return REVIEW_WISH_LATE.format(wish=shown, days=_days(days), earliest=f"{earliest_delivery(days, today):%d.%m.%Y}")
+
+    # The sizes the customer did not name, once per article, with the prices of the sizes where they differ.
+    def _size_checks(self, positions: list[DraftPosition]) -> list[str]:
+        texts = {}
+        for position in positions:
+            reference, prices = position.product_reference or "", ""
+            sized = (
+                self.onlineshop_controller.size_prices(reference, position.quantity, position.variant_text)
+                if self.onlineshop_controller
+                else []
+            )
+            if reference in texts or not sized:
+                continue
+            if len(sized) > 1:
+                others = ", ".join(f"in {', '.join(sizes)} CHF {price:.2f}" for price, sizes in sized[1:])
+                prices = REVIEW_SIZE_PRICES.format(sizes=", ".join(sized[0][1]), price=f"{sized[0][0]:.2f}", others=others)
+            texts[reference] = REVIEW_NO_SIZES.format(title=_first_line(position.description), prices=prices)
+        return list(texts.values())
+
+    # An article the customer shows only in a picture: similar shop articles to choose from, those of the first search text first.
+    async def _picture_item(self, article: PictureArticle, values: dict[str, str]) -> ReviewItem:
+        given = _first(values, QUANTITY_FIELD_KEYS)
+        quantity = float(given) if given.isdigit() else 0
+        found = [await self.shop_search(text, quantity, MAX_SUGGESTIONS) for text in article.search_texts] if self.shop_search else []
+        ranked = [results[rank] for rank in range(MAX_SUGGESTIONS) for results in found if rank < len(results)]
+        suggestions = list({result.product_reference: result for result in reversed(ranked)}.values())[::-1][:MAX_PICTURE_SUGGESTIONS]
+        text = REVIEW_PICTURE_ARTICLE.format(name=article.file_name, description=article.description)
+        return ReviewItem(
+            id=generate_id(),
+            kind=ReviewKind.MISSING_PRODUCT,
+            text=text if suggestions else text + REVIEW_PICTURE_NOTHING,
+            quantity=quantity,
+            suggestions=suggestions,
+        )
+
+    # A request for nothing but a sample that names its article in words: the salesperson chooses the article, which then stands in the
+    # sample order. One named by its number stands there already (see MailRequestController).
+    async def _sample_items(self, extraction: Extraction, values: dict[str, str]) -> list[ReviewItem]:
+        shop, article = self.onlineshop_controller, _first(values, ARTICLE_FIELD_KEYS)
+        only_sample = _first(values, MESSAGE_KIND_FIELD_KEYS) == MESSAGE_KIND_SAMPLE and not extraction.follow_up.email.strip()
+        if not only_sample or not article or self.shop_search is None or (shop and shop.articles_by_supplier_number(extraction.message)):
+            return []
+        return [
+            ReviewItem(
+                id=generate_id(),
+                kind=ReviewKind.MISSING_PRODUCT,
+                text=REVIEW_SAMPLE_ARTICLE.format(article=article),
+                suggestions=await self.shop_search(article, 0, MAX_SUGGESTIONS),
+            )
+        ]
 
     async def _missing_product_item(self, description: str, quantity: float, customer_note: str = "") -> ReviewItem:
         suggestions = await self.shop_search(description, quantity, MAX_SUGGESTIONS) if self.shop_search is not None else []
@@ -1760,6 +2011,10 @@ def _titled_articles(positions: list[DraftPosition]) -> list[str]:
         if position.source != PositionSource.MANUAL and not position.closing and not position.ancillary_for
     ]
     return [name for name in names if name]
+
+
+def _question_items(texts: list[str]) -> list[ReviewItem]:
+    return [ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=text) for text in dict.fromkeys(texts) if text]
 
 
 def _open_missing(draft: QuoteDraft) -> list[ReviewItem]:

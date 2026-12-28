@@ -23,6 +23,7 @@ import { useQuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 import { PositionSources, QuoteCurrencies } from "@/services/quote-draft";
 import { QuoteLanguages } from "@/services/extraction";
 import type { QuoteLanguage } from "@/services/extraction";
+import { getLatestFollowUp } from "@/lib/extraction";
 import { cn } from "cn";
 
 // The customer documents (PDF, reply mail) are German, English, French or Italian; the view itself stays German.
@@ -65,6 +66,8 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
     const requestedQuantity = Number(extraction?.fields.find((field) => field.key === "menge")?.value);
     const quantityHint = positions[0]?.quantity ?? (requestedQuantity > 0 ? requestedQuantity : 100);
     const lastHandover = draft?.erp_handovers.at(-1);
+    // Without a quote there is a reply only when the tool wrote one; why not stands under «Zu prüfen».
+    const hasReply = hasQuote || (extraction !== null && getLatestFollowUp(extraction).email.trim() !== "");
 
     if (extraction === null) {
         return <StartView workspace={workspace} />;
@@ -156,7 +159,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                         <PackageOpen />
                         {t("offer.samples.button")}
                     </ActionButton>
-                    <ActionButton onClick={() => void workspace.downloadReplyMail()} disabled={isWithoutRequest && !hasQuote}>
+                    <ActionButton onClick={() => void workspace.downloadReplyMail()} disabled={!hasReply} title={hasReply ? undefined : t("offer.toolbar.noReply")}>
                         <Mail />
                         {t("offer.toolbar.replyMail")}
                     </ActionButton>

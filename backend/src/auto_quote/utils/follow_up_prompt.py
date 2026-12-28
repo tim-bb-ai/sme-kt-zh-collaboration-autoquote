@@ -58,6 +58,11 @@ QUOTE_ARTICLES_INSTRUCTION = (
 )
 # Where the quote differs from the request (e.g. the shop's minimum quantity, Tim 10.12.2026): the customer must read it in the mail.
 QUOTE_NOTES_INSTRUCTION = "The quote differs from the request here; tell the customer in paragraph 3:"
+# What is still open although the quote goes out, e.g. the sizes of a textile (Tim, 28.12.2026).
+QUOTE_QUESTIONS_INSTRUCTION = (
+    "We still need this from the customer. Ask for it in a short paragraph of its own before the closing sentence, and say that the "
+    "customer can send it with the order:"
+)
 
 REPLY_LANGUAGE_INSTRUCTIONS: dict[ReplyLanguage, str] = {
     ReplyLanguage.SAME_AS_MESSAGE: "the same language as the customer message",
@@ -77,12 +82,21 @@ def build_follow_up_prompt(
     quote: Quote | None,
     # The articles on the quote, when the salesperson worked on it; the request alone does not tell which of them are on it.
     articles: list[str] | None = None,
+    # What the reply with the quote asks the customer, and what it tells beyond the quote's own notes.
+    questions: list[str] | None = None,
+    notes: list[str] | None = None,
 ) -> str:
     understood_lines = format_understood_fields(extracted_fields)
     task = (
         _build_missing_information_task(instructions=configuration.missing_information_instructions, missing_fields=missing_fields)
         if missing_fields
-        else _build_quote_task(instructions=configuration.quote_instructions, quote=quote, articles=articles or [])
+        else _build_quote_task(
+            instructions=configuration.quote_instructions,
+            quote=quote,
+            articles=articles or [],
+            questions=questions or [],
+            more_notes=notes or [],
+        )
     )
 
     if not message.strip():
@@ -122,13 +136,16 @@ def _describe_missing_field(field: ExtractedField) -> str:
     return f"- {field.label}"
 
 
-def _build_quote_task(instructions: str, quote: Quote | None, articles: list[str]) -> str:
+def _build_quote_task(instructions: str, quote: Quote | None, articles: list[str], questions: list[str], more_notes: list[str]) -> str:
     quote_summary = f"\nAttached quote: {quote.title}." if quote is not None else ""
     if articles:
         quote_summary += f"\n{QUOTE_ARTICLES_INSTRUCTION}\n" + "\n".join(f"- {article}" for article in articles)
+    all_notes = [*(quote.customer_notes if quote is not None else []), *more_notes]
     notes = ""
-    if quote is not None and quote.customer_notes:
-        notes = f"\n{QUOTE_NOTES_INSTRUCTION}\n" + "\n".join(f"- {note}" for note in quote.customer_notes)
+    if all_notes:
+        notes = f"\n{QUOTE_NOTES_INSTRUCTION}\n" + "\n".join(f"- {note}" for note in all_notes)
+    if questions:
+        notes += f"\n{QUOTE_QUESTIONS_INSTRUCTION}\n" + "\n".join(f"- {question}" for question in questions)
     return f"{instructions}\n{QUOTE_ATTACHMENT_INSTRUCTION}{quote_summary}{notes}\n\n{QUOTE_STYLE_INSTRUCTION}"
 
 

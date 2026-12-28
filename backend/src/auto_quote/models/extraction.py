@@ -56,11 +56,20 @@ class SimilarDocument(BaseModel):
     similarity: float
 
 
+# An article the model saw in a picture of the request, when the text names none (Tim, 28.12.2026): what it is, and the words the online
+# shop is searched with.
+class PictureArticle(BaseModel):
+    file_name: str
+    description: str
+    search_texts: list[str]
+
+
 class ExtractionResult(BaseModel):
     fields: list[ExtractedField]
     similar_documents: list[SimilarDocument]
     quote: Quote | None
     follow_up: FollowUp
+    picture_articles: list[PictureArticle] = []
 
 
 class QuoteAdjustmentInput(BaseModel):
