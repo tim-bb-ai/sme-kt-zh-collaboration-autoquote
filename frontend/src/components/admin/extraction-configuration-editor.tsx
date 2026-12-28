@@ -42,10 +42,11 @@ export const ExtractionConfigurationEditor: FunctionComponent = () => {
             {notice !== null && <NoticeBanner message={notice.message} isError={notice.type === NoticeTypes.ERROR} dismissLabel={t("common.dismiss")} onDismiss={dismissNotice} />}
             {extractionConfiguration !== null && (
                 <>
-                    <ConfigurationDetails extractionConfiguration={extractionConfiguration} onImport={setImportFileFormat} onPreview={() => setIsPreviewOpen(true)} />
+                    <ConfigurationDetails extractionConfiguration={extractionConfiguration} onPreview={() => setIsPreviewOpen(true)} />
                     {importFileFormat !== null && <ImportPanel fileFormat={importFileFormat} onFileFormatChange={setImportFileFormat} onClose={() => setImportFileFormat(null)} />}
                     <FieldsTable
                         fields={extractionConfiguration.fields}
+                        onImport={setImportFileFormat}
                         onSelectField={handleSelectField}
                         onAddField={() => setEditingField({ originalKey: null, field: createEmptyField() })}
                     />

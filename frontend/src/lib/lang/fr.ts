@@ -235,6 +235,14 @@ export const app: typeof englishApp = {
                 description: "Description",
             },
         },
+        fieldTypes: {
+            text: "Texte",
+            integer: "Nombre entier",
+            number: "Nombre",
+            date: "Date",
+            enum: "Choix",
+            boolean: "Oui / non",
+        },
         fieldDialog: {
             sectionLabel: "Modifier le champ",
             newSectionLabel: "Nouveau champ",
@@ -376,8 +384,8 @@ export const app: typeof englishApp = {
                 },
                 marginSteps: {
                     label: "Marge maximale selon la valeur de la position",
-                    upTo: "jusqu'à CHF",
-                    limit: "maximum",
+                    upTo: "jusqu'à la valeur CHF",
+                    limit: "Plafond en %",
                     add: "Ajouter un palier",
                     remove: "Supprimer le palier",
                     save: "Enregistrer les paliers",

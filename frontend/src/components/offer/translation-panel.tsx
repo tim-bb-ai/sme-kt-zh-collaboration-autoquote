@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
 import { LoaderCircle } from "lucide-react";
-import { PanelLabel, TextField } from "@/components/offer/fields";
+import { PANEL_CLASS_NAME, PanelHeader, TextField } from "@/components/offer/fields";
 import { QuoteLanguages } from "@/services/extraction";
 import { quoteDraftService } from "@/services/quote-draft";
 import type { QuoteTranslation } from "@/services/quote-draft";
@@ -54,12 +54,11 @@ export const TranslationPanel: FunctionComponent<{ workspace: QuoteWorkspace }> 
     };
 
     return (
-        <section className="flex flex-col rounded-xl border border-border bg-white shadow-panel">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-5 py-2.5">
-                <PanelLabel>{t("offer.translation.label", { language: LANGUAGE_LABELS[language] ?? language })}</PanelLabel>
-                <span className="text-xs text-muted-foreground">{t("offer.translation.hint")}</span>
-            </div>
-            <div className="flex flex-col gap-3 px-5 py-3">
+        <section className={PANEL_CLASS_NAME}>
+            <PanelHeader title={t("offer.translation.label", { language: LANGUAGE_LABELS[language] ?? language })}>
+                <span className="text-xs leading-4 text-muted-foreground">{t("offer.translation.hint")}</span>
+            </PanelHeader>
+            <div className="flex flex-col gap-3 px-5 pt-4 pb-5">
                 {isLoading && translation === null && (
                     <span className="flex items-center gap-2 text-sm text-muted-foreground">
                         <LoaderCircle className="size-4 animate-spin" />
@@ -69,7 +68,7 @@ export const TranslationPanel: FunctionComponent<{ workspace: QuoteWorkspace }> 
                 {error !== null && <p className="text-sm text-destructive">{error}</p>}
                 {translation?.texts.map((text) => (
                     <div key={text.source} className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
-                        <p className="pt-1.5 text-sm whitespace-pre-wrap text-muted-foreground">{text.source}</p>
+                        <p className="pt-2 text-sm leading-5 whitespace-pre-wrap text-muted-foreground">{text.source}</p>
                         <TextField value={text.text} multiline rows={1} onCommit={(value) => value !== text.text && void save(text.source, value)} />
                     </div>
                 ))}

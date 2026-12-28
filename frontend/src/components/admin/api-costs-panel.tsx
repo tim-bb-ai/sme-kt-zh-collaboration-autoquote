@@ -4,6 +4,8 @@ import { LoaderCircleIcon, SaveIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
+import { AdminSection } from "@/components/admin/admin-section";
+import { SEGMENTS_CLASS_NAME, segmentClassName } from "@/components/offer/fields";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatTokens, formatTotalsCost, formatUsd } from "@/components/usage-format";
@@ -90,7 +92,6 @@ export const ApiCostsPanel: FunctionComponent = () => {
     return (
         <div className="flex min-w-0 flex-1 flex-col gap-6">
             <AdminPageHeader
-                sectionLabel={t("admin.articles.sectionLabel")}
                 title={t("admin.apiCosts.title")}
                 description={t("admin.apiCosts.description")}
                 meta={
@@ -106,51 +107,51 @@ export const ApiCostsPanel: FunctionComponent = () => {
                 error === null && <LoaderCircleIcon className="size-5 animate-spin text-muted-foreground" />
             ) : (
                 <>
-                    <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="grid gap-4 sm:grid-cols-3">
                         <SummaryCard label={t("admin.apiCosts.today")} totals={overview.today} />
                         <SummaryCard label={t("admin.apiCosts.thisWeek")} totals={overview.this_week} />
                         <SummaryCard label={t("admin.apiCosts.thisMonth")} totals={overview.this_month} />
                     </div>
-                    <section aria-labelledby="api-costs-periods" className="flex flex-col gap-3">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                            <h2 id="api-costs-periods" className="text-xl font-bold">
-                                {t("admin.apiCosts.history")}
-                            </h2>
-                            <div role="group" aria-label={t("admin.apiCosts.period")} className="flex rounded-md border border-border p-0.5">
+                    <AdminSection
+                        id="api-costs-periods"
+                        title={t("admin.apiCosts.history")}
+                        actions={
+                            <div role="group" aria-label={t("admin.apiCosts.period")} className={SEGMENTS_CLASS_NAME}>
                                 {PERIOD_OPTIONS.map((option) => (
                                     <button
                                         key={option}
                                         type="button"
                                         aria-pressed={period === option}
                                         onClick={() => setPeriod(option)}
-                                        className={cn("rounded px-3 py-1 text-sm", period === option ? "bg-ink font-semibold text-white" : "text-ink hover:bg-surface")}
+                                        className={cn(segmentClassName(period === option), "px-3")}
                                     >
                                         {t(`admin.apiCosts.periods.${option}`)}
                                     </button>
                                 ))}
                             </div>
-                        </div>
-                        <div className="overflow-x-auto rounded-lg border border-border bg-card">
-                            <table className="w-full text-sm">
+                        }
+                    >
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-sm leading-5 tabular-nums [&_td]:pr-6 [&_td:last-child]:pr-0 [&_th]:pr-6 [&_th:last-child]:pr-0">
                                 <thead>
-                                    <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                                        <th className="px-4 py-2 font-normal">{t("admin.apiCosts.columns.period")}</th>
-                                        <th className="px-4 py-2 text-right font-normal">{t("admin.apiCosts.columns.runs")}</th>
-                                        <th className="px-4 py-2 text-right font-normal">{t("admin.apiCosts.columns.calls")}</th>
-                                        <th className="px-4 py-2 text-right font-normal">{t("admin.apiCosts.columns.inputTokens")}</th>
-                                        <th className="px-4 py-2 text-right font-normal">{t("admin.apiCosts.columns.outputTokens")}</th>
-                                        <th className="px-4 py-2 text-right font-normal">{t("admin.apiCosts.columns.cost")}</th>
+                                    <tr className="border-b border-border text-left text-xs leading-4 text-muted-foreground">
+                                        <th className="pb-2 font-normal">{t("admin.apiCosts.columns.period")}</th>
+                                        <th className="pb-2 text-right font-normal">{t("admin.apiCosts.columns.runs")}</th>
+                                        <th className="pb-2 text-right font-normal">{t("admin.apiCosts.columns.calls")}</th>
+                                        <th className="pb-2 text-right font-normal">{t("admin.apiCosts.columns.inputTokens")}</th>
+                                        <th className="pb-2 text-right font-normal">{t("admin.apiCosts.columns.outputTokens")}</th>
+                                        <th className="pb-2 text-right font-normal">{t("admin.apiCosts.columns.cost")}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {overview.buckets.map((bucket) => (
                                         <tr key={bucket.start} className={cn("border-b border-border last:border-0", bucket.calls === 0 && "text-muted-foreground")}>
-                                            <td className="px-4 py-2">{bucketLabel(bucket)}</td>
-                                            <td className="px-4 py-2 text-right">{bucket.runs}</td>
-                                            <td className="px-4 py-2 text-right">{bucket.calls}</td>
-                                            <td className="px-4 py-2 text-right">{formatTokens(bucket.input_tokens)}</td>
-                                            <td className="px-4 py-2 text-right">{formatTokens(bucket.output_tokens)}</td>
-                                            <td className="px-4 py-2 text-right font-semibold whitespace-nowrap" title={formatUsd(bucket.cost_usd)}>
+                                            <td className="py-2">{bucketLabel(bucket)}</td>
+                                            <td className="py-2 text-right">{bucket.runs}</td>
+                                            <td className="py-2 text-right">{bucket.calls}</td>
+                                            <td className="py-2 text-right">{formatTokens(bucket.input_tokens)}</td>
+                                            <td className="py-2 text-right">{formatTokens(bucket.output_tokens)}</td>
+                                            <td className="py-2 text-right font-semibold whitespace-nowrap" title={formatUsd(bucket.cost_usd)}>
                                                 {bucket.calls === 0 ? "" : formatTotalsCost(bucket)}
                                             </td>
                                         </tr>
@@ -158,31 +159,28 @@ export const ApiCostsPanel: FunctionComponent = () => {
                                 </tbody>
                             </table>
                         </div>
-                    </section>
+                    </AdminSection>
                     {overview.by_model.length > 0 && (
-                        <section aria-labelledby="api-costs-models" className="flex flex-col gap-3">
-                            <h2 id="api-costs-models" className="text-xl font-bold">
-                                {t("admin.apiCosts.byModel")}
-                            </h2>
-                            <div className="overflow-x-auto rounded-lg border border-border bg-card">
-                                <table className="w-full text-sm">
+                        <AdminSection id="api-costs-models" title={t("admin.apiCosts.byModel")}>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-sm leading-5 tabular-nums [&_td]:pr-6 [&_td:last-child]:pr-0 [&_th]:pr-6 [&_th:last-child]:pr-0">
                                     <thead>
-                                        <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                                            <th className="px-4 py-2 font-normal">{t("admin.apiCosts.columns.model")}</th>
-                                            <th className="px-4 py-2 text-right font-normal">{t("admin.apiCosts.columns.calls")}</th>
-                                            <th className="px-4 py-2 text-right font-normal">{t("admin.apiCosts.columns.inputTokens")}</th>
-                                            <th className="px-4 py-2 text-right font-normal">{t("admin.apiCosts.columns.outputTokens")}</th>
-                                            <th className="px-4 py-2 text-right font-normal">{t("admin.apiCosts.columns.cost")}</th>
+                                        <tr className="border-b border-border text-left text-xs leading-4 text-muted-foreground">
+                                            <th className="pb-2 font-normal">{t("admin.apiCosts.columns.model")}</th>
+                                            <th className="pb-2 text-right font-normal">{t("admin.apiCosts.columns.calls")}</th>
+                                            <th className="pb-2 text-right font-normal">{t("admin.apiCosts.columns.inputTokens")}</th>
+                                            <th className="pb-2 text-right font-normal">{t("admin.apiCosts.columns.outputTokens")}</th>
+                                            <th className="pb-2 text-right font-normal">{t("admin.apiCosts.columns.cost")}</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {overview.by_model.map((model) => (
                                             <tr key={model.model} className="border-b border-border last:border-0">
-                                                <td className="px-4 py-2 break-all">{model.model}</td>
-                                                <td className="px-4 py-2 text-right">{model.calls}</td>
-                                                <td className="px-4 py-2 text-right">{formatTokens(model.input_tokens)}</td>
-                                                <td className="px-4 py-2 text-right">{formatTokens(model.output_tokens)}</td>
-                                                <td className="px-4 py-2 text-right font-semibold whitespace-nowrap" title={formatUsd(model.cost_usd)}>
+                                                <td className="py-2 break-all">{model.model}</td>
+                                                <td className="py-2 text-right">{model.calls}</td>
+                                                <td className="py-2 text-right">{formatTokens(model.input_tokens)}</td>
+                                                <td className="py-2 text-right">{formatTokens(model.output_tokens)}</td>
+                                                <td className="py-2 text-right font-semibold whitespace-nowrap" title={formatUsd(model.cost_usd)}>
                                                     {model.models_without_price.length > 0 ? (
                                                         <span className="text-destructive">{t("admin.apiCosts.noPrice")}</span>
                                                     ) : (
@@ -194,7 +192,7 @@ export const ApiCostsPanel: FunctionComponent = () => {
                                     </tbody>
                                 </table>
                             </div>
-                        </section>
+                        </AdminSection>
                     )}
                 </>
             )}
@@ -207,12 +205,12 @@ const SummaryCard: FunctionComponent<{ label: string; totals: UsageTotals }> = (
     const { t } = useTranslation();
 
     return (
-        <div className="flex flex-col gap-1 rounded-lg border border-border bg-card p-4">
-            <span className="text-xs font-semibold tracking-[0.05em] text-muted-foreground uppercase">{label}</span>
-            <span className="text-2xl font-bold" title={formatUsd(totals.cost_usd)}>
+        <div className="flex flex-col gap-1 rounded-xl border border-border bg-card px-6 py-5 shadow-panel">
+            <span className="text-sm leading-5 font-semibold">{label}</span>
+            <span className="text-2xl leading-8 font-bold tabular-nums" title={formatUsd(totals.cost_usd)}>
                 {formatTotalsCost(totals)}
             </span>
-            <span className="text-xs text-muted-foreground">{t("admin.apiCosts.summary", { runs: totals.runs, calls: totals.calls })}</span>
+            <span className="text-xs leading-4 text-muted-foreground">{t("admin.apiCosts.summary", { runs: totals.runs, calls: totals.calls })}</span>
             {totals.models_without_price.length > 0 && (
                 <span className="text-xs break-words text-destructive">{t("admin.apiCosts.missingPrice", { models: totals.models_without_price.join(", ") })}</span>
             )}
@@ -280,75 +278,67 @@ const PricesEditor: FunctionComponent<{ onSaved: () => void }> = ({ onSaved }) =
     };
 
     return (
-        <section aria-labelledby="api-costs-prices" className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1">
-                <h2 id="api-costs-prices" className="text-xl font-bold">
-                    {t("admin.apiCosts.prices.title")}
-                </h2>
-                <p className="text-sm text-muted-foreground">{t("admin.apiCosts.prices.text")}</p>
-            </div>
-            <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-5">
-                {rows === null ? (
-                    <LoaderCircleIcon className="size-5 animate-spin text-muted-foreground" />
-                ) : rows.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">{t("admin.apiCosts.prices.none")}</p>
-                ) : (
-                    <div className="overflow-x-auto">
-                        <table className="text-sm">
-                            <thead>
-                                <tr className="text-left text-xs text-muted-foreground">
-                                    <th className="py-1 pr-3 font-normal">{t("admin.apiCosts.columns.model")}</th>
-                                    <th className="py-1 pr-3 font-normal">{t("admin.apiCosts.prices.input")}</th>
-                                    <th className="py-1 pr-3 font-normal">{t("admin.apiCosts.prices.cachedInput")}</th>
-                                    <th className="py-1 pr-3 font-normal">{t("admin.apiCosts.prices.output")}</th>
+        <AdminSection id="api-costs-prices" title={t("admin.apiCosts.prices.title")} text={t("admin.apiCosts.prices.text")}>
+            {rows === null ? (
+                <LoaderCircleIcon className="size-5 animate-spin text-muted-foreground" />
+            ) : rows.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{t("admin.apiCosts.prices.none")}</p>
+            ) : (
+                <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                        <thead>
+                            <tr className="text-left text-xs leading-4 text-muted-foreground">
+                                <th className="py-1 font-normal">{t("admin.apiCosts.columns.model")}</th>
+                                <th className="py-1 pl-4 text-right font-normal">{t("admin.apiCosts.prices.input")}</th>
+                                <th className="py-1 pl-4 text-right font-normal">{t("admin.apiCosts.prices.cachedInput")}</th>
+                                <th className="py-1 pl-4 text-right font-normal">{t("admin.apiCosts.prices.output")}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows.map((row) => (
+                                <tr key={row.model}>
+                                    <td className="py-1 align-middle font-semibold break-all">{row.model}</td>
+                                    <td className="py-1 pl-4 align-middle">
+                                        <Input
+                                            aria-label={t("admin.apiCosts.prices.inputFor", { model: row.model })}
+                                            className="ml-auto block w-28 text-right tabular-nums"
+                                            inputMode="decimal"
+                                            value={row.input}
+                                            onChange={(event) => update(row.model, { input: event.target.value })}
+                                        />
+                                    </td>
+                                    <td className="py-1 pl-4 align-middle">
+                                        <Input
+                                            aria-label={t("admin.apiCosts.prices.cachedInputFor", { model: row.model })}
+                                            className="ml-auto block w-28 text-right tabular-nums"
+                                            inputMode="decimal"
+                                            placeholder={t("admin.apiCosts.prices.optional")}
+                                            value={row.cachedInput}
+                                            onChange={(event) => update(row.model, { cachedInput: event.target.value })}
+                                        />
+                                    </td>
+                                    <td className="py-1 pl-4 align-middle">
+                                        <Input
+                                            aria-label={t("admin.apiCosts.prices.outputFor", { model: row.model })}
+                                            className="ml-auto block w-28 text-right tabular-nums"
+                                            inputMode="decimal"
+                                            value={row.output}
+                                            onChange={(event) => update(row.model, { output: event.target.value })}
+                                        />
+                                    </td>
                                 </tr>
-                            </thead>
-                            <tbody>
-                                {rows.map((row) => (
-                                    <tr key={row.model}>
-                                        <td className="py-1 pr-3 align-middle font-semibold break-all">{row.model}</td>
-                                        <td className="py-1 pr-3 align-middle">
-                                            <Input
-                                                aria-label={t("admin.apiCosts.prices.inputFor", { model: row.model })}
-                                                className="h-9 w-28 text-right"
-                                                inputMode="decimal"
-                                                value={row.input}
-                                                onChange={(event) => update(row.model, { input: event.target.value })}
-                                            />
-                                        </td>
-                                        <td className="py-1 pr-3 align-middle">
-                                            <Input
-                                                aria-label={t("admin.apiCosts.prices.cachedInputFor", { model: row.model })}
-                                                className="h-9 w-28 text-right"
-                                                inputMode="decimal"
-                                                placeholder={t("admin.apiCosts.prices.optional")}
-                                                value={row.cachedInput}
-                                                onChange={(event) => update(row.model, { cachedInput: event.target.value })}
-                                            />
-                                        </td>
-                                        <td className="py-1 pr-3 align-middle">
-                                            <Input
-                                                aria-label={t("admin.apiCosts.prices.outputFor", { model: row.model })}
-                                                className="h-9 w-28 text-right"
-                                                inputMode="decimal"
-                                                value={row.output}
-                                                onChange={(event) => update(row.model, { output: event.target.value })}
-                                            />
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
-                    </div>
-                )}
-                <div className="flex flex-wrap items-center gap-3">
-                    <Button disabled={rows === null || rows.length === 0 || isSaving} onClick={() => void save()}>
-                        {isSaving ? <LoaderCircleIcon className="animate-spin" /> : <SaveIcon />}
-                        {t("admin.apiCosts.prices.save")}
-                    </Button>
-                    {message !== null && <span className={message.isError ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{message.text}</span>}
+                            ))}
+                        </tbody>
+                    </table>
                 </div>
+            )}
+            <div className="flex flex-wrap items-center gap-3">
+                <Button disabled={rows === null || rows.length === 0 || isSaving} onClick={() => void save()}>
+                    {isSaving ? <LoaderCircleIcon className="animate-spin" /> : <SaveIcon />}
+                    {t("admin.apiCosts.prices.save")}
+                </Button>
+                {message !== null && <span className={message.isError ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{message.text}</span>}
             </div>
-        </section>
+        </AdminSection>
     );
 };

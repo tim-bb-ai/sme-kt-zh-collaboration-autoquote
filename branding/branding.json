@@ -7,6 +7,8 @@
     "logoHeaderHeightPx": 52,
     "font": {
         "family": "Jones",
+        "ascentOverride": "90%",
+        "descentOverride": "25%",
         "files": {
             "300": "fonts/Jones-Light.ttf",
             "400": "fonts/Jones-Book.ttf",

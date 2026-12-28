@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBanner } from "@/components/ui/notice-banner";
 import { NoticeTypes } from "@/lib/notice";
 import { useFollowUpConfiguration } from "@/hooks/useFollowUpConfiguration";
-import { formatIsoDate } from "@/lib/dates";
+import { formatDay } from "@/lib/dates";
 
 export const FollowUpConfigurationEditor: FunctionComponent = () => {
     const { t } = useTranslation();
@@ -37,10 +37,9 @@ export const FollowUpConfigurationEditor: FunctionComponent = () => {
             {followUpConfiguration !== null && (
                 <>
                     <AdminPageHeader
-                        sectionLabel={t("admin.followUp.details.sectionLabel")}
                         title={t("admin.followUp.details.title")}
                         description={t("admin.followUp.details.description")}
-                        meta={t("admin.followUp.details.lastEdited", { date: formatIsoDate(followUpConfiguration.update_timestamp) })}
+                        meta={t("admin.followUp.details.lastEdited", { date: formatDay(followUpConfiguration.update_timestamp) })}
                         actions={
                             <>
                                 <Button variant="outline" disabled={isSaving} onClick={() => setIsResetDialogOpen(true)}>

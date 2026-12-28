@@ -2,6 +2,7 @@ import { Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
+import { cn } from "cn";
 import { ActionButton, SelectField } from "@/components/offer/fields";
 import { quoteDraftService } from "@/services/quote-draft";
 import type { ShopArticleOptions } from "@/services/quote-draft";
@@ -61,14 +62,16 @@ interface Props {
     codes: string[];
     options: ShopArticleOptions | null;
     onChange: (codes: string[]) => void;
-    // Grid column of the further dropdowns, so they stand under the first one.
+    // Grid columns of the first dropdown, of the button and of the further dropdowns, which stand under the first one.
+    className?: string;
+    buttonClassName?: string;
     extraClassName?: string;
 }
 
 // Rendered into the parent's grid: the first finishing, a «+» that adds a finishing position, and one dropdown per further position
 // (Tim, 01.12.2026: a copy of the first that can be changed where the position differs). The «+» replaced the field with the number of
 // positions (Tim, 08.12.2026); a further position goes with «Veredelung entfernen» in its dropdown.
-export const FinishingFields: FunctionComponent<Props> = ({ codes, options, onChange, extraClassName }) => {
+export const FinishingFields: FunctionComponent<Props> = ({ codes, options, onChange, className, buttonClassName, extraClassName }) => {
     const { t } = useTranslation();
     const choices = [
         { value: "", label: t("offer.positions.noFinishing") },
@@ -90,19 +93,19 @@ export const FinishingFields: FunctionComponent<Props> = ({ codes, options, onCh
                 options={choices}
                 disabled={options === null && codes.length === 0}
                 onChange={(code) => onChange(code === "" ? [] : [code, ...codes.slice(1)])}
+                className={className}
             />
-            <div className="flex w-52 flex-col gap-1">
-                <span className="text-xs text-muted-foreground">{t("offer.positions.finishingAdd")}</span>
-                <ActionButton
-                    // A new finishing position starts as a copy of the first; the salesperson changes it where it differs.
-                    onClick={() => onChange([...codes, codes[0]])}
-                    disabled={codes.length === 0 || codes.length >= MAX_FINISHINGS}
-                    title={t("offer.positions.finishingAdd")}
-                    className="w-9 px-0"
-                >
-                    <Plus />
-                </ActionButton>
-            </div>
+            {/* As high as the dropdown and at its lower edge, so the two stand on one line. */}
+            <ActionButton
+                // A new finishing position starts as a copy of the first; the salesperson changes it where it differs.
+                onClick={() => onChange([...codes, codes[0]])}
+                disabled={codes.length === 0 || codes.length >= MAX_FINISHINGS}
+                title={t("offer.positions.finishingAdd")}
+                className={cn("self-end", buttonClassName)}
+            >
+                <Plus />
+                {t("offer.positions.finishingAddShort")}
+            </ActionButton>
             {codes.slice(1).map((code, offset) => (
                 <SelectField
                     key={offset + 1}

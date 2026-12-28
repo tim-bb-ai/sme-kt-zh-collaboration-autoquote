@@ -1,40 +1,58 @@
 import type { FunctionComponent } from "react";
-import { PlusIcon } from "lucide-react";
+import { DownloadIcon, PlusIcon, UploadIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Badge } from "@/components/ui/badge";
+import { AdminSection } from "@/components/admin/admin-section";
+import { FileFormatMenuButton } from "@/components/admin/file-format-menu-button";
 import { Button } from "@/components/ui/button";
+import { useExtractionConfiguration } from "@/hooks/useExtractionConfiguration";
 import { cn } from "@/lib/utils";
-import type { ExtractionField } from "@/services/extraction-configuration";
+import type { ConfigurationFileFormat, ExtractionField } from "@/services/extraction-configuration";
 
-const COLUMNS_CLASS_NAME = "grid grid-cols-[minmax(170px,2fr)_96px_96px_minmax(160px,3fr)] gap-x-4";
+const COLUMNS_CLASS_NAME = "grid grid-cols-[minmax(170px,2fr)_92px_56px_minmax(220px,4fr)] gap-x-4";
 
 interface Props {
     fields: ExtractionField[];
+    onImport: (fileFormat: ConfigurationFileFormat) => void;
     onSelectField: (key: ExtractionField["key"]) => void;
     onAddField: () => void;
 }
 
 export const FieldsTable: FunctionComponent<Props> = (props: Props) => {
-    const { fields, onSelectField, onAddField } = props;
+    const { fields, onImport, onSelectField, onAddField } = props;
     const { t } = useTranslation();
+    const { isSaving, exportConfiguration } = useExtractionConfiguration();
 
     return (
-        <section aria-labelledby="fields-title" className="flex flex-col gap-4 rounded-lg border border-border bg-card p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-baseline gap-2.5">
-                    <h2 id="fields-title" className="text-xl font-bold">
-                        {t("admin.fields.title")}
-                    </h2>
-                    <span className="text-sm text-muted-foreground">{t("admin.fields.hint")}</span>
-                </div>
-                <Button variant="outline" size="sm" onClick={onAddField}>
-                    <PlusIcon />
-                    {t("admin.fields.add")}
-                </Button>
-            </div>
+        <AdminSection
+            id="fields-title"
+            title={t("admin.fields.title")}
+            text={t("admin.fields.hint")}
+            actions={
+                <>
+                    <FileFormatMenuButton
+                        label={t("admin.details.import")}
+                        menuLabel={t("admin.details.chooseImportFormat")}
+                        icon={<UploadIcon />}
+                        isDisabled={isSaving}
+                        onSelect={onImport}
+                    />
+                    <FileFormatMenuButton
+                        label={t("admin.details.export")}
+                        menuLabel={t("admin.details.chooseExportFormat")}
+                        icon={<DownloadIcon />}
+                        isDisabled={isSaving}
+                        onSelect={(fileFormat) => void exportConfiguration(fileFormat)}
+                    />
+                    <Button variant="outline" size="sm" onClick={onAddField}>
+                        <PlusIcon />
+                        {t("admin.fields.add")}
+                    </Button>
+                </>
+            }
+        >
             <div className="overflow-x-auto">
                 <div className="min-w-[600px]">
-                    <div aria-hidden="true" className={cn(COLUMNS_CLASS_NAME, "px-3 pb-2.5 text-xs font-medium tracking-[0.05em] text-muted-foreground uppercase")}>
+                    <div aria-hidden="true" className={cn(COLUMNS_CLASS_NAME, "pb-2 text-xs leading-4 text-muted-foreground")}>
                         <span>{t("admin.fields.columns.field")}</span>
                         <span>{t("admin.fields.columns.type")}</span>
                         <span>{t("admin.fields.columns.required")}</span>
@@ -47,22 +65,20 @@ export const FieldsTable: FunctionComponent<Props> = (props: Props) => {
                             onClick={() => onSelectField(field.key)}
                             className={cn(
                                 COLUMNS_CLASS_NAME,
-                                "w-full cursor-pointer items-center border-t border-border p-3 text-left hover:bg-bb-blau-25/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
+                                "w-full cursor-pointer items-start border-t border-border py-3 text-left leading-5 hover:bg-bb-blau-25/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
                             )}
                         >
                             <span className="flex min-w-0 flex-col">
-                                <code className="text-[0.8rem] text-ink">{field.key}</code>
-                                <span className="text-sm">{field.label}</span>
+                                <span className="text-sm font-semibold break-words">{field.label}</span>
+                                <code className="text-xs leading-4 break-all text-muted-foreground">{field.key}</code>
                             </span>
-                            <span>
-                                <Badge variant="highlight">{field.type}</Badge>
-                            </span>
+                            <span className="text-sm">{t(`admin.fieldTypes.${field.type}`)}</span>
                             <span className="text-sm">{field.is_required ? t("common.yes") : t("common.no")}</span>
-                            <span className="truncate text-sm text-muted-foreground">{field.description}</span>
+                            <span className="min-w-0 text-sm break-words text-muted-foreground">{field.description}</span>
                         </button>
                     ))}
                 </div>
             </div>
-        </section>
+        </AdminSection>
     );
 };

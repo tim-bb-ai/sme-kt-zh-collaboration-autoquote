@@ -3,7 +3,7 @@ import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
 import { LoaderCircle, Mail, Plus, Upload, X } from "lucide-react";
 import { cn } from "cn";
-import { ActionButton, SelectField } from "@/components/offer/fields";
+import { ActionButton, PANEL_CLASS_NAME, SelectField } from "@/components/offer/fields";
 import { MAIL_FILE_TYPES, isMailFile } from "@/lib/mail-file";
 import { QuoteLanguages } from "@/services/extraction";
 import { QuoteCurrencies } from "@/services/quote-draft";
@@ -80,17 +80,17 @@ export const StartView: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ wo
     const isReading = task === WorkspaceTasks.READING_MAIL;
 
     return (
-        <div className="mx-auto w-full max-w-[920px] pt-[clamp(0.5rem,7vh,5rem)]">
-            <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-                <h1 className="text-[2rem] leading-tight font-bold">{t("offer.title")}</h1>
-                <ActionButton onClick={() => void workspace.createEmpty(start)} disabled={isBusy} title={t("offer.empty.createHint")} className="h-11 px-4 shadow-xs">
+        <div className="mx-auto w-full max-w-[880px] pt-[clamp(0.5rem,6vh,4.5rem)]">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
+                <h1 className="text-[1.75rem] leading-10 font-bold">{t("offer.title")}</h1>
+                <ActionButton onClick={() => void workspace.createEmpty(start)} disabled={isBusy} title={t("offer.empty.createHint")} className="h-10 px-4">
                     <Plus />
                     {t("offer.empty.createButton")}
                 </ActionButton>
             </div>
 
             {message !== null && (
-                <div role="alert" className="mb-4 flex items-start gap-3 rounded-lg bg-bb-rot-25 px-4 py-3 text-sm">
+                <div role="alert" className="mb-4 flex items-start gap-3 rounded-lg bg-bb-rot-25 px-4 py-3 text-sm leading-5">
                     <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{message}</span>
                     <button
                         type="button"
@@ -99,34 +99,38 @@ export const StartView: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ wo
                             workspace.dismissError();
                         }}
                         aria-label={t("common.dismiss")}
-                        className="cursor-pointer"
+                        className="mt-0.5 cursor-pointer"
                     >
                         <X className="size-4" />
                     </button>
                 </div>
             )}
 
-            <section className="rounded-2xl border border-border bg-white p-3 shadow-panel sm:p-4">
+            <section className={cn(PANEL_CLASS_NAME, "rounded-2xl p-4 sm:p-6")}>
                 {/* The whole area opens the file dialog on a click; by keyboard the button inside does. */}
                 <div
                     onClick={() => !isBusy && fileInput.current?.click()}
                     className={cn(
-                        "flex min-h-[21rem] flex-col items-center justify-center rounded-xl border-[1.5px] border-dashed border-bb-grau-hell bg-canvas px-4 py-12 text-center transition-colors",
+                        "flex min-h-[20rem] flex-col items-center justify-center rounded-lg border-[1.5px] border-dashed border-bb-grau-hell bg-canvas px-6 py-10 text-center transition-colors",
                         isBusy ? "cursor-wait" : "cursor-pointer hover:border-bb-grau-dunkel hover:bg-bb-blau-25/50",
                         isDragging && !isBusy && "border-solid border-ink bg-bb-blau-25",
                     )}
                 >
-                    <span aria-hidden="true" className="mb-5 grid size-15 place-items-center rounded-2xl border border-border bg-white shadow-panel">
-                        {isBusy ? <LoaderCircle className="size-7 animate-spin" strokeWidth={1.5} /> : <Mail className="size-7" strokeWidth={1.5} />}
+                    <span aria-hidden="true" className="mb-5 grid size-14 place-items-center rounded-xl bg-bb-blau-50">
+                        {isBusy ? <LoaderCircle className="size-6 animate-spin" strokeWidth={1.75} /> : <Mail className="size-6" strokeWidth={1.75} />}
                     </span>
                     <div role="status">
-                        <h2 className="text-xl font-bold">{isBusy ? (isReading ? t("offer.empty.readingTitle") : t(`offer.pipeline.tasks.${task}`)) : t("offer.empty.title")}</h2>
+                        <h2 className="text-xl leading-7 font-bold">
+                            {isBusy ? (isReading ? t("offer.empty.readingTitle") : t(`offer.pipeline.tasks.${task}`)) : t("offer.empty.title")}
+                        </h2>
                         {(!isBusy || isReading) && (
-                            <p className="mx-auto mt-2 max-w-lg text-sm text-muted-foreground">{isReading ? t("offer.empty.readingText") : t("offer.empty.text")}</p>
+                            <p className="mx-auto mt-1.5 max-w-md text-sm leading-5 text-balance text-muted-foreground">
+                                {isReading ? t("offer.empty.readingText") : t("offer.empty.text")}
+                            </p>
                         )}
                     </div>
                     {!isBusy && (
-                        <ActionButton variant="primary" className="mt-6 h-11 px-5">
+                        <ActionButton variant="primary" className="mt-6 h-10 px-5">
                             <Upload />
                             {t("offer.empty.chooseButton")}
                         </ActionButton>
@@ -143,13 +147,13 @@ export const StartView: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ wo
                         event.target.value = "";
                     }}
                 />
-                <div className="flex flex-wrap items-end gap-x-5 gap-y-3 px-1 pt-4 pb-1">
+                {/* The two fields end where the area above ends, the note stands below them at the same edge (Tim, 28.12.2026). */}
+                <div className="mt-5 grid gap-x-4 gap-y-3 sm:grid-cols-2">
                     <SelectField
                         label={t("offer.toolbar.language")}
                         value={language}
                         disabled={isBusy}
                         onChange={setLanguage}
-                        className="w-40"
                         options={[
                             { value: AUTOMATIC, label: t("offer.empty.automatic") },
                             ...Object.values(QuoteLanguages).map((option) => ({ value: option, label: t(`offer.empty.languages.${option}`) })),
@@ -160,10 +164,9 @@ export const StartView: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ wo
                         value={currency}
                         disabled={isBusy}
                         onChange={setCurrency}
-                        className="w-40"
                         options={[{ value: AUTOMATIC, label: t("offer.empty.automatic") }, ...QuoteCurrencies.map((option) => ({ value: option, label: option }))]}
                     />
-                    <p className="min-w-52 flex-1 text-xs text-muted-foreground sm:pb-2">{t("offer.empty.automaticHint")}</p>
+                    <p className="text-xs leading-4 text-muted-foreground sm:col-span-2">{t("offer.empty.automaticHint")}</p>
                 </div>
             </section>
         </div>

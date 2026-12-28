@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
+import { AdminSection } from "@/components/admin/admin-section";
 import { Input } from "@/components/ui/input";
 import { MarginStepsEditor } from "@/components/admin/margin-steps-editor";
 import { Label } from "@/components/ui/label";
@@ -50,43 +51,40 @@ export const QuotePricingSettings: FunctionComponent<Props> = (props: Props) => 
     };
 
     return (
-        <section aria-labelledby="pricing-title" className="flex flex-col gap-4 rounded-lg border border-border bg-card p-6">
-            <div className="flex flex-wrap items-baseline gap-2.5">
-                <h2 id="pricing-title" className="text-xl font-bold">
-                    {t("admin.quoteConfiguration.pricing.title")}
-                </h2>
-                <span className="text-sm text-muted-foreground">{t("admin.quoteConfiguration.pricing.hint")}</span>
-            </div>
-            <div className="flex max-w-sm flex-col gap-2">
-                <Label htmlFor="pricing-extra-margin">{t("admin.quoteConfiguration.pricing.extraMargin.label")}</Label>
-                <Input
-                    id="pricing-extra-margin"
-                    type="number"
-                    inputMode="decimal"
-                    min={0}
-                    step={PERCENTAGE_STEP}
-                    value={marginText}
-                    onChange={(e) => setMarginText(e.target.value)}
-                    onBlur={handleMarginBlur}
-                />
-                <span className="text-[0.8rem] text-muted-foreground">{t("admin.quoteConfiguration.pricing.extraMargin.help")}</span>
-            </div>
-            <div className="flex max-w-sm flex-col gap-2">
-                <Label htmlFor="pricing-max-margin">{t("admin.quoteConfiguration.pricing.maxMargin.label")}</Label>
-                <Input
-                    id="pricing-max-margin"
-                    type="number"
-                    inputMode="decimal"
-                    min={0}
-                    max={MAX_PERCENTAGE}
-                    step={PERCENTAGE_STEP}
-                    value={maxMarginText}
-                    onChange={(e) => setMaxMarginText(e.target.value)}
-                    onBlur={handleMaxMarginBlur}
-                />
-                <span className="text-[0.8rem] text-muted-foreground">{t("admin.quoteConfiguration.pricing.maxMargin.help")}</span>
+        <AdminSection id="pricing-title" title={t("admin.quoteConfiguration.pricing.title")} text={t("admin.quoteConfiguration.pricing.hint")}>
+            {/* Two halves: the two margins next to each other, the steps below at the same edges. */}
+            <div className="grid items-start gap-x-8 gap-y-5 md:grid-cols-2">
+                <div className="flex flex-col gap-2">
+                    <Label htmlFor="pricing-extra-margin">{t("admin.quoteConfiguration.pricing.extraMargin.label")}</Label>
+                    <Input
+                        id="pricing-extra-margin"
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        step={PERCENTAGE_STEP}
+                        value={marginText}
+                        onChange={(e) => setMarginText(e.target.value)}
+                        onBlur={handleMarginBlur}
+                    />
+                    <span className="text-xs leading-4 text-muted-foreground">{t("admin.quoteConfiguration.pricing.extraMargin.help")}</span>
+                </div>
+                <div className="flex flex-col gap-2">
+                    <Label htmlFor="pricing-max-margin">{t("admin.quoteConfiguration.pricing.maxMargin.label")}</Label>
+                    <Input
+                        id="pricing-max-margin"
+                        type="number"
+                        inputMode="decimal"
+                        min={0}
+                        max={MAX_PERCENTAGE}
+                        step={PERCENTAGE_STEP}
+                        value={maxMarginText}
+                        onChange={(e) => setMaxMarginText(e.target.value)}
+                        onBlur={handleMaxMarginBlur}
+                    />
+                    <span className="text-xs leading-4 text-muted-foreground">{t("admin.quoteConfiguration.pricing.maxMargin.help")}</span>
+                </div>
             </div>
             <MarginStepsEditor quoteConfiguration={quoteConfiguration} />
-        </section>
+        </AdminSection>
     );
 };

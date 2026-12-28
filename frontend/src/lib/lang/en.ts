@@ -233,6 +233,14 @@ export const app = {
                 description: "Description",
             },
         },
+        fieldTypes: {
+            text: "Text",
+            integer: "Whole number",
+            number: "Number",
+            date: "Date",
+            enum: "Choice",
+            boolean: "Yes / no",
+        },
         fieldDialog: {
             sectionLabel: "Edit field",
             newSectionLabel: "New field",
@@ -373,8 +381,8 @@ export const app = {
                 },
                 marginSteps: {
                     label: "Margin cap by position value",
-                    upTo: "up to CHF",
-                    limit: "cap",
+                    upTo: "up to position value CHF",
+                    limit: "Limit in %",
                     add: "Add step",
                     remove: "Remove step",
                     save: "Save steps",

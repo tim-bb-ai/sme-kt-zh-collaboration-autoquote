@@ -16,7 +16,7 @@ import {
     MarginField,
     NumberField,
     Panel,
-    PanelLabel,
+    FieldLabel,
     priceForMargin,
     SelectField,
     ShopWarning,
@@ -569,9 +569,9 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                         <ChevronLeft />
                         {t("offer.configurator.back")}
                     </ActionButton>
-                    <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
-                        <DialogTitle className="truncate text-base font-semibold">{t("offer.configurator.title", { number, name: title })}</DialogTitle>
-                        <DialogDescription className="text-sm text-muted-foreground">
+                    <div className="flex min-w-0 flex-1 flex-col">
+                        <DialogTitle className="text-base leading-6 font-bold">{t("offer.configurator.title", { number, name: title })}</DialogTitle>
+                        <DialogDescription className="text-xs leading-4 text-muted-foreground">
                             {t("offer.configurator.subtitle", {
                                 reference: position.product_reference ?? "–",
                                 quote: workspace.draft?.number || "–",
@@ -598,19 +598,19 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                     </ActionButton>
                 </header>
                 <div className="min-h-0 flex-1 overflow-y-auto p-5">
-                    {error !== null && <p className="mb-4 rounded-md bg-bb-rot-25 px-3 py-2 text-sm">{error}</p>}
+                    {error !== null && <p className="mb-4 rounded-md bg-bb-rot-25 px-3 py-2 text-sm leading-5">{error}</p>}
                     {configuration === null ? (
                         <div className="flex items-center gap-2 text-sm text-muted-foreground">
                             <LoaderCircle className="size-4 animate-spin" />
                             {t("offer.configurator.loading")}
                         </div>
                     ) : (
-                        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
+                        // The component table runs over the whole width, so all its columns fit; above it price and bars, below it texts and article data.
+                        <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
                             <div className="flex min-w-0 flex-col gap-4">
                                 {/* Quantity and finishing are tried out here, the setup, print and handling rows follow at once (Tim, 01.12.2026). */}
-                                <Panel className="flex flex-col gap-2.5">
-                                    <PanelLabel>{t("offer.configurator.setup")}</PanelLabel>
-                                    <div className="grid items-end gap-3 sm:grid-cols-[9rem_minmax(0,2fr)_auto]">
+                                <Panel title={t("offer.configurator.setup")} bodyClassName="pb-5">
+                                    <div className="grid items-start gap-x-4 gap-y-3 sm:grid-cols-[9rem_minmax(0,1fr)_auto]">
                                         <NumberField
                                             label={t("offer.configurator.quantity")}
                                             value={quantity}
@@ -627,104 +627,34 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                         <p className="text-sm text-muted-foreground">{t("offer.configurator.noArticle")}</p>
                                     </Panel>
                                 ) : (
-                                    <>
-                                        <Panel className={cn("transition-opacity", isLoading && "opacity-60")}>
-                                            <PanelLabel>{t("offer.configurator.bars")}</PanelLabel>
-                                            {hasCalculation && cost !== null && shownCost !== null ? (
-                                                <CostBars
-                                                    calculation={calculation}
-                                                    cost={shownCost}
-                                                    scale={cost > 0 ? shownCost / cost : 1}
-                                                    formulaPrice={formulaPrice}
-                                                    manualPrice={appliedManual}
-                                                    margin={margin}
-                                                />
-                                            ) : (
-                                                <p className="mt-3 text-sm text-muted-foreground">{t("offer.configurator.noCost")}</p>
-                                            )}
-                                        </Panel>
-                                        <Panel className={cn("transition-opacity", isLoading && "opacity-60")}>
-                                            <div className="mb-2 flex items-center justify-between gap-3">
-                                                <PanelLabel>{t("offer.configurator.components")}</PanelLabel>
-                                                {/* Ancillary costs are added from bb's list of P-Konfig articles (Tim, 01.12.2026). */}
-                                                <SelectField
-                                                    value=""
-                                                    options={[
-                                                        { value: "", label: t("offer.configurator.addCost") },
-                                                        ...costArticles.map((article, index) => ({
-                                                            value: String(index),
-                                                            label: `${articleReferenceOf(article, rowContext.articleReference)} · ${article.label}`,
-                                                        })),
-                                                        { value: "free", label: t("offer.configurator.freeRow") },
-                                                    ]}
-                                                    onChange={(choice) => choice !== "" && addRow(choice === "free" ? null : costArticles[Number(choice)])}
-                                                    className="w-80"
-                                                />
-                                            </div>
-                                            <ComponentTable
+                                    <Panel title={t("offer.configurator.bars")} className={cn("flex-1 transition-opacity", isLoading && "opacity-60")}>
+                                        {hasCalculation && cost !== null && shownCost !== null ? (
+                                            <CostBars
                                                 calculation={calculation}
-                                                context={rowContext}
-                                                costScale={cost !== null && shownCost !== null && cost > 0 ? shownCost / cost : 1}
-                                                onChange={changeRow}
-                                                onDrop={dropRow}
+                                                cost={shownCost}
+                                                scale={cost > 0 ? shownCost / cost : 1}
+                                                formulaPrice={formulaPrice}
+                                                manualPrice={appliedManual}
+                                                margin={margin}
                                             />
-                                            {edits.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{t("offer.configurator.editedRows")}</p>}
-                                        </Panel>
-                                    </>
-                                )}
-                                <div className="flex flex-col gap-4">
-                                    <Panel className="flex flex-col gap-2.5">
-                                        <div className="flex items-center justify-between gap-3">
-                                            <PanelLabel>{t("offer.configurator.offerText")}</PanelLabel>
-                                            <ActionButton onClick={regenerate} title={t("offer.configurator.regenerateHint")}>
-                                                <Sparkles />
-                                                {t("offer.configurator.regenerate")}
-                                            </ActionButton>
-                                        </div>
-                                        {/* The whole description lives here (Tim, 01.12.2026): article text and addition in one box, as the PDF
-                                            prints them. They stay two texts, as the finishing line in the addition is rewritten with the finishing. */}
-                                        <div className="flex flex-col gap-1">
-                                            <span className="text-xs text-muted-foreground">{t("offer.configurator.description")}</span>
-                                            <div className={JOINED_BOX_CLASS_NAME}>
-                                                <AutoTextarea
-                                                    value={description}
-                                                    rows={3}
-                                                    aria-label={t("offer.configurator.description")}
-                                                    onChange={(event) => setDescription(event.target.value)}
-                                                    className={cn(JOINED_FIELD_CLASS_NAME, "pb-1 font-semibold")}
-                                                />
-                                                <AutoTextarea
-                                                    value={details}
-                                                    rows={1}
-                                                    aria-label={t("offer.configurator.details")}
-                                                    placeholder={t("offer.configurator.details")}
-                                                    onChange={(event) => setDetails(event.target.value)}
-                                                    className={cn(JOINED_FIELD_CLASS_NAME, "pt-1")}
-                                                />
-                                            </div>
-                                        </div>
-                                    </Panel>
-                                    <Panel className="flex flex-col gap-2.5">
-                                        <PanelLabel>{t("offer.configurator.variants")}</PanelLabel>
-                                        {configuration.article !== null ? (
-                                            <VariantChips article={configuration.article} onPick={setColour} />
                                         ) : (
-                                            <p className="text-sm text-muted-foreground">{t("offer.configurator.noVariants")}</p>
+                                            <p className="text-sm leading-5 text-muted-foreground">{t("offer.configurator.noCost")}</p>
                                         )}
                                     </Panel>
-                                </div>
+                                )}
                             </div>
                             <div className="flex flex-col gap-4">
-                                <Panel className="flex flex-col gap-3">
-                                    <PanelLabel>{t("offer.configurator.price")}</PanelLabel>
+                                <Panel title={t("offer.configurator.price")}>
                                     {bands.good !== null && bands.min !== null && (
-                                        <div className="flex gap-1.5 text-[0.7rem] font-semibold">
-                                            <span className="rounded bg-bb-gruen px-1.5 py-0.5">{t("offer.configurator.legendGood", { good: bands.good })}</span>
-                                            <span className="rounded bg-bb-lachs px-1.5 py-0.5">{t("offer.configurator.legendWatch", { min: bands.min, good: bands.good })}</span>
-                                            <span className="rounded bg-bb-rot px-1.5 py-0.5">{t("offer.configurator.legendLow", { min: bands.min })}</span>
+                                        <div className="flex gap-1.5 text-xs leading-4 font-semibold *:flex-1 *:text-center">
+                                            <span className="rounded bg-bb-gruen px-1.5 py-0.5 whitespace-nowrap">{t("offer.configurator.legendGood", { good: bands.good })}</span>
+                                            <span className="rounded bg-bb-lachs px-1.5 py-0.5 whitespace-nowrap">
+                                                {t("offer.configurator.legendWatch", { min: bands.min, good: bands.good })}
+                                            </span>
+                                            <span className="rounded bg-bb-rot px-1.5 py-0.5 whitespace-nowrap">{t("offer.configurator.legendLow", { min: bands.min })}</span>
                                         </div>
                                     )}
-                                    <div className="flex items-baseline justify-between text-sm">
+                                    <div className="flex items-baseline justify-between px-3 text-sm leading-5">
                                         <span className="text-muted-foreground">{t("offer.configurator.costPrice")}</span>
                                         <span className="font-semibold tabular-nums">{shownCost !== null ? formatChf(shownCost) : "–"}</span>
                                     </div>
@@ -749,7 +679,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                                 setMode(value === null ? "formula" : "manual");
                                             }}
                                             className="w-28"
-                                            inputClassName="text-base font-semibold"
+                                            inputClassName="text-base leading-5 font-semibold"
                                         />
                                     </PriceOption>
                                     <PriceDifference
@@ -759,7 +689,7 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                         formulaMargin={formulaMargin}
                                         isShop={position.source === PositionSources.SHOP}
                                     />
-                                    <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border pt-3">
+                                    <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-border px-3 pt-3">
                                         <Metric label={t("offer.configurator.marginPercent")}>
                                             {/* A typed margin sets the manual price (Tim, 01.12.2026). */}
                                             <MarginField
@@ -774,7 +704,6 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                                     }
                                                 }}
                                                 className="w-24"
-                                                inputClassName="py-0.5"
                                             />
                                         </Metric>
                                         <Metric label={t("offer.configurator.marginPerUnit")}>{marginPerUnit !== null ? formatChf(marginPerUnit) : "–"}</Metric>
@@ -783,6 +712,82 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                     </div>
                                 </Panel>
                                 {configuration.position.warning !== "" && <ShopWarning text={configuration.position.warning} />}
+                            </div>
+                            {calculation !== null && (
+                                <Panel
+                                    title={t("offer.configurator.components")}
+                                    // Ancillary costs are added from bb's list of P-Konfig articles (Tim, 01.12.2026).
+                                    actions={
+                                        <SelectField
+                                            value=""
+                                            options={[
+                                                { value: "", label: t("offer.configurator.addCost") },
+                                                ...costArticles.map((article, index) => ({
+                                                    value: String(index),
+                                                    label: `${articleReferenceOf(article, rowContext.articleReference)} · ${article.label}`,
+                                                })),
+                                                { value: "free", label: t("offer.configurator.freeRow") },
+                                            ]}
+                                            onChange={(choice) => choice !== "" && addRow(choice === "free" ? null : costArticles[Number(choice)])}
+                                            className="w-72 max-w-full"
+                                        />
+                                    }
+                                    className={cn("min-w-0 transition-opacity xl:col-span-2", isLoading && "opacity-60")}
+                                    bodyClassName="pt-2"
+                                >
+                                    <ComponentTable
+                                        calculation={calculation}
+                                        context={rowContext}
+                                        costScale={cost !== null && shownCost !== null && cost > 0 ? shownCost / cost : 1}
+                                        onChange={changeRow}
+                                        onDrop={dropRow}
+                                    />
+                                    {edits.length > 0 && <p className="text-xs leading-4 text-muted-foreground">{t("offer.configurator.editedRows")}</p>}
+                                </Panel>
+                            )}
+                            <div className="flex min-w-0 flex-col gap-4">
+                                <Panel
+                                    title={t("offer.configurator.offerText")}
+                                    actions={
+                                        <ActionButton onClick={regenerate} title={t("offer.configurator.regenerateHint")}>
+                                            <Sparkles />
+                                            {t("offer.configurator.regenerate")}
+                                        </ActionButton>
+                                    }
+                                    bodyClassName="pb-5"
+                                >
+                                    {/* The whole description lives here (Tim, 01.12.2026): article text and addition in one box, as the PDF
+                                            prints them. They stay two texts, as the finishing line in the addition is rewritten with the finishing. */}
+                                    <div className="flex flex-col gap-1.5">
+                                        <FieldLabel>{t("offer.configurator.description")}</FieldLabel>
+                                        <div className={JOINED_BOX_CLASS_NAME}>
+                                            <AutoTextarea
+                                                value={description}
+                                                rows={3}
+                                                aria-label={t("offer.configurator.description")}
+                                                onChange={(event) => setDescription(event.target.value)}
+                                                className={cn(JOINED_FIELD_CLASS_NAME, "pb-1 font-semibold")}
+                                            />
+                                            <AutoTextarea
+                                                value={details}
+                                                rows={1}
+                                                aria-label={t("offer.configurator.details")}
+                                                placeholder={t("offer.configurator.details")}
+                                                onChange={(event) => setDetails(event.target.value)}
+                                                className={cn(JOINED_FIELD_CLASS_NAME, "pt-1")}
+                                            />
+                                        </div>
+                                    </div>
+                                </Panel>
+                                <Panel title={t("offer.configurator.variants")}>
+                                    {configuration.article !== null ? (
+                                        <VariantChips article={configuration.article} onPick={setColour} />
+                                    ) : (
+                                        <p className="text-sm text-muted-foreground">{t("offer.configurator.noVariants")}</p>
+                                    )}
+                                </Panel>
+                            </div>
+                            <div className="flex min-w-0 flex-col gap-4">
                                 {configuration.source_check !== null && extractionId !== undefined && (
                                     <SourceCheckPanel check={configuration.source_check} extractionId={extractionId} orderQuantity={quantity} />
                                 )}
@@ -791,28 +796,26 @@ export const PositionConfigurator: FunctionComponent<Props> = ({ position, numbe
                                 )}
                                 <MasterData article={configuration.article} calculation={calculation} />
                                 {configuration.article !== null && configuration.article.supplier_note !== "" && (
-                                    <section className="rounded-lg bg-bb-lachs-25 p-4 text-sm">
-                                        <PanelLabel className="mb-2 text-ink">{t("offer.configurator.supplierInfo")}</PanelLabel>
+                                    <Panel title={t("offer.configurator.supplierInfo")} className="bg-bb-lachs-25 text-sm leading-5 *:border-black/10">
                                         <p className="break-words whitespace-pre-line">{configuration.article.supplier_note}</p>
-                                    </section>
+                                    </Panel>
                                 )}
                                 {configuration.supplier_notes.map((note) => (
-                                    <section key={note.number} className="rounded-lg bg-bb-lachs-25 p-4 text-sm">
-                                        <PanelLabel className="mb-2 text-ink">
-                                            {t("offer.configurator.supplierMemo")} {note.number} {note.name}
-                                        </PanelLabel>
+                                    <Panel
+                                        key={note.number}
+                                        title={`${t("offer.configurator.supplierMemo")} ${note.number} ${note.name}`}
+                                        className="bg-bb-lachs-25 text-sm leading-5 *:border-black/10"
+                                    >
                                         <p className="break-words whitespace-pre-line">{note.memo}</p>
-                                    </section>
+                                    </Panel>
                                 ))}
                                 {calculation !== null && calculation.memo !== "" && (
-                                    <Panel className="text-sm">
-                                        <PanelLabel className="mb-2">{t("offer.configurator.memo")}</PanelLabel>
+                                    <Panel title={t("offer.configurator.memo")} className="text-sm leading-5">
                                         <p className="break-words whitespace-pre-line">{calculation.memo}</p>
                                     </Panel>
                                 )}
                                 {calculation !== null && calculation.note !== "" && (
-                                    <Panel className="text-sm">
-                                        <PanelLabel className="mb-2">{t("offer.configurator.notes")}</PanelLabel>
+                                    <Panel title={t("offer.configurator.notes")} className="text-sm leading-5">
                                         <ul className="flex flex-col gap-1.5">
                                             {calculation.note
                                                 .split("; ")
@@ -911,7 +914,7 @@ const CostBars: FunctionComponent<CostBarsProps> = ({ calculation, cost, scale, 
     const percent = (amount: number) => (amount / top) * 100;
 
     return (
-        <div className="mt-4 flex gap-2">
+        <div className="mt-1 flex gap-2">
             {bars.map((bar) => (
                 <div key={bar.key} className="flex min-w-0 flex-1 flex-col gap-2">
                     <div className="relative h-44 border-b border-border">
@@ -1104,7 +1107,7 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
     const groupOptions = GROUP_ORDER.map((group) => ({ value: group, label: t(`offer.configurator.groups.${group}`) }));
 
     return (
-        <div className="overflow-x-auto">
+        <div className="-mx-[7px] overflow-x-auto">
             <datalist id={listId}>
                 {context.articles.map((costArticle) => (
                     <option key={costArticle.reference} value={articleReferenceOf(costArticle, context.articleReference)}>
@@ -1114,11 +1117,11 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
             </datalist>
             <table className="w-full min-w-[1200px] text-sm">
                 <thead>
-                    <tr className="border-b border-border text-left text-[0.7rem] tracking-[0.06em] text-muted-foreground uppercase">
+                    <tr className="border-b border-border text-left text-xs leading-4 text-muted-foreground">
                         {columns.map((column) => (
                             <th
                                 key={column}
-                                className={cn("px-2 py-2 font-medium whitespace-nowrap", rightAligned.has(column) && "text-right", centred.has(column) && "text-center")}
+                                className={cn("px-[7px] py-2 font-normal whitespace-nowrap", rightAligned.has(column) && "text-right", centred.has(column) && "text-center")}
                             >
                                 {t(`offer.configurator.columns.${column}`)}
                             </th>
@@ -1134,12 +1137,12 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
                         const isChanged = component.edited || component.manual;
                         return (
                             <tr key={component.key} className={cn("border-b border-border align-top", isChanged && "bg-bb-gelb-25")} title={isDemo ? undefined : component.note}>
-                                <td className="px-1 py-1.5 whitespace-nowrap">
+                                <td className="px-0.5 py-1.5 whitespace-nowrap">
                                     <NumberCell value={component.position} minDecimals={0} maxDecimals={0} onCommit={change("position")} className="w-12 text-left font-semibold" />
                                     <select
                                         value={component.group}
                                         onChange={(event) => change("group")(event.target.value)}
-                                        className="mt-0.5 cursor-pointer bg-transparent text-[0.7rem] text-muted-foreground focus:outline-none"
+                                        className="block cursor-pointer bg-transparent pl-[1px] text-xs leading-4 text-muted-foreground focus:outline-none"
                                     >
                                         {groupOptions.map((option) => (
                                             <option key={option.value} value={option.value}>
@@ -1148,22 +1151,22 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
                                         ))}
                                     </select>
                                 </td>
-                                <td className="px-1 py-1.5 text-xs whitespace-nowrap">
+                                <td className="px-0.5 py-1.5 text-xs whitespace-nowrap">
                                     {/* The article number of the P-Konfig with «_P»; the list offers bb's cost articles. */}
                                     <TextCell value={component.reference} list={listId} onCommit={change("reference")} />
-                                    {component.reference !== "" && <div className="px-1 text-[0.7rem] text-muted-foreground">{pkonfigArticle(component.reference)}</div>}
+                                    {component.reference !== "" && <div className="px-[5px] text-xs leading-4 text-muted-foreground">{pkonfigArticle(component.reference)}</div>}
                                 </td>
-                                <td className="px-1 py-1.5">
+                                <td className="px-0.5 py-1.5">
                                     <TextCell value={component.label} multiline onCommit={change("label")} />
                                 </td>
-                                <td className="px-1 py-1.5 whitespace-nowrap" title={component.supplier_name}>
+                                <td className="px-0.5 py-1.5 whitespace-nowrap" title={component.supplier_name}>
                                     <TextCell value={component.supplier} onCommit={change("supplier")} />
                                 </td>
-                                <td className="px-1 py-1.5 whitespace-nowrap">
+                                <td className="px-0.5 py-1.5 whitespace-nowrap">
                                     <TextCell value={component.purchase_currency} onCommit={change("currency")} className="uppercase" />
                                 </td>
                                 <td
-                                    className="px-1 py-1.5 text-right whitespace-nowrap"
+                                    className="px-0.5 py-1.5 text-right whitespace-nowrap"
                                     title={
                                         !isDemo && component.list_price !== null && component.supplier_discount_percent > 0
                                             ? t("offer.configurator.listPrice", { price: RATE_FORMAT.format(component.list_price), percent: component.supplier_discount_percent })
@@ -1172,20 +1175,20 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
                                 >
                                     <NumberCell value={purchase} isReadOnly={isDemo} onCommit={change("purchase")} />
                                     {component.list_price !== null && component.supplier_discount_percent > 0 && (
-                                        <div className="text-[0.7rem] text-muted-foreground">−{component.supplier_discount_percent} %</div>
+                                        <div className="text-xs leading-4 text-muted-foreground">−{component.supplier_discount_percent} %</div>
                                     )}
                                 </td>
-                                <td className="px-1 py-1.5 text-right">
+                                <td className="px-0.5 py-1.5 text-right">
                                     <NumberCell value={rate} onCommit={change("rate")} />
                                     {/* The quote rate the sales price is calculated with, when it is not the purchase rate (shop articles). */}
                                     {component.sales_exchange_rate !== null && component.sales_exchange_rate !== rate && (
-                                        <div className="px-1 text-[0.7rem] whitespace-nowrap text-muted-foreground" title={t("offer.configurator.salesRateHint")}>
+                                        <div className="px-[5px] text-xs leading-4 whitespace-nowrap text-muted-foreground" title={t("offer.configurator.salesRateHint")}>
                                             {t("offer.configurator.salesRate", { rate: RATE_FORMAT.format(component.sales_exchange_rate) })}
                                         </div>
                                     )}
                                 </td>
-                                <td className="px-2 py-2 text-right">{formatChf(purchase * rate)}</td>
-                                <td className="px-2 py-2 text-center">
+                                <td className="px-[7px] py-[9px] text-right">{formatChf(purchase * rate)}</td>
+                                <td className="px-[7px] py-[9px] text-center">
                                     {/* Pauschal: the EK is for all pieces; without, it is per piece (Tim, 01.12.2026). */}
                                     <input
                                         type="checkbox"
@@ -1195,25 +1198,25 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
                                         className="size-4 cursor-pointer accent-ink"
                                     />
                                 </td>
-                                <td className="px-1 py-1.5 text-right">
+                                <td className="px-0.5 py-1.5 text-right">
                                     <NumberCell value={grossOf(component)} maxDecimals={2} onCommit={change("gross")} />
                                     {/* VK fix: the price stays, the stored calculation is shown below it (Tim, 01.12.2026). */}
                                     {component.fixed_price && (
-                                        <div className="px-1 text-[0.7rem] whitespace-nowrap text-muted-foreground">
+                                        <div className="px-[5px] text-xs leading-4 whitespace-nowrap text-muted-foreground">
                                             {t("offer.configurator.calculatedGross", { price: formatChf(calculatedGrossOf(component)) })}
                                         </div>
                                     )}
                                 </td>
-                                <td className="px-1 py-1.5 text-right whitespace-nowrap">
+                                <td className="px-0.5 py-1.5 text-right whitespace-nowrap">
                                     {/* The bb Rabatt applies to the article row only (Tim, 02.12.2026); a row that still has one can clear it. */}
                                     {(component.group === ComponentGroups.ARTICLE || component.discount_percent !== 0) && (
                                         <NumberCell value={component.discount_percent} minDecimals={0} maxDecimals={2} onCommit={change("discount")} />
                                     )}
                                 </td>
-                                <td className="px-1 py-1.5 text-right">
+                                <td className="px-0.5 py-1.5 text-right">
                                     <NumberCell value={component.sales_price_per_unit} maxDecimals={2} onCommit={change("sales")} className="font-semibold" />
                                 </td>
-                                <td className="px-1 py-1.5 text-right whitespace-nowrap">
+                                <td className="px-0.5 py-1.5 text-right whitespace-nowrap">
                                     <NumberCell
                                         value={supplierFactorOf(component) / costScale}
                                         maxDecimals={2}
@@ -1222,13 +1225,13 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
                                         title={component.sales_price !== null && !component.fixed_price ? t("offer.configurator.fromShop") : undefined}
                                     />
                                 </td>
-                                <td className="px-1 py-1.5 text-right">
+                                <td className="px-0.5 py-1.5 text-right">
                                     <NumberCell value={component.factors[ARTICLE_FACTOR] ?? 1} onCommit={change("articleFactor")} />
                                 </td>
-                                <td className="px-1 py-1.5 text-right">
+                                <td className="px-0.5 py-1.5 text-right">
                                     <NumberCell value={component.factors[IMPORT_QUOTA] ?? 1} onCommit={change("importQuota")} />
                                 </td>
-                                <td className="px-2 py-2 text-center" title={t("offer.configurator.fixedHint")}>
+                                <td className="px-[7px] py-[9px] text-center" title={t("offer.configurator.fixedHint")}>
                                     <input
                                         type="checkbox"
                                         checked={component.fixed_price}
@@ -1237,8 +1240,8 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
                                         className="size-4 cursor-pointer accent-ink"
                                     />
                                 </td>
-                                <td className="px-2 py-2 whitespace-nowrap text-muted-foreground">{component.source || "–"}</td>
-                                <td className="px-1 py-1.5">
+                                <td className="px-[7px] py-[9px] whitespace-nowrap text-muted-foreground">{component.source || "–"}</td>
+                                <td className="px-0.5 py-1.5">
                                     {component.manual ? (
                                         <button
                                             type="button"
@@ -1266,15 +1269,15 @@ const ComponentTable: FunctionComponent<ComponentTableProps> = ({ calculation, c
                             </tr>
                         );
                     })}
-                    <tr className="bg-[#fafafa] font-semibold">
-                        <td className="px-2 py-2" colSpan={11}>
+                    <tr className="font-semibold">
+                        <td className="px-[7px] py-[9px]" colSpan={11}>
                             {t("offer.configurator.total")}
                             {calculation.cost_price !== null && !isDemo && (
                                 <span className="ml-3 font-normal text-muted-foreground">{t("offer.configurator.costTotal", { price: formatChf(calculation.cost_price) })}</span>
                             )}
                         </td>
-                        <td className="px-2 py-2 text-right">{calculation.calculated_price !== null ? formatChf(calculation.calculated_price) : "–"}</td>
-                        <td className="px-2 py-2" colSpan={7} />
+                        <td className="px-[7px] py-[9px] text-right">{calculation.calculated_price !== null ? formatChf(calculation.calculated_price) : "–"}</td>
+                        <td className="px-[7px] py-[9px]" colSpan={7} />
                     </tr>
                 </tbody>
             </table>
@@ -1295,8 +1298,8 @@ const VariantChips: FunctionComponent<{ article: ShopArticleInfo; onPick: (colou
                         title={t("offer.configurator.variantTitle", { reference: variant.sku, article: variant.supplier_article || "–" })}
                         onClick={() => onPick(variant.colour)}
                         className={cn(
-                            "cursor-pointer rounded-md border px-2 py-1 text-xs hover:border-ink",
-                            variant.sku === article.selected_variant ? "border-2 border-ink font-semibold" : "border-input",
+                            "min-h-8 cursor-pointer rounded-md border px-3 py-1.5 text-xs leading-4 transition-colors hover:border-ink",
+                            variant.sku === article.selected_variant ? "border-ink bg-ink font-semibold text-white" : "border-input",
                         )}
                     >
                         {variant.order_number || variant.sku}
@@ -1305,7 +1308,9 @@ const VariantChips: FunctionComponent<{ article: ShopArticleInfo; onPick: (colou
                 ))}
             </div>
             {selected !== undefined && (
-                <p className="text-xs text-muted-foreground">{t("offer.configurator.supplierArticle", { article: selected.supplier_article || "–", reference: selected.sku })}</p>
+                <p className="text-xs leading-4 text-muted-foreground">
+                    {t("offer.configurator.supplierArticle", { article: selected.supplier_article || "–", reference: selected.sku })}
+                </p>
             )}
         </>
     );
@@ -1328,9 +1333,8 @@ const MasterData: FunctionComponent<{ article: ShopArticleInfo | null; calculati
         ...(article !== null && article.article_note !== "" ? [{ label: t("offer.configurator.articleNote"), value: article.article_note }] : []),
     ];
     return (
-        <Panel className="flex flex-col gap-2">
-            <PanelLabel>{t("offer.configurator.masterData")}</PanelLabel>
-            <dl className="flex flex-col gap-1.5 text-sm">
+        <Panel title={t("offer.configurator.masterData")}>
+            <dl className="flex flex-col gap-2 text-sm leading-5">
                 {rows.map((row) => (
                     <div key={row.label} className="flex justify-between gap-3" title={row.title}>
                         <dt className="text-muted-foreground">{row.label}</dt>
@@ -1349,7 +1353,10 @@ const PriceOption: FunctionComponent<{ isSelected: boolean; onSelect: () => void
         tabIndex={0}
         onClick={onSelect}
         onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && event.target === event.currentTarget && onSelect()}
-        className={cn("flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5", isSelected ? "border-2 border-ink" : "border-border")}
+        className={cn(
+            "flex min-h-14 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 transition-shadow",
+            isSelected ? "border-ink ring-1 ring-ink" : "border-input hover:border-bb-grau-dunkel/50",
+        )}
     >
         <span className={cn("flex size-4 shrink-0 items-center justify-center rounded-full border", isSelected ? "border-ink" : "border-bb-grau-hell")}>
             {isSelected && <span className="size-2 rounded-full bg-ink" />}
@@ -1374,8 +1381,8 @@ const PriceDifference: FunctionComponent<{
     const difference = manualPrice - formulaPrice;
     const points = manualMargin !== null && formulaMargin !== null ? (manualMargin - formulaMargin).toFixed(1) : "–";
     return (
-        <p className="flex items-center gap-1.5 text-xs">
-            <span className={cn("size-2 shrink-0 rounded-full", difference < 0 ? "bg-bb-rot" : "bg-bb-gruen")} />
+        <p className="flex items-start gap-2 px-3 text-xs leading-4">
+            <span className={cn("mt-1 size-2 shrink-0 rounded-full", difference < 0 ? "bg-bb-rot" : "bg-bb-gruen")} />
             {difference < 0
                 ? t(isShop ? "offer.configurator.belowShop" : "offer.configurator.belowFormula", { amount: formatChf(-difference), points: points.replace("-", "−") })
                 : t(isShop ? "offer.configurator.aboveShop" : "offer.configurator.aboveFormula", { amount: formatChf(difference), points })}
@@ -1384,9 +1391,9 @@ const PriceDifference: FunctionComponent<{
 };
 
 const Metric: FunctionComponent<{ label: string; children: ReactNode }> = ({ label, children }) => (
-    <div>
-        <div className="text-xs text-muted-foreground">{label}</div>
-        <div className="text-lg font-bold tabular-nums">{children}</div>
+    <div className="flex flex-col gap-1">
+        <div className="text-xs leading-4 text-muted-foreground">{label}</div>
+        <div className="flex min-h-9 items-center text-lg leading-6 font-bold tabular-nums">{children}</div>
     </div>
 );
 

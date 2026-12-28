@@ -1,6 +1,7 @@
 import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
-import { MarginField, formatChf, priceForMargin } from "@/components/offer/fields";
+import { cn } from "cn";
+import { MarginField, QUOTE_GRID_CLASS_NAME, formatChf, priceForMargin } from "@/components/offer/fields";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 import { useShownMargins } from "@/hooks/useDemoMode";
 
@@ -42,28 +43,33 @@ export const TotalBar: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ wor
     };
 
     return (
-        <section className="flex flex-wrap items-center gap-x-10 gap-y-3 rounded-lg bg-ink px-6 py-4 text-white">
-            <div>
-                <div className="text-xs text-white/70">{t("offer.total.total")}</div>
-                <div className="text-3xl font-bold tabular-nums">{formatChf(draft.total)}</div>
+        // The same columns as the positions above (the border keeps the edges the same).
+        <section className={cn(QUOTE_GRID_CLASS_NAME, "rounded-xl border border-ink bg-ink px-5 py-4 text-white")}>
+            <div className="flex flex-col gap-1.5">
+                <div className="text-xs leading-4 text-white/70">{t("offer.total.total")}</div>
+                <div className="text-[1.75rem] leading-9 font-bold tabular-nums">{formatChf(draft.total)}</div>
             </div>
-            <div>
-                <div className="text-xs text-white/70">{t("offer.total.earnings")}</div>
-                <div className="text-xl font-semibold text-bb-gruen tabular-nums">{margin === null ? "–" : formatChf(shownEarnings)}</div>
+            <div className="flex flex-col gap-1.5">
+                <div className="text-xs leading-4 text-white/70">{t("offer.total.earnings")}</div>
+                <div className="text-xl leading-9 font-semibold text-bb-gruen tabular-nums">{margin === null ? "–" : formatChf(shownEarnings)}</div>
             </div>
-            <div>
-                <div className="text-xs text-white/70">{t("offer.total.margin")}</div>
+            <div className="flex flex-col gap-1.5">
+                <div className="text-xs leading-4 text-white/70">{t("offer.total.margin")}</div>
                 <MarginField
                     percent={margin}
                     isLoss={earnings < 0}
                     isDisabled={margin === null || shown.isDemo}
                     onCommit={(percent) => void setMargin(percent)}
-                    className="mt-0.5 w-28"
-                    inputClassName="py-0.5 text-xl"
+                    className="w-28"
+                    boxClassName="border-transparent"
+                    inputClassName="text-xl leading-7"
                 />
             </div>
-            {uncosted > 0 && <div className="text-xs text-white/70">{t("offer.total.uncosted", { count: uncosted })}</div>}
-            <div className="ml-auto max-w-[28rem] text-right text-sm text-white/85">{t("offer.total.number", { number: draft.number || "–" })}</div>
+            <div className="flex flex-col gap-1.5 xl:items-end xl:text-right">
+                <div className="text-xs leading-4 text-white/70">{t("offer.total.number")}</div>
+                <div className="text-sm leading-9 font-semibold">{draft.number || "–"}</div>
+            </div>
+            {uncosted > 0 && <div className="col-span-full text-xs leading-4 text-white/70">{t("offer.total.uncosted", { count: uncosted })}</div>}
         </section>
     );
 };

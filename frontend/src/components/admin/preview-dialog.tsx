@@ -40,7 +40,7 @@ export const PreviewDialog: FunctionComponent<Props> = (props: Props) => {
                         <DialogDescription>{description}</DialogDescription>
                     </div>
                     <DialogClose asChild>
-                        <Button variant="ghost" size="icon" aria-label={t("common.close")}>
+                        <Button variant="ghost" size="icon" className="-mt-1 -mr-2" aria-label={t("common.close")}>
                             <XIcon />
                         </Button>
                     </DialogClose>

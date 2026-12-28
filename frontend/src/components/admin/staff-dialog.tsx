@@ -77,7 +77,7 @@ export const StaffDialog: FunctionComponent<Props> = ({ onChanged, onClose }) =>
                         <DialogDescription>{t("admin.staff.description")}</DialogDescription>
                     </div>
                     <DialogClose asChild>
-                        <Button variant="ghost" size="icon" aria-label={t("common.close")}>
+                        <Button variant="ghost" size="icon" className="-mt-1 -mr-2" aria-label={t("common.close")}>
                             <XIcon />
                         </Button>
                     </DialogClose>
@@ -121,13 +121,13 @@ export const StaffDialog: FunctionComponent<Props> = ({ onChanged, onClose }) =>
                             </Select>
                         </div>
                     </div>
-                    <p className="text-[0.8rem] text-muted-foreground">{t("admin.staff.areaHint")}</p>
+                    <p className="text-xs leading-4 text-muted-foreground">{t("admin.staff.areaHint")}</p>
                     {message !== null && (
                         <p role={message.isError ? "alert" : "status"} className={message.isError ? "text-sm text-destructive" : "text-sm"}>
                             {message.text}
                         </p>
                     )}
-                    <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex flex-row-reverse flex-wrap items-center gap-2 border-t border-border pt-4">
                         <Button type="submit" disabled={isSaving || !isComplete}>
                             {editedId === null ? t("admin.staff.add") : t("admin.staff.save")}
                         </Button>

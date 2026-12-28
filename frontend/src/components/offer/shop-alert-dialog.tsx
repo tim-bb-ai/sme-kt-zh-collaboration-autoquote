@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { formatChf, formatQuantity } from "@/components/offer/fields";
+import { FieldLabel, formatChf, formatQuantity } from "@/components/offer/fields";
 import type { ShopAlert } from "@/services/quote-draft";
 
 interface Props {
@@ -62,14 +62,14 @@ export const ShopAlertDialog: FunctionComponent<Props> = ({ extractionId, alerts
                 <div className="flex max-h-[60vh] flex-col gap-5 overflow-y-auto">
                     {shown.map((alert) => (
                         <div key={alertKey(extractionId, alert)} className="flex flex-col gap-2">
-                            <div className="text-sm font-semibold">
+                            <div className="text-sm leading-5 font-semibold">
                                 {alert.title} <span className="font-normal text-muted-foreground">({alert.product_reference})</span>
                             </div>
-                            <div className="rounded-md bg-bb-rot-25 px-3 py-2 text-sm">{alert.reason}</div>
-                            <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("offer.shopAlert.alternatives")}</div>
+                            <div className="rounded-md bg-bb-rot-25 px-3 py-2 text-sm leading-5">{alert.reason}</div>
+                            <FieldLabel className="pt-1">{t("offer.shopAlert.alternatives")}</FieldLabel>
                             {alert.alternatives.length === 0 && <div className="text-sm text-muted-foreground">{t("offer.shopAlert.none")}</div>}
                             {alert.alternatives.map((alternative) => (
-                                <div key={alternative.product_reference} className="flex flex-col gap-0.5 rounded-md border border-input px-3 py-2 text-sm">
+                                <div key={alternative.product_reference} className="flex flex-col gap-0.5 rounded-md border border-input px-3 py-2 text-sm leading-5">
                                     <div className="flex items-start justify-between gap-3">
                                         <span className="font-semibold">
                                             {alternative.name} <span className="font-normal text-muted-foreground">({alternative.product_reference})</span>
@@ -79,14 +79,14 @@ export const ShopAlertDialog: FunctionComponent<Props> = ({ extractionId, alerts
                                                 href={alternative.link}
                                                 target="_blank"
                                                 rel="noreferrer"
-                                                className="flex shrink-0 items-center gap-1 text-xs underline underline-offset-2 hover:text-ink"
+                                                className="flex shrink-0 items-center gap-1 text-xs leading-5 underline underline-offset-2 hover:text-ink"
                                             >
                                                 {t("offer.shopAlert.shop")}
                                                 <ExternalLink className="size-3.5" />
                                             </a>
                                         )}
                                     </div>
-                                    <div className="text-xs text-muted-foreground">
+                                    <div className="text-xs leading-4 text-muted-foreground">
                                         {[
                                             alternative.price !== null
                                                 ? t("offer.shopAlert.price", { price: formatChf(alternative.price), quantity: formatQuantity(alert.quantity) })

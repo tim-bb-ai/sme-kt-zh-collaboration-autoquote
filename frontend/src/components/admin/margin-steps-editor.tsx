@@ -6,12 +6,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useQuoteConfiguration } from "@/hooks/useQuoteConfiguration";
+import { cn } from "@/lib/utils";
 import { parsePercentage, toConfigurationInput } from "@/lib/quote-configuration";
 import type { MarginStep, QuoteConfiguration } from "@/services/quote-configuration";
 
 const MAX_PERCENTAGE = 100;
 const PERCENTAGE_STEP = 0.1;
 const VALUE_STEP = 100;
+
+const STEP_CLASS_NAME = "grid grid-cols-[9rem_9rem_2.25rem] items-center gap-x-3";
 
 interface StepText {
     upTo: string;
@@ -64,14 +67,22 @@ export const MarginStepsEditor: FunctionComponent<Props> = (props: Props) => {
     };
 
     return (
-        <div className="flex max-w-xl flex-col gap-2">
-            <Label>{t("admin.quoteConfiguration.pricing.marginSteps.label")}</Label>
-            {texts.map((text, index) => (
-                <div key={index} className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="flex flex-col gap-3 border-t border-border pt-5">
+            <div className="flex flex-col gap-1">
+                <Label>{t("admin.quoteConfiguration.pricing.marginSteps.label")}</Label>
+                <span className="max-w-3xl text-xs leading-4 text-muted-foreground">{t("admin.quoteConfiguration.pricing.marginSteps.help")}</span>
+            </div>
+            {texts.length > 0 && (
+                <div aria-hidden="true" className={cn(STEP_CLASS_NAME, "-mb-1.5 text-xs leading-4 text-muted-foreground")}>
                     <span>{t("admin.quoteConfiguration.pricing.marginSteps.upTo")}</span>
+                    <span>{t("admin.quoteConfiguration.pricing.marginSteps.limit")}</span>
+                </div>
+            )}
+            {texts.map((text, index) => (
+                <div key={index} className={STEP_CLASS_NAME}>
                     <Input
                         aria-label={t("admin.quoteConfiguration.pricing.marginSteps.upTo")}
-                        className="w-32"
+                        className="text-right tabular-nums"
                         type="number"
                         inputMode="decimal"
                         min={0}
@@ -79,10 +90,9 @@ export const MarginStepsEditor: FunctionComponent<Props> = (props: Props) => {
                         value={text.upTo}
                         onChange={(e) => changeText(index, { upTo: e.target.value })}
                     />
-                    <span>{t("admin.quoteConfiguration.pricing.marginSteps.limit")}</span>
                     <Input
                         aria-label={t("admin.quoteConfiguration.pricing.marginSteps.limit")}
-                        className="w-24"
+                        className="text-right tabular-nums"
                         type="number"
                         inputMode="decimal"
                         min={0}
@@ -91,10 +101,9 @@ export const MarginStepsEditor: FunctionComponent<Props> = (props: Props) => {
                         value={text.percentage}
                         onChange={(e) => changeText(index, { percentage: e.target.value })}
                     />
-                    <span>%</span>
                     <Button
                         variant="ghost"
-                        size="icon-sm"
+                        size="icon"
                         aria-label={t("admin.quoteConfiguration.pricing.marginSteps.remove")}
                         onClick={() => setTexts((current) => current.filter((_, position) => position !== index))}
                     >
@@ -112,8 +121,7 @@ export const MarginStepsEditor: FunctionComponent<Props> = (props: Props) => {
                     {t("admin.quoteConfiguration.pricing.marginSteps.save")}
                 </Button>
             </div>
-            {isInvalid && <span className="text-[0.8rem] text-destructive">{t("admin.quoteConfiguration.pricing.marginSteps.invalid")}</span>}
-            <span className="text-[0.8rem] text-muted-foreground">{t("admin.quoteConfiguration.pricing.marginSteps.help")}</span>
+            {isInvalid && <span className="text-xs leading-4 text-destructive">{t("admin.quoteConfiguration.pricing.marginSteps.invalid")}</span>}
         </div>
     );
 };

@@ -3,7 +3,7 @@ import type { FormEvent, FunctionComponent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, LoaderCircle } from "lucide-react";
 import { cn } from "cn";
-import { ActionButton, Panel, PanelLabel } from "@/components/offer/fields";
+import { ActionButton, FIELD_CLASS_NAME, FieldLabel, Panel } from "@/components/offer/fields";
 import { FieldStatuses, FollowUpTypes } from "@/services/extraction";
 import type { ExtractedField, SalesAnswer } from "@/services/extraction";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
@@ -13,10 +13,10 @@ const MISSING_STATUSES: string[] = [FieldStatuses.MISSING, FieldStatuses.PARTIAL
 type StepState = "done" | "warning" | "open";
 
 const Step: FunctionComponent<{ state: StepState; marker?: ReactNode; children: ReactNode }> = ({ state, marker, children }) => (
-    <li className="flex items-start gap-2.5 text-sm">
+    <li className="flex items-start gap-2.5 text-sm leading-5">
         <span
             className={cn(
-                "mt-px flex size-5 shrink-0 items-center justify-center rounded-full text-[0.7rem] font-bold",
+                "flex size-5 shrink-0 items-center justify-center rounded-full text-[0.7rem] leading-none font-bold tabular-nums",
                 state === "done" && "bg-bb-gruen",
                 state === "warning" && "bg-bb-lachs",
                 state === "open" && "border border-bb-grau-hell",
@@ -42,24 +42,26 @@ const SalesAnswerForm: FunctionComponent<{ fields: ExtractedField[]; disabled: b
     };
 
     return (
-        <li className="ml-7">
-            <form onSubmit={submit} className="flex flex-col gap-2 rounded-md bg-bb-lachs-25 px-3 py-2.5">
-                <span className="text-xs font-semibold">{t("offer.pipeline.answerTitle")}</span>
-                <span className="text-xs text-muted-foreground">{t("offer.pipeline.answerHint")}</span>
+        <li>
+            <form onSubmit={submit} className="flex flex-col gap-3 rounded-md bg-bb-lachs-25 p-3">
+                <div className="flex flex-col gap-1">
+                    <span className="text-sm leading-5 font-semibold">{t("offer.pipeline.answerTitle")}</span>
+                    <span className="text-xs leading-4 text-muted-foreground">{t("offer.pipeline.answerHint")}</span>
+                </div>
                 {fields.map((field) => (
-                    <label key={field.key} className="flex flex-col gap-1">
-                        <span className="text-xs">{field.label}</span>
+                    <label key={field.key} className="flex flex-col gap-1.5">
+                        <FieldLabel>{field.label}</FieldLabel>
                         <textarea
                             rows={1}
                             value={values[field.key] ?? ""}
                             disabled={disabled}
                             onChange={(event) => setValues((current) => ({ ...current, [field.key]: event.target.value }))}
                             placeholder={t("offer.pipeline.answerPlaceholder")}
-                            className="field-sizing-content resize-none rounded-md border border-input bg-white px-2 py-1 text-sm outline-none focus:border-ink"
+                            className={cn(FIELD_CLASS_NAME, "field-sizing-content resize-none")}
                         />
                     </label>
                 ))}
-                <ActionButton type="submit" variant="primary" disabled={disabled || answers.length === 0} className="self-start">
+                <ActionButton type="submit" variant="primary" disabled={disabled || answers.length === 0}>
                     {t("offer.pipeline.answerSubmit")}
                 </ActionButton>
             </form>
@@ -89,12 +91,11 @@ export const PipelinePanel: FunctionComponent<{ workspace: QuoteWorkspace; openR
     const withoutPrice = draft?.positions_without_price.length ?? 0;
 
     return (
-        <Panel className="flex flex-col gap-3">
-            <PanelLabel>{t("offer.pipeline.label")}</PanelLabel>
-            <ul className="flex flex-col gap-2">
+        <Panel title={t("offer.pipeline.label")}>
+            <ul className="flex flex-col gap-2.5">
                 {task !== null && (
-                    <li className="flex items-start gap-2.5 text-sm font-medium">
-                        <LoaderCircle className="mt-px size-5 shrink-0 animate-spin" />
+                    <li className="flex items-start gap-2.5 text-sm leading-5 font-medium">
+                        <LoaderCircle className="size-5 shrink-0 animate-spin" />
                         <span>{t(`offer.pipeline.tasks.${task}`)}</span>
                     </li>
                 )}

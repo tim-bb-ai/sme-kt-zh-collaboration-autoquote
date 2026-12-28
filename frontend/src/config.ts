@@ -6,6 +6,9 @@ import versionFile from "./version.json";
 interface BrandFont {
     family: string;
     files: Record<string, string>;
+    // Height above and below the baseline, e.g. "90%", in place of the font's own values.
+    ascentOverride?: string;
+    descentOverride?: string;
 }
 
 // The optional fields may be missing from a branding file.
@@ -38,6 +41,7 @@ export const APP_CONFIG = {
 export const BRAND_COLORS = branding.colors;
 
 export const BRAND_FONT_FAMILY = branding.font?.family;
+export const BRAND_FONT_METRICS = { ascentOverride: branding.font?.ascentOverride, descentOverride: branding.font?.descentOverride };
 // The brand font's file URLs by weight, only for the files that exist.
 export const BRAND_FONT_URLS: Record<string, string> = Object.fromEntries(
     Object.entries(branding.font?.files ?? {}).flatMap(([weight, file]) => {

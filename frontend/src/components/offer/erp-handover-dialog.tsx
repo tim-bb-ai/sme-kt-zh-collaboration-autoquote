@@ -72,7 +72,7 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
                 {loadError !== null && <div className="rounded-md bg-bb-rot-25 px-3 py-2 text-sm">{t("offer.error", { message: loadError })}</div>}
 
                 {check !== null && (
-                    <div className="flex flex-col gap-3 text-sm">
+                    <div className="flex flex-col gap-3 text-sm leading-5">
                         {isBlocked && (
                             <div className="rounded-md bg-bb-rot-25 px-3 py-2">
                                 <div className="font-semibold">{t("offer.erp.blocked")}</div>
@@ -85,16 +85,16 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
                         )}
                         {hasLowMargin && (
                             <div className="rounded-md bg-bb-lachs-25 px-3 py-2">
-                                <div className="flex items-center gap-2 font-semibold">
-                                    <TriangleAlert className="size-4" />
+                                <div className="flex items-start gap-2 font-semibold">
+                                    <TriangleAlert className="mt-0.5 size-4 shrink-0" />
                                     {t("offer.erp.lowMargin", { margin: totalMargin?.toFixed(1), percent: check.min_margin_percent })}
                                 </div>
                             </div>
                         )}
                         {hasWithoutPrice && (
                             <div className="rounded-md bg-bb-lachs-25 px-3 py-2">
-                                <div className="flex items-center gap-2 font-semibold">
-                                    <TriangleAlert className="size-4" />
+                                <div className="flex items-start gap-2 font-semibold">
+                                    <TriangleAlert className="mt-0.5 size-4 shrink-0" />
                                     {t("offer.erp.withoutPrice", { count: check.without_price.length })}
                                 </div>
                                 <PositionList items={check.without_price} showPrice={false} />
@@ -115,7 +115,7 @@ export const ErpHandoverDialog: FunctionComponent<Props> = ({ workspace, onClose
                                       : t("offer.erp.ready", { margin: totalMargin.toFixed(1), percent: check.min_margin_percent })}
                             </p>
                         )}
-                        {!isBlocked && <p className="text-xs text-muted-foreground">{t("offer.erp.packageHint")}</p>}
+                        {!isBlocked && <p className="text-xs leading-4 text-muted-foreground">{t("offer.erp.packageHint")}</p>}
                     </div>
                 )}
 

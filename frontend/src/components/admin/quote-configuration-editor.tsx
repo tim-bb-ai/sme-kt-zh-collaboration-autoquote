@@ -11,7 +11,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { NoticeBanner } from "@/components/ui/notice-banner";
 import { NoticeTypes } from "@/lib/notice";
 import { useQuoteConfiguration } from "@/hooks/useQuoteConfiguration";
-import { formatIsoDate } from "@/lib/dates";
+import { formatDay } from "@/lib/dates";
 
 export const QuoteConfigurationEditor: FunctionComponent = () => {
     const { t } = useTranslation();
@@ -38,10 +38,9 @@ export const QuoteConfigurationEditor: FunctionComponent = () => {
             {quoteConfiguration !== null && (
                 <>
                     <AdminPageHeader
-                        sectionLabel={t("admin.quoteConfiguration.sectionLabel")}
                         title={t("admin.quoteConfiguration.title")}
                         description={t("admin.quoteConfiguration.description")}
-                        meta={t("admin.quoteConfiguration.lastEdited", { date: formatIsoDate(quoteConfiguration.update_timestamp) })}
+                        meta={t("admin.quoteConfiguration.lastEdited", { date: formatDay(quoteConfiguration.update_timestamp) })}
                         actions={
                             <>
                                 <Button variant="outline" disabled={isSaving} onClick={() => setIsResetDialogOpen(true)}>

@@ -2,7 +2,7 @@ import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
 import { ExternalLink } from "lucide-react";
 import { cn } from "cn";
-import { formatChf, formatQuantity, Panel, PanelLabel } from "@/components/offer/fields";
+import { formatChf, formatQuantity, Panel } from "@/components/offer/fields";
 import { quoteDraftService } from "@/services/quote-draft";
 import type { ShopArticleInfo, SourceCheck } from "@/services/quote-draft";
 import type { LineCalculation } from "@/services/extraction";
@@ -32,46 +32,49 @@ export const SourceCheckPanel: FunctionComponent<{ check: SourceCheck; extractio
     }
     const hasHandling = check.rows.some((row) => row.handling);
     return (
-        <Panel className="flex flex-col gap-3 text-sm">
-            <div>
-                <PanelLabel>{t("offer.sourceCheck.title")}</PanelLabel>
-                <p className="mt-1 text-xs text-muted-foreground">{t("offer.sourceCheck.amounts", { quantity: formatQuantity(check.quantity), currency: check.currency })}</p>
-            </div>
+        <Panel title={t("offer.sourceCheck.title")} className="text-sm leading-5">
+            <p className="text-xs leading-4 text-muted-foreground">{t("offer.sourceCheck.amounts", { quantity: formatQuantity(check.quantity), currency: check.currency })}</p>
             <table className="w-full tabular-nums">
                 <tbody>
                     {check.rows.map((row, index) => (
-                        <tr key={`${row.label}-${index}`} className={cn("border-b border-border align-top", row.handling && "bg-bb-gelb-25 font-semibold")}>
-                            <td className="px-1 py-1.5 break-words">
+                        <tr
+                            key={`${row.label}-${index}`}
+                            className={cn(
+                                "border-b border-border align-top",
+                                row.handling && "bg-bb-gelb-25 font-semibold shadow-[-6px_0_0_var(--color-bb-gelb-25),6px_0_0_var(--color-bb-gelb-25)]",
+                            )}
+                        >
+                            <td className="py-1.5 pr-3 break-words">
                                 {row.label}
                                 {row.price_per_piece !== null && (
-                                    <div className="text-xs font-normal text-muted-foreground">
+                                    <div className="text-xs leading-4 font-normal text-muted-foreground">
                                         {t("offer.sourceCheck.perPiece", { price: String(row.price_per_piece), quantity: formatQuantity(check.quantity) })}
                                     </div>
                                 )}
                             </td>
-                            <td className="px-1 py-1.5 text-right whitespace-nowrap">{formatChf(row.amount)}</td>
+                            <td className="py-1.5 text-right whitespace-nowrap">{formatChf(row.amount)}</td>
                         </tr>
                     ))}
                     <tr className="font-semibold">
-                        <td className="px-1 pt-2">{t("offer.sourceCheck.sum")}</td>
-                        <td className="px-1 pt-2 text-right whitespace-nowrap">{formatChf(check.total)}</td>
+                        <td className="pt-2 pr-3">{t("offer.sourceCheck.sum")}</td>
+                        <td className="pt-2 text-right whitespace-nowrap">{formatChf(check.total)}</td>
                     </tr>
                     {check.document_total !== null && (
                         <tr className="font-semibold">
-                            <td className="px-1 pt-1">{t("offer.sourceCheck.documentTotal")}</td>
-                            <td className="px-1 pt-1 text-right whitespace-nowrap">{formatChf(check.document_total)}</td>
+                            <td className="pt-1 pr-3">{t("offer.sourceCheck.documentTotal")}</td>
+                            <td className="pt-1 text-right whitespace-nowrap">{formatChf(check.document_total)}</td>
                         </tr>
                     )}
                 </tbody>
             </table>
             {check.matches !== null && (
-                <p className={cn("rounded px-2 py-1 text-xs font-semibold", check.matches ? "bg-bb-gruen" : "bg-bb-rot")}>
+                <p className={cn("rounded-md px-3 py-2 text-xs leading-4 font-semibold", check.matches ? "bg-bb-gruen" : "bg-bb-rot")}>
                     {t(check.matches ? "offer.sourceCheck.matches" : "offer.sourceCheck.differs")}
                 </p>
             )}
-            {!hasHandling && <p className="rounded bg-bb-gelb-25 px-2 py-1 text-xs">{t("offer.sourceCheck.noHandling")}</p>}
+            {!hasHandling && <p className="rounded-md bg-bb-gelb-25 px-3 py-2 text-xs leading-4">{t("offer.sourceCheck.noHandling")}</p>}
             {check.other_quantity && (
-                <p className="rounded bg-bb-lachs px-2 py-1 text-xs font-semibold">
+                <p className="rounded-md bg-bb-lachs px-3 py-2 text-xs leading-4 font-semibold">
                     {t("offer.sourceCheck.otherQuantity", { quantity: formatQuantity(check.quantity), order: formatQuantity(orderQuantity) })}
                 </p>
             )}
@@ -100,15 +103,14 @@ export const ShopHandlingPanel: FunctionComponent<{ article: ShopArticleInfo; ca
         return null;
     }
     return (
-        <Panel className="flex flex-col gap-2 text-sm">
-            <PanelLabel>{t("offer.sourceCheck.shopTitle")}</PanelLabel>
+        <Panel title={t("offer.sourceCheck.shopTitle")} className="text-sm leading-5">
             {rows.map((row) => (
                 <div key={row.key} className="flex flex-col gap-0.5">
                     <div className="flex justify-between gap-3 font-semibold">
                         <span className="break-words">{row.label}</span>
                         <span className="whitespace-nowrap tabular-nums">CHF {formatChf(row.sales_price_per_unit * calculation.quantity)}</span>
                     </div>
-                    {row.note !== "" && <p className="text-xs text-muted-foreground">{row.note}</p>}
+                    {row.note !== "" && <p className="text-xs leading-4 text-muted-foreground">{row.note}</p>}
                 </div>
             ))}
             {rows.length === 0 && <p>{t("offer.sourceCheck.shopNone")}</p>}

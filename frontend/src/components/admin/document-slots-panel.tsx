@@ -47,7 +47,7 @@ export const DocumentSlotsPanel: FunctionComponent = () => {
 
     return (
         <div className="flex min-w-0 flex-1 flex-col gap-6">
-            <AdminPageHeader sectionLabel={t("admin.articles.sectionLabel")} title={t("admin.documentSlots.title")} description={t("admin.documentSlots.description")} />
+            <AdminPageHeader title={t("admin.documentSlots.title")} description={t("admin.documentSlots.description")} />
             {message !== null && <p className={message.isError ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{message.text}</p>}
             {documents === null ? (
                 <LoaderCircleIcon className="size-5 animate-spin text-muted-foreground" />
@@ -89,19 +89,19 @@ const DocumentRow: FunctionComponent<RowProps> = ({ document, tileClassName, isB
     const [showArchive, setShowArchive] = useState(false);
 
     return (
-        <div className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4">
+        <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4 shadow-panel">
             <div className="flex flex-wrap items-start gap-3">
                 <span aria-hidden="true" className={cn("flex size-9 shrink-0 items-center justify-center rounded-md text-ink", tileClassName)}>
                     <FileIcon className="size-[1.15rem]" />
                 </span>
                 <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-0.5">
-                    <span className="text-sm font-semibold break-words">{document.label}</span>
-                    <span className="text-xs break-words text-muted-foreground">
+                    <span className="text-sm leading-5 font-semibold break-words">{document.label}</span>
+                    <span className="text-xs leading-4 break-words text-muted-foreground">
                         {document.exists
                             ? t("admin.documentSlots.current", { file: document.file_name, date: formatDate(document.modified_at), size: formatSize(document.size) })
                             : t("admin.documentSlots.missing", { file: document.file_name })}
                     </span>
-                    {document.note && <span className="text-xs break-words text-muted-foreground">{document.note}</span>}
+                    {document.note && <span className="text-xs leading-4 break-words text-muted-foreground">{document.note}</span>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     {document.exists && (
@@ -138,9 +138,9 @@ const DocumentRow: FunctionComponent<RowProps> = ({ document, tileClassName, isB
                 </div>
             </div>
             {showArchive && (
-                <ul className="flex flex-col gap-1 border-t border-border pt-3">
+                <ul className="ml-12 flex flex-col gap-2 border-t border-border pt-3">
                     {document.archive.map((version) => (
-                        <li key={version.name} className="flex flex-wrap items-center gap-2 text-xs">
+                        <li key={version.name} className="flex flex-wrap items-center gap-3 text-xs leading-4">
                             <span className="min-w-0 flex-1 break-words">
                                 {version.name} · {formatDate(version.archived_at)} · {formatSize(version.size)}
                             </span>

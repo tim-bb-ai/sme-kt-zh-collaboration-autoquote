@@ -81,23 +81,23 @@ export const FieldDialog: FunctionComponent<Props> = (props: Props) => {
                         </DialogDescription>
                     </div>
                     <DialogClose asChild>
-                        <Button variant="ghost" size="icon" aria-label={t("common.close")}>
+                        <Button variant="ghost" size="icon" className="-mt-1 -mr-2" aria-label={t("common.close")}>
                             <XIcon />
                         </Button>
                     </DialogClose>
                 </div>
 
-                <div className="flex flex-col gap-4.5">
+                <div className="flex flex-col gap-4">
                     <div className="flex flex-col gap-2">
                         <Label htmlFor="field-label">{t("admin.fieldDialog.label")}</Label>
                         <Input id="field-label" value={editedField.label} onChange={(e) => updateField({ label: e.target.value })} />
                     </div>
-                    <div className="flex flex-wrap gap-3">
-                        <div className="flex min-w-0 flex-[1_1_170px] flex-col gap-2">
+                    <div className="grid items-start gap-4 sm:grid-cols-2">
+                        <div className="flex min-w-0 flex-col gap-2">
                             <Label htmlFor="field-key">{t("admin.fieldDialog.key")}</Label>
                             <Input id="field-key" value={editedField.key} onChange={(e) => updateField({ key: e.target.value })} className="font-mono text-sm" />
                         </div>
-                        <div className="flex min-w-0 flex-[1_1_130px] flex-col gap-2">
+                        <div className="flex min-w-0 flex-col gap-2">
                             <Label htmlFor="field-type">{t("admin.fieldDialog.type")}</Label>
                             <Select value={editedField.type} onValueChange={handleTypeChange}>
                                 <SelectTrigger id="field-type" className="w-full">
@@ -106,7 +106,7 @@ export const FieldDialog: FunctionComponent<Props> = (props: Props) => {
                                 <SelectContent>
                                     {Object.values(FieldTypes).map((fieldType) => (
                                         <SelectItem key={fieldType} value={fieldType}>
-                                            {fieldType}
+                                            {t(`admin.fieldTypes.${fieldType}`)}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
@@ -117,7 +117,7 @@ export const FieldDialog: FunctionComponent<Props> = (props: Props) => {
                         <div className="flex flex-col gap-2">
                             <Label htmlFor="field-allowed-values">{t("admin.fieldDialog.allowedValues")}</Label>
                             <Input id="field-allowed-values" value={allowedValuesText} onChange={(e) => setAllowedValuesText(e.target.value)} />
-                            <span className="text-[0.8rem] text-muted-foreground">{t("admin.fieldDialog.allowedValuesHelp")}</span>
+                            <span className="text-xs leading-4 text-muted-foreground">{t("admin.fieldDialog.allowedValuesHelp")}</span>
                         </div>
                     )}
                     <div className="flex flex-col gap-2">
@@ -128,7 +128,7 @@ export const FieldDialog: FunctionComponent<Props> = (props: Props) => {
                         <Switch id="field-required" checked={editedField.is_required} onCheckedChange={(isChecked) => updateField({ is_required: isChecked })} className="mt-1" />
                         <div className="flex flex-col gap-0.5">
                             <Label htmlFor="field-required">{t("admin.fieldDialog.required")}</Label>
-                            <span className="text-[0.8rem] text-muted-foreground">{t("admin.fieldDialog.requiredHelp")}</span>
+                            <span className="text-xs leading-4 text-muted-foreground">{t("admin.fieldDialog.requiredHelp")}</span>
                         </div>
                     </div>
                 </div>

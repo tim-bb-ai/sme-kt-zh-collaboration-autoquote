@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { NoticeBanner } from "@/components/ui/notice-banner";
 import { useDocuments } from "@/hooks/useDocuments";
 import { NoticeTypes } from "@/lib/notice";
-import { formatIsoDate } from "@/lib/dates";
+import { formatDay } from "@/lib/dates";
 import { getIndexingPercentage } from "@/lib/document-index";
 import { createEmptyProductInput, toProductInput } from "@/lib/products";
 import type { Product, ProductInput } from "@/services/product";
@@ -45,7 +45,7 @@ export const DocumentsEditor: FunctionComponent = () => {
     const meta =
         createTimestamp === null || updateTimestamp === null
             ? t("admin.documents.notIndexed")
-            : t("admin.documents.indexDates", { createDate: formatIsoDate(createTimestamp), updateDate: formatIsoDate(updateTimestamp) });
+            : t("admin.documents.indexDates", { createDate: formatDay(createTimestamp), updateDate: formatDay(updateTimestamp) });
     const isBusy = isIndexing || isSaving;
     const indexing = indexStatus?.indexing ?? null;
     const indexingPercentage = indexing === null ? 0 : getIndexingPercentage(indexing);
@@ -55,7 +55,7 @@ export const DocumentsEditor: FunctionComponent = () => {
             {notice !== null && <NoticeBanner message={notice.message} isError={notice.type === NoticeTypes.ERROR} dismissLabel={t("common.dismiss")} onDismiss={dismissNotice} />}
             {indexStatus !== null && (
                 <>
-                    <AdminPageHeader sectionLabel={t("admin.articles.sectionLabel")} title={t("admin.articles.title")} description={t("admin.articles.description")} />
+                    <AdminPageHeader title={t("admin.articles.title")} description={t("admin.articles.description")} />
                     <CatalogueSourcesPanel onImported={reload} />
                     <ExchangeRatesPanel />
                     <ProductsTable

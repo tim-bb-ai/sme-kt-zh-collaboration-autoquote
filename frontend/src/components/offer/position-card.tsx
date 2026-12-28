@@ -3,7 +3,21 @@ import type { FunctionComponent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, SlidersHorizontal, Trash2 } from "lucide-react";
 import { cn } from "cn";
-import { ActionButton, formatChf, marginClassName, MarginField, marginPercent, NumberField, priceForMargin, SelectField, ShopWarning, TextField } from "@/components/offer/fields";
+import {
+    ActionButton,
+    FieldLabel,
+    formatChf,
+    marginClassName,
+    MarginField,
+    marginPercent,
+    NumberField,
+    priceForMargin,
+    QUOTE_GRID_CLASS_NAME,
+    SEGMENTS_CLASS_NAME,
+    SelectField,
+    ShopWarning,
+    TextField,
+} from "@/components/offer/fields";
 import { FinishingFields, finishingCodesOf, finishingValues, useArticleOptions } from "@/components/offer/finishing-fields";
 import { ExtensionPanels } from "@/components/offer/extension-panels";
 import { PositionConfigurator } from "@/components/offer/position-configurator";
@@ -64,17 +78,15 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
         // instruction field in Blau 50 % (Tim, 09.12.2026).
         // A position without a price is red until sales sets one (Tim, 02.12.2026).
         <article className={cn("rounded-xl border shadow-panel", hasNoPrice ? "border-bb-rot bg-bb-rot-25" : cn("border-border", number % 2 === 0 ? "bg-bb-blau-25" : "bg-white"))}>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-5 py-2.5">
+            <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-5 py-2">
                 <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-ink px-1.5 text-xs font-bold text-white tabular-nums">{number}</span>
                 {position.product_reference !== null && <span className="text-sm font-semibold tabular-nums">{position.product_reference}</span>}
                 <span className="text-xs text-muted-foreground">{t("offer.positions.sourceLabel")}</span>
                 <SourceTabs active={tabOfSource(position.source)} onSelect={setSourceDialog} compact />
                 {position.source === PositionSources.MANUAL && (
-                    <span className="rounded bg-bb-gelb-50 px-1.5 py-0.5 text-xs">{t(`offer.positions.sources.${position.source}`)}</span>
+                    <span className="rounded bg-bb-gelb-50 px-2 py-0.5 text-xs leading-4">{t(`offer.positions.sources.${position.source}`)}</span>
                 )}
-                {position.note !== "" && <span className="order-last w-full text-xs text-muted-foreground">{position.note}</span>}
-                {position.warning !== "" && <ShopWarning text={position.warning} />}
-                <div className="ml-auto flex items-center gap-0.5">
+                <div className="-mr-2 ml-auto flex items-center gap-0.5">
                     <IconButton title={t("offer.positions.moveUp")} disabled={isFirst} onClick={() => void workspace.movePosition(position.id, -1)}>
                         <ArrowUp />
                     </IconButton>
@@ -88,15 +100,22 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
             </div>
 
             {/* The article title above the calculation; the whole description is edited in the P-Konfig (Tim, 01.12.2026). */}
-            <h3 className="px-5 pt-4 text-lg leading-snug font-semibold">{title || "–"}</h3>
-            <div className="mx-5 mt-2 flex flex-wrap items-end gap-x-6 gap-y-4 rounded-lg bg-surface px-4 py-3.5">
+            <div className="flex flex-col gap-1 px-5 py-4">
+                <h3 className="text-lg leading-6 font-semibold">{title || "–"}</h3>
+                {position.note !== "" && <p className="text-xs leading-4 text-muted-foreground">{position.note}</p>}
+                {position.warning !== "" && (
+                    <div className="pt-1.5">
+                        <ShopWarning text={position.warning} />
+                    </div>
+                )}
+            </div>
+            <div className={cn(QUOTE_GRID_CLASS_NAME, "border-y border-border px-5 py-4", hasNoPrice || number % 2 === 0 ? "bg-white/60" : "bg-surface/70")}>
                 <NumberField
                     label={t("offer.positions.quantity")}
                     value={position.quantity}
                     min={0.0001}
                     onCommit={(quantity) => quantity !== null && void update({ quantity })}
-                    className="w-28"
-                    inputClassName="text-base font-semibold"
+                    inputClassName="text-base leading-5 font-semibold"
                 />
                 <NumberField
                     label={t("offer.positions.manualPrice")}
@@ -105,23 +124,22 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                     decimals={2}
                     placeholder={position.formula_price !== null ? formatChf(position.formula_price) : ""}
                     onCommit={(price) => void update(price === null ? { clear_manual_price: true } : { manual_price: price })}
-                    className="w-32"
-                    inputClassName={cn("text-base font-semibold", isManual && "border-ink")}
+                    inputClassName={cn("text-base leading-5 font-semibold", isManual && "border-ink")}
                 />
                 {/* DB-Marge (Tim, 01.12.2026): the formula's margin, and next to it a margin to type in that sets the price. */}
-                <div className="flex flex-col gap-1">
-                    <span className="text-xs text-muted-foreground">{t("offer.positions.marginLabel")}</span>
-                    <div className="flex items-center gap-0.5 rounded-md border border-input bg-white p-0.5 text-sm">
+                <div className="flex min-w-0 flex-col gap-1.5">
+                    <FieldLabel>{t("offer.positions.marginLabel")}</FieldLabel>
+                    <div className={cn(SEGMENTS_CLASS_NAME, "flex")}>
                         <button
                             type="button"
                             disabled={!isManual}
                             onClick={() => void update({ clear_manual_price: true })}
                             title={isManual ? t("offer.positions.useFormula") : t("offer.positions.formula")}
-                            className={cn("flex items-center rounded px-2 py-1", !isManual && "bg-ink", isManual && "cursor-pointer opacity-60 hover:opacity-100")}
+                            className={cn("flex shrink-0 items-center rounded-[5px] px-1.5", !isManual && "bg-ink", isManual && "cursor-pointer opacity-60 hover:opacity-100")}
                         >
                             {formulaMargin !== null ? <MarginTag percent={formulaMargin} /> : <span className={cn("px-1", !isManual && "text-white")}>–</span>}
                         </button>
-                        <div className={cn("flex items-center gap-2 rounded py-0.5 pr-0.5 pl-2.5", isManual ? "bg-ink text-white" : "text-muted-foreground")}>
+                        <div className={cn("flex min-w-0 flex-1 items-center gap-1 rounded-[5px] py-0.5 pr-0.5 pl-1.5", isManual ? "bg-ink text-white" : "text-muted-foreground")}>
                             <span>{t("offer.positions.manual")}</span>
                             <MarginField
                                 percent={isManual ? manualMargin : null}
@@ -134,21 +152,22 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                                 }}
                                 placeholder={cost !== null ? "" : "–"}
                                 isDisabled={cost === null || shown.isDemo}
-                                className="w-[5.5rem]"
-                                inputClassName="py-0.5"
+                                className="h-full flex-1"
+                                boxClassName="h-full min-h-0 rounded-[4px] border-transparent"
+                                inputClassName="pl-0.5"
                             />
                         </div>
                     </div>
                 </div>
-                <div className="ml-auto flex flex-col items-end gap-0.5">
-                    <span className="text-xs text-muted-foreground">
+                <div className="flex min-w-0 flex-col items-end gap-1.5 text-right">
+                    <FieldLabel>
                         {t("offer.positions.total")}
                         {earnings !== null && ` · ${t("offer.positions.earnings", { amount: formatChf(earnings) })}`}
-                    </span>
-                    <span className="text-2xl font-bold tabular-nums">{formatChf(position.total)}</span>
+                    </FieldLabel>
+                    <span className="text-2xl leading-9 font-bold tabular-nums">{formatChf(position.total)}</span>
                 </div>
                 {otherColours.length > 0 && (
-                    <label className="flex w-full cursor-pointer items-center gap-2 text-xs" title={t("offer.positions.coloursTogetherHint")}>
+                    <label className="col-span-full flex cursor-pointer items-center gap-2 text-xs leading-4" title={t("offer.positions.coloursTogetherHint")}>
                         <input
                             type="checkbox"
                             checked={position.colours_together === true}
@@ -160,12 +179,12 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                     </label>
                 )}
                 {(hasNoPrice || (difference !== null && difference !== 0)) && (
-                    <p className="flex w-full items-center gap-1.5 text-xs">
+                    <p className="col-span-full flex items-center gap-2 text-xs leading-4">
                         {hasNoPrice ? (
                             <span className="font-medium text-bb-rot">{t("offer.positions.noPrice")}</span>
                         ) : (
                             <>
-                                <span className={cn("size-2 rounded-full", difference! < 0 ? "bg-bb-rot" : "bg-bb-gruen")} />
+                                <span className={cn("size-2 shrink-0 rounded-full", difference! < 0 ? "bg-bb-rot" : "bg-bb-gruen")} />
                                 {t(`offer.positions.${difference! < 0 ? "below" : "above"}${position.source === PositionSources.SHOP ? "Shop" : "Formula"}`, {
                                     amount: formatChf(Math.abs(difference!)),
                                 })}
@@ -174,26 +193,19 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                     </p>
                 )}
             </div>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-3 px-5 pt-3 pb-4">
+            <div className={cn(QUOTE_GRID_CLASS_NAME, "px-5 py-4")}>
                 {calculation?.has_data === true ? (
-                    <>
+                    // The parts of the price as a list: label on the left edge, amount on the right one (Tim, 28.12.2026).
+                    <dl className="flex flex-col text-sm leading-5 sm:col-span-2 xl:col-span-3">
                         {calculation.components.slice(0, MAX_COMPONENTS_SHOWN).map((component) => (
-                            <div key={`${component.position}-${component.reference}`} className="max-w-[14rem]">
-                                <div className="text-[0.65rem] leading-tight tracking-[0.06em] text-muted-foreground uppercase">{component.label}</div>
-                                <div className="text-sm font-semibold tabular-nums">{formatChf(component.sales_price_per_unit)}</div>
-                            </div>
+                            <PriceRow key={`${component.position}-${component.reference}`} label={component.label} amount={component.sales_price_per_unit} />
                         ))}
-                        {cost !== null && (
-                            <div className="border-l-2 border-ink pl-3">
-                                <div className="text-[0.65rem] tracking-[0.06em] text-muted-foreground uppercase">{t("offer.positions.costPrice")}</div>
-                                <div className="text-sm font-semibold tabular-nums">{formatChf(cost)}</div>
-                            </div>
-                        )}
-                    </>
+                        {cost !== null && <PriceRow label={t("offer.positions.costPrice")} amount={cost} isStrong />}
+                    </dl>
                 ) : (
-                    <span className="text-xs text-muted-foreground">{t("offer.positions.noCalculation")}</span>
+                    <span className="text-xs leading-4 text-muted-foreground sm:col-span-2 xl:col-span-3">{t("offer.positions.noCalculation")}</span>
                 )}
-                <div className="ml-auto flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap gap-2 *:flex-1 sm:col-span-2 xl:col-span-1 xl:flex-col xl:*:flex-none">
                     <ActionButton onClick={() => setIsConfiguring(true)} title={t("offer.positions.configuratorHint")}>
                         <SlidersHorizontal />
                         {t("offer.positions.configurator")}
@@ -202,30 +214,45 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
                 </div>
             </div>
 
-            <div className="flex flex-col gap-3 rounded-b-lg border-t border-border px-5 py-4">
-                <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
+            <div className="flex flex-col gap-3 border-t border-border px-5 pt-4 pb-5">
+                <div className={QUOTE_GRID_CLASS_NAME}>
                     {colourOptions.length > 0 ? (
                         <SelectField
                             label={t("offer.positions.colour")}
                             value={position.color}
                             options={[{ value: "", label: t("offer.positions.colourStandard") }, ...colourOptions.map((colour) => ({ value: colour, label: colour }))]}
                             onChange={(color) => void update({ color })}
+                            className="sm:col-span-2 xl:col-span-1"
                         />
                     ) : (
-                        <TextField label={t("offer.positions.colour")} value={position.color} onCommit={(color) => void update({ color })} />
+                        <TextField
+                            label={t("offer.positions.colour")}
+                            value={position.color}
+                            onCommit={(color) => void update({ color })}
+                            className="sm:col-span-2 xl:col-span-1"
+                        />
                     )}
                     {/* One more finishing dropdown per further finishing position (Tim, 01.12.2026), under the first one. */}
-                    <FinishingFields codes={finishingCodes} options={options} onChange={(codes) => void saveFinishings(codes)} extraClassName="sm:col-start-2" />
+                    <FinishingFields
+                        codes={finishingCodes}
+                        options={options}
+                        onChange={(codes) => void saveFinishings(codes)}
+                        className="sm:col-span-2"
+                        buttonClassName="sm:col-span-2 xl:col-span-1"
+                        extraClassName="sm:col-span-2 xl:col-start-2"
+                    />
                 </div>
                 {(sizeOptions.length > 0 || position.size !== "") && (
-                    <div className="flex flex-col gap-1">
+                    <div className="flex flex-col gap-1.5">
                         <TextField
                             label={t("offer.positions.size")}
                             value={position.size}
                             placeholder={t("offer.positions.sizePlaceholder")}
                             onCommit={(size) => void update({ size })}
                         />
-                        {sizeOptions.length > 0 && <span className="text-xs text-muted-foreground">{t("offer.positions.sizesAvailable", { sizes: sizeOptions.join(", ") })}</span>}
+                        {sizeOptions.length > 0 && (
+                            <span className="text-xs leading-4 text-muted-foreground">{t("offer.positions.sizesAvailable", { sizes: sizeOptions.join(", ") })}</span>
+                        )}
                     </div>
                 )}
             </div>
@@ -255,9 +282,16 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
     );
 };
 
+const PriceRow: FunctionComponent<{ label: string; amount: number; isStrong?: boolean }> = ({ label, amount, isStrong = false }) => (
+    <div className={cn("flex items-end justify-between gap-6 py-1.5 not-first:border-t first:pt-0 last:pb-0", isStrong ? "border-ink font-semibold" : "border-black/10")}>
+        <dt className={cn("min-w-0", !isStrong && "text-muted-foreground")}>{label}</dt>
+        <dd className="font-semibold tabular-nums">{formatChf(amount)}</dd>
+    </div>
+);
+
 const MarginTag: FunctionComponent<{ percent: number | null }> = ({ percent }) =>
     percent === null ? null : (
-        <span className={cn("rounded px-1 text-xs font-semibold whitespace-nowrap text-ink tabular-nums", marginClassName(percent))}>{percent.toFixed(1)} %</span>
+        <span className={cn("rounded px-1 text-xs leading-5 font-semibold whitespace-nowrap text-ink tabular-nums", marginClassName(percent))}>{percent.toFixed(1)} %</span>
     );
 
 const IconButton: FunctionComponent<{ title: string; disabled?: boolean; onClick: () => void; children: ReactNode }> = ({ title, disabled, onClick, children }) => (

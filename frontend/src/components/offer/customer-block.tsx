@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { FunctionComponent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { ComboField, PanelLabel, TextField } from "@/components/offer/fields";
+import { ComboField, PANEL_CLASS_NAME, PanelHeader, QUOTE_GRID_CLASS_NAME, TextField } from "@/components/offer/fields";
 import { customersService } from "@/services/customers";
 import type { Customer } from "@/services/customers";
 import { QuoteLanguages } from "@/services/extraction";
@@ -22,16 +22,17 @@ const SEARCHED: (keyof DraftCustomer)[] = ["number", "company", "email", "phone"
 const MIN_SEARCH_LENGTH = 2;
 const SEARCH_DELAY_MS = 250;
 
-// Ordered so that the long fields (company, salutation, street) get two of the four columns.
-const FIELDS: { key: keyof DraftCustomer; wide?: boolean }[] = [
-    { key: "company", wide: true },
-    { key: "company_2", wide: true },
+// Ordered so that every row fills the four columns (Tim, 28.12.2026: fields flush); the long ones (company, salutation, e-mail) get two.
+// «span»: two of the four columns; the mail address also has a row of its own in two columns, so no gap is left there.
+const FIELDS: { key: keyof DraftCustomer; span?: string }[] = [
+    { key: "company", span: "xl:col-span-2" },
+    { key: "company_2" },
     { key: "contact" },
-    { key: "salutation", wide: true },
-    { key: "email" },
+    { key: "salutation", span: "xl:col-span-2" },
     { key: "phone" },
-    { key: "street", wide: true },
-    { key: "postal_city", wide: true },
+    { key: "email", span: "sm:col-span-2" },
+    { key: "street" },
+    { key: "postal_city" },
 ];
 
 // The header fields of the enventa offer and the list each is picked from (Tim, 01.12.2026; bb's Anleitung Angebote, Kopfdaten).
@@ -49,10 +50,10 @@ const HEADER_FIELDS: {
 }[] = [
     { key: "delivery_text_1", options: (options) => options.delivery_texts_1, wide: true },
     { key: "delivery_text_2", options: (options) => options.delivery_texts_2, wide: true },
-    { key: "payment_terms", options: (options) => options.payment_terms, wide: true },
+    { key: "payment_terms", options: (options) => options.payment_terms },
+    { key: "delivery_terms", options: (options) => options.delivery_terms, fixed: true },
     { key: "sales_rep", options: (options) => options.sales_reps, staff: true },
     { key: "handler", options: (options) => options.handlers, staff: true },
-    { key: "delivery_terms", options: (options) => options.delivery_terms, fixed: true },
 ];
 
 const NO_OPTIONS: ErpHeaderOptions = {
@@ -184,7 +185,7 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                                 type="button"
                                 onMouseDown={(event) => event.preventDefault()}
                                 onClick={() => void fill(found)}
-                                className="flex w-full cursor-pointer flex-col px-2.5 py-1.5 text-left hover:bg-surface"
+                                className="flex w-full cursor-pointer flex-col px-3 py-1.5 text-left hover:bg-surface"
                             >
                                 <span className="font-semibold">
                                     {found.number} · {found.company}
@@ -201,12 +202,11 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
     );
 
     return (
-        <section className="rounded-xl border border-border bg-white shadow-panel">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-2.5">
-                <PanelLabel>{t("offer.customer.label")}</PanelLabel>
+        <section className={PANEL_CLASS_NAME}>
+            <PanelHeader title={t("offer.customer.label")}>
                 {customer.number.trim() === "" && <span className="rounded bg-bb-gelb-50 px-2 py-0.5 text-xs">{t("offer.customer.numberMissing")}</span>}
-            </div>
-            <div className="grid gap-x-4 gap-y-3 px-5 py-4 sm:grid-cols-2 lg:grid-cols-4">
+            </PanelHeader>
+            <div className={cn(QUOTE_GRID_CLASS_NAME, "px-5 pt-4 pb-5")}>
                 {withSuggestions(
                     "number",
                     <TextField
@@ -227,24 +227,23 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                             value={customer[field.key]}
                             onCommit={save(field.key)}
                             onTextChange={isSearched ? suggest(field.key) : undefined}
-                            className={field.wide === true && !isSearched ? "sm:col-span-2" : undefined}
+                            className={isSearched ? undefined : field.span}
                             inputClassName={field.key === "company" ? "font-semibold" : undefined}
                         />
                     );
-                    return isSearched ? withSuggestions(field.key, textField, field.wide === true ? "sm:col-span-2" : undefined) : textField;
+                    return isSearched ? withSuggestions(field.key, textField, field.span) : textField;
                 })}
             </div>
-            <div className="border-t border-border px-5 pt-3 pb-4">
-                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <PanelLabel>{t("offer.customer.header")}</PanelLabel>
+            <div className="border-t border-border">
+                <PanelHeader title={t("offer.customer.header")}>
                     {isSalesRepMissing && <span className="rounded bg-bb-gelb-50 px-2 py-0.5 text-xs">{t("offer.customer.salesRepMissing")}</span>}
-                </div>
-                <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+                </PanelHeader>
+                <div className={cn(QUOTE_GRID_CLASS_NAME, "px-5 pt-4 pb-5")}>
                     <TextField
                         label={t("offer.customer.headerFields.title")}
                         value={draft.title}
                         onCommit={(title) => void workspace.updateDraft({ title })}
-                        className="sm:col-span-2 lg:col-span-4"
+                        className="sm:col-span-2 xl:col-span-4"
                         inputClassName="font-semibold"
                     />
                     {HEADER_FIELDS.map((field) => {
@@ -258,28 +257,23 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                                 chooseLabel={t("offer.customer.chooseOption")}
                                 aliases={field.staff === true ? staffAliases : undefined}
                                 onlyOptions={field.staff === true || field.fixed === true}
-                                className={field.wide === true ? "sm:col-span-2" : undefined}
+                                className={field.wide === true ? "xl:col-span-2" : undefined}
                                 inputClassName={field.key === "sales_rep" && isSalesRepMissing ? "border-bb-gelb bg-bb-gelb-25" : undefined}
                             />
                         );
-                        // Liefertext 1 with the reason of the tool's pick (Tim, 14.12.2026: the salesperson only confirms it).
-                        if (field.key !== "delivery_text_1" || draft.header.delivery_text_note === "") {
+                        // The reason of the tool's pick for Liefertext 1 (Tim, 14.12.2026: the salesperson only confirms it) stands below both texts,
+                        // over the whole width, so the two fields stay next to each other.
+                        if (field.key !== "delivery_text_2" || draft.header.delivery_text_note === "") {
                             return combo;
                         }
                         return (
-                            <div key={field.key} className="flex flex-col gap-1 sm:col-span-2">
-                                <ComboField
-                                    label={t(`offer.customer.headerFields.${field.key}`)}
-                                    value={draft.header.delivery_text_1}
-                                    options={field.options(headerOptions)}
-                                    onCommit={saveHeader(field.key)}
-                                    chooseLabel={t("offer.customer.chooseOption")}
-                                />
-                                <p className="text-xs text-muted-foreground">
+                            <Fragment key={field.key}>
+                                {combo}
+                                <p className="-mt-1 mb-1 text-xs leading-4 text-muted-foreground sm:col-span-2 xl:col-span-4">
                                     {draft.header.delivery_text_auto ? t("offer.customer.deliveryPicked") : ""}
                                     {draft.header.delivery_text_note}
                                 </p>
-                            </div>
+                            </Fragment>
                         );
                     })}
                 </div>

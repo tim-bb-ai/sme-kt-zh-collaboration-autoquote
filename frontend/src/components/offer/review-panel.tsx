@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, RotateCcw } from "lucide-react";
+import { Check, Plus, RotateCcw } from "lucide-react";
 import { cn } from "cn";
-import { PanelLabel, formatChf, formatQuantity } from "@/components/offer/fields";
+import { PANEL_CLASS_NAME, PanelHeader, formatChf, formatQuantity } from "@/components/offer/fields";
 import { PositionSources, ReviewKinds } from "@/services/quote-draft";
 import type { DraftPosition, PositionSource, QuoteDraft, ReviewItem } from "@/services/quote-draft";
 import type { QuoteCalculation } from "@/services/extraction";
@@ -145,7 +145,8 @@ export const ReviewPanel: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ 
     const openCount = open.length + withoutPrice.length + marginOpen.length + missingLines.length + hintsOpen.length;
     const doneCount = done.length + marginDone.length + priceDone.length + textDone.length + hintsDone.length;
     const doneButton = (onClick: () => void) => (
-        <button type="button" disabled={isSaving} onClick={onClick} className="cursor-pointer self-start text-xs underline underline-offset-2 hover:text-ink disabled:cursor-wait">
+        <button type="button" disabled={isSaving} onClick={onClick} className={DONE_BUTTON_CLASS_NAME}>
+            <Check aria-hidden="true" />
             {t("offer.review.markDone")}
         </button>
     );
@@ -163,124 +164,136 @@ export const ReviewPanel: FunctionComponent<{ workspace: QuoteWorkspace }> = ({ 
     }
 
     return (
-        <section className={cn("flex flex-col gap-3 rounded-lg p-4", openCount > 0 ? "bg-bb-lachs-25" : "bg-bb-gruen-25")}>
-            <PanelLabel className="text-ink">{t("offer.review.label")}</PanelLabel>
-            {openCount === 0 && <p className="text-sm">{t("offer.review.allDone")}</p>}
-            {withoutPrice.map((position) => (
-                <div key={position.id} className="flex flex-col gap-1.5 text-sm">
-                    <p>
-                        <strong>{t("offer.review.withoutPriceTitle")}</strong> {t("offer.review.withoutPrice", { description: position.description || position.product_reference })}
-                    </p>
-                    {doneButton(() => void workspace.updatePosition(position.id, { price_checked: true }))}
-                </div>
-            ))}
-            {marginOpen.map(({ position, number }) => (
-                <div key={position.id} className="flex flex-col gap-1.5 text-sm">
-                    <p>
-                        <strong className="text-bb-rot">{t("offer.review.marginTitle")}</strong> {t("offer.review.margin", { number, title: titleOf(position) })}
-                    </p>
-                    <button
-                        type="button"
-                        disabled={isSaving}
-                        onClick={() => void workspace.updatePosition(position.id, { margin_confirmed: true })}
-                        className="cursor-pointer self-start text-xs underline underline-offset-2 hover:text-ink disabled:cursor-wait"
-                    >
-                        {t("offer.review.marginOk")}
-                    </button>
-                </div>
-            ))}
-            {missingLines.map(({ position, number, missing }) => (
-                <div key={position.id} className="flex flex-col gap-1 text-sm">
-                    <p>
-                        <strong>{t("offer.review.missingLinesTitle")}</strong>{" "}
-                        {t("offer.review.missingLines", { number, title: titleOf(position), lines: missing.map((label) => `«${label}:»`).join(", "), count: missing.length })}
-                    </p>
-                    <ul className="list-disc pl-5 text-xs text-muted-foreground">
-                        {missing.map((label) => (
-                            <li key={label}>
-                                {label}: {t(`offer.review.missingHint.${label}`)}
-                            </li>
-                        ))}
-                    </ul>
-                    {doneButton(() => void workspace.updatePosition(position.id, { text_checked: true }))}
-                </div>
-            ))}
-            {hintsOpen.map(({ position, number, hint }) => (
-                <div key={`${position.id}-${hint}`} className="flex flex-col gap-1.5 text-sm">
-                    <p>
-                        <strong>{t("offer.review.hintTitle", { number, title: titleOf(position) })}</strong> {hint}
-                    </p>
-                    {doneButton(() => setHintDone(position, hint, true))}
-                </div>
-            ))}
-            {open.map((item) => (
-                <ReviewEntry key={item.id} item={item} workspace={workspace} disabled={isSaving} />
-            ))}
-            {doneCount > 0 && (
-                <div className="flex flex-col gap-1.5 border-t border-black/10 pt-2">
-                    <button type="button" onClick={() => setShowDone(!showDone)} className="cursor-pointer self-start text-xs text-muted-foreground hover:text-ink">
-                        {showDone ? t("offer.review.hideDone") : t("offer.review.showDone", { count: doneCount })}
-                    </button>
-                    {showDone &&
-                        textDone.map(({ position, number, missing }) =>
-                            doneEntry(
-                                `text-${position.id}`,
-                                t("offer.review.missingLinesDone", { number, title: titleOf(position), lines: missing.map((label) => `«${label}:»`).join(", ") }),
-                                () => void workspace.updatePosition(position.id, { text_checked: false }),
-                            ),
-                        )}
-                    {showDone &&
-                        hintsDone.map(({ position, number, hint }) =>
-                            doneEntry(`hint-${position.id}-${hint}`, `${t("offer.review.hintTitle", { number, title: titleOf(position) })} ${hint}`, () =>
-                                setHintDone(position, hint, false),
-                            ),
-                        )}
-                    {showDone &&
-                        priceDone.map((position) =>
-                            doneEntry(
-                                `price-${position.id}`,
-                                t("offer.review.withoutPriceDone", { description: titleOf(position) || position.product_reference }),
-                                () => void workspace.updatePosition(position.id, { price_checked: false }),
-                            ),
-                        )}
-                    {showDone &&
-                        marginDone.map(({ position, number }) => (
-                            <div key={position.id} className="flex items-start justify-between gap-2 text-xs text-muted-foreground">
-                                <span className="line-through">{t("offer.review.marginConfirmed", { number, title: titleOf(position) })}</span>
-                                <button
-                                    type="button"
-                                    title={t("offer.review.reopen")}
-                                    onClick={() => void workspace.updatePosition(position.id, { margin_confirmed: false })}
-                                    className="cursor-pointer hover:text-ink"
-                                >
-                                    <RotateCcw className="size-3.5" />
-                                </button>
-                            </div>
-                        ))}
-                    {showDone &&
-                        done.map((item) => (
-                            <div key={item.id} className="flex items-start justify-between gap-2 text-xs text-muted-foreground">
-                                <span className="line-through">{item.text}</span>
-                                <button
-                                    type="button"
-                                    title={t("offer.review.reopen")}
-                                    onClick={() => void workspace.setReviewItemResolved(item.id, false)}
-                                    className="cursor-pointer hover:text-ink"
-                                >
-                                    <RotateCcw className="size-3.5" />
-                                </button>
-                            </div>
-                        ))}
-                </div>
-            )}
+        <section className={cn(PANEL_CLASS_NAME, openCount > 0 ? "bg-bb-lachs-25" : "bg-bb-gruen-25")}>
+            <PanelHeader title={t("offer.review.label")} className="border-black/10">
+                {openCount > 0 && (
+                    <span className="grid h-5 min-w-5 place-items-center rounded-full bg-bb-lachs px-1.5 text-[0.7rem] leading-none font-bold tabular-nums">{openCount}</span>
+                )}
+            </PanelHeader>
+            {/* One point after the other, each set off by a line. */}
+            <div className="flex flex-col gap-3 px-5 py-4 *:not-first:border-t *:not-first:border-black/10 *:not-first:pt-3">
+                {openCount === 0 && <p className="text-sm leading-5">{t("offer.review.allDone")}</p>}
+                {withoutPrice.map((position) => (
+                    <div key={position.id} className="flex flex-col gap-1.5 text-sm leading-5">
+                        <p>
+                            <strong>{t("offer.review.withoutPriceTitle")}</strong>{" "}
+                            {t("offer.review.withoutPrice", { description: position.description || position.product_reference })}
+                        </p>
+                        {doneButton(() => void workspace.updatePosition(position.id, { price_checked: true }))}
+                    </div>
+                ))}
+                {marginOpen.map(({ position, number }) => (
+                    <div key={position.id} className="flex flex-col gap-1.5 text-sm leading-5">
+                        <p>
+                            <strong className="text-bb-rot">{t("offer.review.marginTitle")}</strong> {t("offer.review.margin", { number, title: titleOf(position) })}
+                        </p>
+                        <button
+                            type="button"
+                            disabled={isSaving}
+                            onClick={() => void workspace.updatePosition(position.id, { margin_confirmed: true })}
+                            className={DONE_BUTTON_CLASS_NAME}
+                        >
+                            <Check aria-hidden="true" />
+                            {t("offer.review.marginOk")}
+                        </button>
+                    </div>
+                ))}
+                {missingLines.map(({ position, number, missing }) => (
+                    <div key={position.id} className="flex flex-col gap-1.5 text-sm leading-5">
+                        <p>
+                            <strong>{t("offer.review.missingLinesTitle")}</strong>{" "}
+                            {t("offer.review.missingLines", { number, title: titleOf(position), lines: missing.map((label) => `«${label}:»`).join(", "), count: missing.length })}
+                        </p>
+                        <ul className="list-disc pl-5 text-xs text-muted-foreground">
+                            {missing.map((label) => (
+                                <li key={label}>
+                                    {label}: {t(`offer.review.missingHint.${label}`)}
+                                </li>
+                            ))}
+                        </ul>
+                        {doneButton(() => void workspace.updatePosition(position.id, { text_checked: true }))}
+                    </div>
+                ))}
+                {hintsOpen.map(({ position, number, hint }) => (
+                    <div key={`${position.id}-${hint}`} className="flex flex-col gap-1.5 text-sm leading-5">
+                        <p>
+                            <strong>{t("offer.review.hintTitle", { number, title: titleOf(position) })}</strong> {hint}
+                        </p>
+                        {doneButton(() => setHintDone(position, hint, true))}
+                    </div>
+                ))}
+                {open.map((item) => (
+                    <ReviewEntry key={item.id} item={item} workspace={workspace} disabled={isSaving} />
+                ))}
+                {doneCount > 0 && (
+                    <div className="flex flex-col gap-1.5">
+                        <button type="button" onClick={() => setShowDone(!showDone)} className="cursor-pointer self-start text-xs text-muted-foreground hover:text-ink">
+                            {showDone ? t("offer.review.hideDone") : t("offer.review.showDone", { count: doneCount })}
+                        </button>
+                        {showDone &&
+                            textDone.map(({ position, number, missing }) =>
+                                doneEntry(
+                                    `text-${position.id}`,
+                                    t("offer.review.missingLinesDone", { number, title: titleOf(position), lines: missing.map((label) => `«${label}:»`).join(", ") }),
+                                    () => void workspace.updatePosition(position.id, { text_checked: false }),
+                                ),
+                            )}
+                        {showDone &&
+                            hintsDone.map(({ position, number, hint }) =>
+                                doneEntry(`hint-${position.id}-${hint}`, `${t("offer.review.hintTitle", { number, title: titleOf(position) })} ${hint}`, () =>
+                                    setHintDone(position, hint, false),
+                                ),
+                            )}
+                        {showDone &&
+                            priceDone.map((position) =>
+                                doneEntry(
+                                    `price-${position.id}`,
+                                    t("offer.review.withoutPriceDone", { description: titleOf(position) || position.product_reference }),
+                                    () => void workspace.updatePosition(position.id, { price_checked: false }),
+                                ),
+                            )}
+                        {showDone &&
+                            marginDone.map(({ position, number }) => (
+                                <div key={position.id} className="flex items-start justify-between gap-2 text-xs text-muted-foreground">
+                                    <span className="line-through">{t("offer.review.marginConfirmed", { number, title: titleOf(position) })}</span>
+                                    <button
+                                        type="button"
+                                        title={t("offer.review.reopen")}
+                                        onClick={() => void workspace.updatePosition(position.id, { margin_confirmed: false })}
+                                        className="cursor-pointer hover:text-ink"
+                                    >
+                                        <RotateCcw className="size-3.5" />
+                                    </button>
+                                </div>
+                            ))}
+                        {showDone &&
+                            done.map((item) => (
+                                <div key={item.id} className="flex items-start justify-between gap-2 text-xs text-muted-foreground">
+                                    <span className="line-through">{item.text}</span>
+                                    <button
+                                        type="button"
+                                        title={t("offer.review.reopen")}
+                                        onClick={() => void workspace.setReviewItemResolved(item.id, false)}
+                                        className="cursor-pointer hover:text-ink"
+                                    >
+                                        <RotateCcw className="size-3.5" />
+                                    </button>
+                                </div>
+                            ))}
+                    </div>
+                )}
+            </div>
         </section>
     );
 };
 
+const DONE_BUTTON_CLASS_NAME =
+    "inline-flex cursor-pointer items-center gap-1 self-start text-xs leading-4 font-medium text-bb-grau-dunkel underline-offset-2 hover:text-ink hover:underline disabled:cursor-wait [&_svg]:size-3.5";
+
 const ReviewEntry: FunctionComponent<{ item: ReviewItem; workspace: QuoteWorkspace; disabled: boolean }> = ({ item, workspace, disabled }) => {
     const { t } = useTranslation();
     return (
-        <div className="flex flex-col gap-1.5 text-sm">
+        <div className="flex flex-col gap-1.5 text-sm leading-5">
             <p>
                 {item.kind === ReviewKinds.MISSING_PRODUCT ? (
                     <strong>{item.text}</strong>
@@ -308,7 +321,7 @@ const ReviewEntry: FunctionComponent<{ item: ReviewItem; workspace: QuoteWorkspa
                                     review_item_id: item.id,
                                 })
                             }
-                            className="group flex cursor-pointer items-start gap-2 rounded-md bg-white px-2 py-1.5 text-left hover:ring-1 hover:ring-ink disabled:cursor-wait"
+                            className="group flex cursor-pointer items-start gap-2 rounded-md bg-white px-2.5 py-2 text-left hover:ring-1 hover:ring-ink disabled:cursor-wait"
                         >
                             <Plus className="mt-0.5 size-3.5 shrink-0" />
                             <span className="min-w-0 flex-1">
@@ -323,12 +336,8 @@ const ReviewEntry: FunctionComponent<{ item: ReviewItem; workspace: QuoteWorkspa
                     ))}
                 </div>
             )}
-            <button
-                type="button"
-                disabled={disabled}
-                onClick={() => void workspace.setReviewItemResolved(item.id, true)}
-                className="cursor-pointer self-start text-xs underline underline-offset-2 hover:text-ink disabled:cursor-wait"
-            >
+            <button type="button" disabled={disabled} onClick={() => void workspace.setReviewItemResolved(item.id, true)} className={DONE_BUTTON_CLASS_NAME}>
+                <Check aria-hidden="true" />
                 {t("offer.review.markDone")}
             </button>
         </div>

@@ -47,13 +47,13 @@ export const UserPanel: FunctionComponent = () => {
     return (
         <section
             aria-label={t("admin.user.title")}
-            className={cn("flex flex-col gap-2 rounded-md border p-2.5", profile !== null && !isSet ? "border-bb-gelb bg-bb-gelb-50" : "border-border")}
+            className={cn("flex flex-col gap-2.5 rounded-md border p-2.5", profile !== null && !isSet ? "border-bb-gelb bg-bb-gelb-50" : "border-border")}
         >
             <span className="flex items-center gap-3">
                 <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-md bg-bb-blau text-ink">
                     <UserIcon className="size-[1.15rem]" />
                 </span>
-                <span className="text-sm font-semibold">{t("admin.user.title")}</span>
+                <span className="text-sm leading-5 font-semibold">{t("admin.user.title")}</span>
             </span>
             <ComboField
                 label={t("admin.user.name")}
@@ -65,15 +65,15 @@ export const UserPanel: FunctionComponent = () => {
                 chooseLabel={t("admin.user.choose")}
             />
             {isSet ? (
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs leading-4">
                     <dt className="text-muted-foreground">{t("admin.user.handler")}</dt>
                     <dd className="break-words">{profile.handler || t("admin.user.handlerMissing")}</dd>
                     <dt className="text-muted-foreground">{t("admin.user.designer")}</dt>
                     <dd className="break-words">{profile.designer || t("admin.user.designerMissing")}</dd>
                 </dl>
             ) : null}
-            <span className="text-xs break-words text-muted-foreground">{t("admin.user.hint")}</span>
-            <Button variant="outline" size="sm" className="h-auto min-h-9 self-start bg-white whitespace-normal" onClick={() => setIsAdding(true)}>
+            <span className="text-xs leading-4 break-words text-muted-foreground">{t("admin.user.hint")}</span>
+            <Button variant="outline" size="sm" className="h-auto min-h-9 w-full whitespace-normal" onClick={() => setIsAdding(true)}>
                 <UserPlusIcon />
                 {t("admin.user.add")}
             </Button>

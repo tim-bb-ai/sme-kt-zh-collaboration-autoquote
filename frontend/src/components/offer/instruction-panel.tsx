@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FunctionComponent, KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { LoaderCircle, Sparkles, X } from "lucide-react";
-import { ActionButton, AutoTextarea, PanelLabel } from "@/components/offer/fields";
+import { ActionButton, AutoTextarea, Panel } from "@/components/offer/fields";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 import type { InstructionResult } from "@/services/quote-draft";
 
@@ -41,8 +41,7 @@ export const InstructionPanel: FunctionComponent<{ workspace: QuoteWorkspace }> 
     };
 
     return (
-        <section className="flex flex-col gap-3 rounded-xl border border-border bg-bb-blau-50 p-4 shadow-panel">
-            <PanelLabel>{t("offer.instruction.label")}</PanelLabel>
+        <Panel title={t("offer.instruction.label")} className="bg-bb-blau-50 *:border-black/10">
             <AutoTextarea
                 value={text}
                 rows={2}
@@ -56,10 +55,10 @@ export const InstructionPanel: FunctionComponent<{ workspace: QuoteWorkspace }> 
                     {isRunning ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
                     {t("offer.instruction.send")}
                 </ActionButton>
-                <span className="text-xs text-muted-foreground">{isRunning ? t("offer.instruction.running") : t("offer.instruction.hint")}</span>
+                <span className="min-w-0 flex-1 text-xs leading-4 text-muted-foreground">{isRunning ? t("offer.instruction.running") : t("offer.instruction.hint")}</span>
             </div>
             {result !== null && (
-                <div className="flex items-start gap-3 rounded-md bg-white px-3 py-3 text-sm">
+                <div className="flex items-start gap-3 rounded-md bg-white px-3 py-3 text-sm leading-5">
                     <div className="flex flex-1 flex-col gap-3">
                         {result.changes.length > 0 ? <ResultList title={t("offer.instruction.changed")} items={result.changes} /> : <div>{t("offer.instruction.nothing")}</div>}
                         {result.rejected.length > 0 && <ResultList title={t("offer.instruction.rejected")} items={result.rejected} />}
@@ -70,7 +69,7 @@ export const InstructionPanel: FunctionComponent<{ workspace: QuoteWorkspace }> 
                     </button>
                 </div>
             )}
-        </section>
+        </Panel>
     );
 };
 

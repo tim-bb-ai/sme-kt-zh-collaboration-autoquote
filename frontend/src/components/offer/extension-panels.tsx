@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
-import { PanelsTopLeft } from "lucide-react";
+import { PanelsTopLeft, X } from "lucide-react";
 import { ActionButton } from "@/components/offer/fields";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { extensionsService } from "@/services/extensions";
 import type { ExtensionPanel } from "@/services/extensions";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
@@ -91,9 +91,16 @@ export const ExtensionPanels: FunctionComponent<Props> = ({ positionId, workspac
             {open !== null && (
                 <Dialog open onOpenChange={(isOpen) => !isOpen && close()}>
                     <DialogContent className="flex h-[calc(100vh-2rem)] max-h-none w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden bg-surface p-0 sm:max-w-none sm:p-0">
-                        <div className="border-b border-border px-5 py-3">
-                            <DialogTitle className="text-base font-semibold">{open.label}</DialogTitle>
-                            <DialogDescription className="text-xs text-muted-foreground">{t("offer.extensions.hint")}</DialogDescription>
+                        <div className="flex items-center justify-between gap-4 border-b border-border bg-white px-5 py-3">
+                            <div className="min-w-0">
+                                <DialogTitle className="text-base leading-6 font-bold">{open.label}</DialogTitle>
+                                <DialogDescription className="text-xs leading-4 text-muted-foreground">{t("offer.extensions.hint")}</DialogDescription>
+                            </div>
+                            <DialogClose asChild>
+                                <button type="button" aria-label={t("common.close")} className="cursor-pointer rounded-md p-2 hover:bg-surface">
+                                    <X className="size-4" />
+                                </button>
+                            </DialogClose>
                         </div>
                         <iframe title={open.label} src={extensionsService.panelUrl(open, extractionId, positionId)} className="min-h-0 w-full flex-1 border-0 bg-white" />
                     </DialogContent>

@@ -235,6 +235,14 @@ export const app: typeof englishApp = {
                 description: "Descrizione",
             },
         },
+        fieldTypes: {
+            text: "Testo",
+            integer: "Numero intero",
+            number: "Numero",
+            date: "Data",
+            enum: "Scelta",
+            boolean: "Sì / no",
+        },
         fieldDialog: {
             sectionLabel: "Modifica campo",
             newSectionLabel: "Nuovo campo",
@@ -376,8 +384,8 @@ export const app: typeof englishApp = {
                 },
                 marginSteps: {
                     label: "Margine massimo secondo il valore della posizione",
-                    upTo: "fino a CHF",
-                    limit: "massimo",
+                    upTo: "fino al valore CHF",
+                    limit: "Limite in %",
                     add: "Aggiungi scaglione",
                     remove: "Rimuovi scaglione",
                     save: "Salva scaglioni",

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
+import { AdminSection } from "@/components/admin/admin-section";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useFollowUpConfiguration } from "@/hooks/useFollowUpConfiguration";
@@ -46,14 +47,8 @@ export const FollowUpPromptSections: FunctionComponent<Props> = (props: Props) =
     };
 
     return (
-        <section aria-labelledby="prompt-sections-title" className="flex flex-col gap-4 rounded-lg border border-border bg-card p-6">
-            <div className="flex flex-wrap items-baseline gap-2.5">
-                <h2 id="prompt-sections-title" className="text-xl font-bold">
-                    {t("admin.followUp.sections.title")}
-                </h2>
-                <span className="text-sm text-muted-foreground">{t("admin.followUp.sections.hint")}</span>
-            </div>
-            <div className="flex flex-col gap-4.5">
+        <AdminSection id="prompt-sections-title" title={t("admin.followUp.sections.title")} text={t("admin.followUp.sections.hint")}>
+            <div className="flex flex-col gap-5">
                 {Object.values(PromptSections).map((section) => (
                     <div key={section} className="flex flex-col gap-2">
                         <Label htmlFor={`prompt-section-${section}`}>{t(`admin.followUp.sections.${PROMPT_SECTION_TRANSLATION_KEYS[section]}.label`)}</Label>
@@ -63,10 +58,10 @@ export const FollowUpPromptSections: FunctionComponent<Props> = (props: Props) =
                             onChange={(e) => updateSection(section, e.target.value)}
                             onBlur={() => handleSectionBlur(section)}
                         />
-                        <span className="text-[0.8rem] text-muted-foreground">{t(`admin.followUp.sections.${PROMPT_SECTION_TRANSLATION_KEYS[section]}.help`)}</span>
+                        <span className="text-xs leading-4 text-muted-foreground">{t(`admin.followUp.sections.${PROMPT_SECTION_TRANSLATION_KEYS[section]}.help`)}</span>
                     </div>
                 ))}
             </div>
-        </section>
+        </AdminSection>
     );
 };

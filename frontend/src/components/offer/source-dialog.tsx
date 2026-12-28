@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { FileText, ImagePlus, LoaderCircle, Search, X } from "lucide-react";
 import { cn } from "cn";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { ActionButton, formatChf, formatQuantity } from "@/components/offer/fields";
+import { ActionButton, FIELD_CLASS_NAME, FieldLabel, SEGMENTS_CLASS_NAME, formatChf, formatQuantity, segmentClassName } from "@/components/offer/fields";
 import { PositionSources, quoteDraftService } from "@/services/quote-draft";
 import type { ReceivedMail, ShopSearchResult, Supplier, SupplierArticleData, SupplierArticleReadResult } from "@/services/quote-draft";
 
@@ -81,8 +81,8 @@ export const SourceDialog: FunctionComponent<Props> = (props) => {
                 {tab === SourceTabKeys.NEW && (
                     <>
                         <div className="flex flex-col gap-1.5">
-                            <span className="text-xs text-muted-foreground">{t("offer.source.newHow")}</span>
-                            <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("offer.source.newHow")}>
+                            <FieldLabel>{t("offer.source.newHow")}</FieldLabel>
+                            <div className="grid gap-2 sm:auto-cols-fr sm:grid-flow-col" role="group" aria-label={t("offer.source.newHow")}>
                                 {newModes.map((mode) => (
                                     <button
                                         key={mode}
@@ -90,8 +90,10 @@ export const SourceDialog: FunctionComponent<Props> = (props) => {
                                         aria-pressed={mode === newMode}
                                         onClick={() => setNewMode(mode)}
                                         className={cn(
-                                            "cursor-pointer rounded-md border px-3 py-1 text-sm",
-                                            mode === newMode ? "border-ink font-semibold text-ink" : "border-border text-muted-foreground hover:border-ink hover:text-ink",
+                                            "min-h-9 cursor-pointer rounded-md border px-3 py-1.5 text-sm leading-5 transition-colors",
+                                            mode === newMode
+                                                ? "border-ink bg-surface font-semibold text-ink"
+                                                : "border-input text-muted-foreground hover:border-ink hover:text-ink",
                                         )}
                                     >
                                         {t(`offer.source.newModes.${mode}`)}
@@ -135,11 +137,7 @@ export const SourceDialog: FunctionComponent<Props> = (props) => {
 export const SourceTabs: FunctionComponent<{ active: SourceTab | null; onSelect: (tab: SourceTab) => void; compact?: boolean }> = ({ active, onSelect, compact }) => {
     const { t } = useTranslation();
     return (
-        <div
-            role="group"
-            aria-label={t("offer.positions.sourceLabel")}
-            className={cn("flex flex-wrap rounded-md border border-input bg-white p-0.5", compact ? "text-xs" : "text-sm")}
-        >
+        <div role="group" aria-label={t("offer.positions.sourceLabel")} className={cn(SEGMENTS_CLASS_NAME, compact ? "h-8 text-xs" : "flex w-full *:flex-1")}>
             {SOURCE_TABS.map((tab) => {
                 const isActive = tab === active;
                 return (
@@ -149,11 +147,7 @@ export const SourceTabs: FunctionComponent<{ active: SourceTab | null; onSelect:
                         aria-pressed={isActive}
                         title={t("offer.positions.sourceSwitch", { source: t(`offer.source.tabs.${tab}`) })}
                         onClick={() => onSelect(tab)}
-                        className={cn(
-                            "cursor-pointer rounded whitespace-nowrap",
-                            compact ? "px-2 py-0.5" : "px-3 py-1",
-                            isActive ? "bg-ink font-semibold text-white" : "text-muted-foreground hover:bg-surface hover:text-ink",
-                        )}
+                        className={cn(segmentClassName(isActive), compact && "px-2")}
                     >
                         {t(`offer.source.tabs.${tab}`)}
                     </button>
@@ -214,24 +208,24 @@ const SearchPane: FunctionComponent<SearchPaneProps> = ({ source, query, onQuery
     return (
         <>
             <DialogDescription>{isShop ? t("offer.search.description") : t("offer.source.catalogueDescription")}</DialogDescription>
-            <form onSubmit={onSubmit} className="flex flex-wrap items-end gap-2">
-                <label className="flex min-w-[14rem] flex-1 flex-col gap-1">
-                    <span className="text-xs text-muted-foreground">{t("offer.search.query")}</span>
+            <form onSubmit={onSubmit} className="flex flex-wrap items-end gap-3">
+                <label className="flex min-w-[14rem] flex-1 flex-col gap-1.5">
+                    <FieldLabel>{t("offer.search.query")}</FieldLabel>
                     <input
                         autoFocus
                         value={query}
                         onChange={(event) => onQueryChange(event.target.value)}
                         placeholder={isShop ? t("offer.search.queryPlaceholder") : t("offer.source.catalogueQueryPlaceholder")}
-                        className="rounded-md border border-input px-2.5 py-1.5 text-sm outline-none focus:border-ink"
+                        className={FIELD_CLASS_NAME}
                     />
                 </label>
-                <label className="flex w-24 flex-col gap-1">
-                    <span className="text-xs text-muted-foreground">{t("offer.search.quantity")}</span>
+                <label className="flex w-24 flex-col gap-1.5">
+                    <FieldLabel>{t("offer.search.quantity")}</FieldLabel>
                     <input
                         inputMode="decimal"
                         value={quantity}
                         onChange={(event) => onQuantityChange(event.target.value)}
-                        className="rounded-md border border-input px-2.5 py-1.5 text-right text-sm outline-none focus:border-ink"
+                        className={cn(FIELD_CLASS_NAME, "text-right tabular-nums")}
                     />
                 </label>
                 <ActionButton type="submit" variant="primary" disabled={isSearching || query.trim() === ""}>
@@ -251,7 +245,7 @@ const SearchPane: FunctionComponent<SearchPaneProps> = ({ source, query, onQuery
                             key={result.product_reference}
                             type="button"
                             onClick={() => onPick(result, quantityNumber > 0 ? quantityNumber : (result.min_quantity ?? 1))}
-                            className="flex cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2 text-left hover:border-ink"
+                            className="flex cursor-pointer items-start gap-3 rounded-md border border-border px-3 py-2.5 text-left transition-colors hover:border-ink"
                         >
                             <span className="min-w-0 flex-1">
                                 <span className="block text-sm font-medium">{result.name}</span>
@@ -314,18 +308,16 @@ const SupplierNumberField: FunctionComponent<{ value: string; onChange: (value: 
 
     const shown = found !== null && found.number === number ? found.supplier : undefined;
     return (
-        <div className="flex flex-col gap-1">
-            <label className="flex w-48 flex-col gap-1">
-                <span className="text-xs text-muted-foreground">{t("offer.source.supplierNumber")}</span>
-                <input
-                    value={value}
-                    onChange={(event) => onChange(event.target.value)}
-                    placeholder={t("offer.source.supplierNumberPlaceholder")}
-                    className="rounded-md border border-input px-2.5 py-1.5 text-sm outline-none focus:border-ink"
-                />
+        <div className="flex min-w-48 flex-1 flex-col gap-1.5">
+            <label className="flex flex-col gap-1.5">
+                <FieldLabel>{t("offer.source.supplierNumber")}</FieldLabel>
+                <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={t("offer.source.supplierNumberPlaceholder")} className={FIELD_CLASS_NAME} />
             </label>
             {number !== "" && shown !== undefined && (
-                <span role="status" className={shown === null || shown.currency === null ? "w-fit rounded bg-bb-rot-25 px-1.5 text-xs" : "text-xs text-muted-foreground"}>
+                <span
+                    role="status"
+                    className={shown === null || shown.currency === null ? "w-fit rounded bg-bb-rot-25 px-2 py-0.5 text-xs leading-4" : "text-xs leading-4 text-muted-foreground"}
+                >
                     {shown === null
                         ? t("offer.source.supplierUnknown")
                         : shown.currency !== null
@@ -374,16 +366,17 @@ const UrlPane: FunctionComponent<SupplierPaneProps> = ({ extractionId, supplierN
     return (
         <div className="flex min-h-0 flex-1 flex-col gap-3" onPaste={onPaste}>
             <DialogDescription>{t("offer.source.urlDescription")}</DialogDescription>
-            <div className="flex flex-wrap items-end gap-2">
-                <label className="flex min-w-[16rem] flex-1 flex-col gap-1">
-                    <span className="text-xs text-muted-foreground">{t("offer.source.url")}</span>
+            {/* Aligned at the top: the supplier's name appears below its number without moving the other field. */}
+            <div className="flex flex-wrap items-start gap-3">
+                <label className="flex min-w-[16rem] flex-[2_1_0%] flex-col gap-1.5">
+                    <FieldLabel>{t("offer.source.url")}</FieldLabel>
                     <input
                         autoFocus
                         type="url"
                         value={url}
                         onChange={(event) => setUrl(event.target.value)}
                         placeholder={t("offer.source.urlPlaceholder")}
-                        className="rounded-md border border-input px-2.5 py-1.5 text-sm outline-none focus:border-ink"
+                        className={FIELD_CLASS_NAME}
                     />
                 </label>
                 <SupplierNumberField value={supplierNumber} onChange={onSupplierNumberChange} />
@@ -395,11 +388,12 @@ const UrlPane: FunctionComponent<SupplierPaneProps> = ({ extractionId, supplierN
                 }}
                 onDragLeave={() => setIsDragging(false)}
                 onDrop={onDrop}
-                className={cn("flex flex-col gap-2 rounded-md border border-dashed px-3 py-3", isDragging ? "border-ink bg-surface" : "border-input")}
+                className={cn("flex flex-col gap-3 rounded-md border border-dashed bg-canvas px-4 py-3", isDragging ? "border-ink bg-bb-blau-25" : "border-bb-grau-hell")}
             >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">
-                        <span className="font-medium text-ink">{t("offer.source.screenshots")}</span> · {t("offer.source.screenshotsHint")}
+                <div className="flex items-center justify-between gap-4">
+                    <span className="min-w-0 text-xs leading-4 text-muted-foreground">
+                        <span className="block text-sm leading-5 font-medium text-ink">{t("offer.source.screenshots")}</span>
+                        {t("offer.source.screenshotsHint")}
                     </span>
                     <ActionButton onClick={() => fileInput.current?.click()} disabled={files.length >= MAX_SCREENSHOTS}>
                         <ImagePlus />
@@ -478,9 +472,9 @@ const OfferPane: FunctionComponent<OfferPaneProps> = ({ extractionId, mails, sup
         <div className="flex min-h-0 flex-1 flex-col gap-3">
             <DialogDescription>{t("offer.source.offerDescription")}</DialogDescription>
             <div className="flex flex-col gap-1.5">
-                <span className="text-xs text-muted-foreground">{t("offer.source.attachments")}</span>
+                <FieldLabel>{t("offer.source.attachments")}</FieldLabel>
                 {attachments.length === 0 && <p className="text-sm text-muted-foreground">{t("offer.source.noAttachments")}</p>}
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-2">
                     {attachments.map((attachment) => (
                         <FileChoice
                             key={attachment.id}
@@ -510,9 +504,10 @@ const OfferPane: FunctionComponent<OfferPaneProps> = ({ extractionId, mails, sup
                     />
                 </div>
             </div>
-            <div className="flex flex-wrap items-end justify-between gap-2">
+            {/* The button stands next to the field, not at the end of the note below it. */}
+            <div className="flex flex-wrap items-start justify-between gap-3">
                 <SupplierNumberField value={supplierNumber} onChange={onSupplierNumberChange} />
-                <ActionButton variant="primary" disabled={(file === null && attachmentId === null) || reading.isReading} onClick={read}>
+                <ActionButton className="mt-[22px]" variant="primary" disabled={(file === null && attachmentId === null) || reading.isReading} onClick={read}>
                     {reading.isReading ? <LoaderCircle className="animate-spin" /> : <Search />}
                     {reading.isReading ? t("offer.source.reading") : t("offer.source.read")}
                 </ActionButton>
@@ -528,8 +523,8 @@ const FileChoice: FunctionComponent<{ name: string; isActive: boolean; onClick: 
         aria-pressed={isActive}
         onClick={onClick}
         className={cn(
-            "flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-left text-sm break-all [&_svg]:size-4 [&_svg]:shrink-0",
-            isActive ? "border-ink bg-ink text-white" : "border-border hover:border-ink",
+            "flex min-h-9 cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-left text-sm leading-5 break-all [&_svg]:size-4 [&_svg]:shrink-0",
+            isActive ? "border-ink bg-ink text-white" : "border-input hover:border-ink",
         )}
     >
         <FileText />
@@ -576,7 +571,7 @@ const ReadResult: FunctionComponent<{ reading: Reading; onPick: (article: Suppli
     return (
         <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-1">
             {result.warnings.map((warning) => (
-                <p key={warning} className="rounded bg-bb-gelb-50 px-2 py-1 text-xs">
+                <p key={warning} className="rounded-md bg-bb-gelb-50 px-3 py-2 text-xs leading-4">
                     {warning}
                 </p>
             ))}
@@ -620,7 +615,7 @@ const SupplierArticleCard: FunctionComponent<{ article: SupplierArticleData; onP
     const reference = referenceOf(article);
     const tiers = [...article.price_tiers].sort((a, b) => a.from_quantity - b.from_quantity);
     return (
-        <div className="flex flex-col gap-2 rounded-md border border-border px-3 py-2.5">
+        <div className="flex flex-col gap-2.5 rounded-md border border-border px-4 py-3">
             <div className="flex flex-wrap items-start gap-3">
                 <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold">{article.name}</div>
@@ -644,7 +639,7 @@ const SupplierArticleCard: FunctionComponent<{ article: SupplierArticleData; onP
             )}
             {tiers.length > 0 && (
                 <div className="flex flex-col gap-1">
-                    <span className="text-[0.65rem] tracking-[0.06em] text-muted-foreground uppercase">{t("offer.source.tiers", { currency: article.currency })}</span>
+                    <span className="text-xs leading-4 font-semibold text-ink">{t("offer.source.tiers", { currency: article.currency })}</span>
                     <div className="flex flex-wrap gap-1.5">
                         {tiers.map((tier) => (
                             <span key={tier.from_quantity} className="rounded bg-surface px-1.5 py-0.5 text-xs tabular-nums">
@@ -659,7 +654,7 @@ const SupplierArticleCard: FunctionComponent<{ article: SupplierArticleData; onP
             )}
             {article.costs.length > 0 && (
                 <div className="flex flex-col gap-1">
-                    <span className="text-[0.65rem] tracking-[0.06em] text-muted-foreground uppercase">{t("offer.source.costs")}</span>
+                    <span className="text-xs leading-4 font-semibold text-ink">{t("offer.source.costs")}</span>
                     <ul className="flex flex-col gap-0.5 text-xs">
                         {article.costs.map((cost, index) => (
                             <li key={index} className={cn("tabular-nums", !cost.counted && "text-muted-foreground")}>
@@ -699,7 +694,7 @@ const SupplierArticleCard: FunctionComponent<{ article: SupplierArticleData; onP
                         .join(" · ")}
                 </div>
             )}
-            {article.notes !== "" && <p className="rounded bg-bb-gelb-50 px-2 py-1 text-xs">{article.notes}</p>}
+            {article.notes !== "" && <p className="rounded-md bg-bb-gelb-50 px-3 py-2 text-xs leading-4">{article.notes}</p>}
         </div>
     );
 };

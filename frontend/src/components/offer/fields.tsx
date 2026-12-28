@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, TriangleAlert } from "lucide-react";
-import type { FunctionComponent, KeyboardEvent, ReactNode, RefObject, TextareaHTMLAttributes } from "react";
+import type { FunctionComponent, KeyboardEvent, ReactNode, RefObject, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 import { cn } from "cn";
 import { marginBands } from "@/hooks/useDemoMode";
 
@@ -48,8 +48,9 @@ export const MarginField: FunctionComponent<{
     // The price is below the cost: red, also when there is no percent (price 0).
     isLoss?: boolean;
     className?: string;
+    boxClassName?: string;
     inputClassName?: string;
-}> = ({ percent, onCommit, label, placeholder, isDisabled = false, isLoss = false, className, inputClassName }) => {
+}> = ({ percent, onCommit, label, placeholder, isDisabled = false, isLoss = false, className, boxClassName, inputClassName }) => {
     const shown = (value: number | null) => (value === null ? "" : value.toFixed(1));
     const [text, setText] = useState(shown(percent));
 
@@ -66,9 +67,9 @@ export const MarginField: FunctionComponent<{
     };
 
     return (
-        <label className={cn("flex flex-col gap-1", className)}>
-            {label !== undefined && <span className="text-xs text-muted-foreground">{label}</span>}
-            <span className={cn("flex items-center rounded-md border border-input focus-within:border-ink", marginClassName(percent, isLoss))}>
+        <label className={cn("flex min-w-0 flex-col gap-1.5", className)}>
+            {label !== undefined && <FieldLabel>{label}</FieldLabel>}
+            <span className={cn("flex min-h-9 items-center rounded-md border border-input focus-within:border-ink", marginClassName(percent, isLoss), boxClassName)}>
                 <input
                     value={text}
                     inputMode="decimal"
@@ -83,24 +84,63 @@ export const MarginField: FunctionComponent<{
                             setText(shown(percent));
                         }
                     }}
-                    className={cn("w-full min-w-0 bg-transparent py-1.5 pl-2 text-right text-sm font-semibold text-ink tabular-nums outline-none", inputClassName)}
+                    className={cn("w-full min-w-0 bg-transparent pl-2 text-right text-sm leading-5 font-semibold text-ink tabular-nums outline-none", inputClassName)}
                 />
-                <span className="pr-2 pl-1 text-sm font-semibold text-ink">%</span>
+                <span className="pr-1.5 pl-1 text-sm leading-5 font-semibold text-ink">%</span>
             </span>
         </label>
     );
 };
 
+// The title of a panel or of a part of the page.
 export const PanelLabel: FunctionComponent<{ children: ReactNode; className?: string }> = ({ children, className }) => (
-    <div className={cn("text-[0.7rem] font-semibold tracking-[0.08em] text-bb-grau-dunkel uppercase", className)}>{children}</div>
+    <h2 className={cn("font-sans text-[0.9375rem] leading-6 font-bold tracking-normal text-ink", className)}>{children}</h2>
 );
 
-export const Panel: FunctionComponent<{ children: ReactNode; className?: string }> = ({ children, className }) => (
-    <section className={cn("rounded-xl border border-border bg-white p-4 shadow-panel", className)}>{children}</section>
+// The title row of a panel: the same height and the same left edge in every panel, so neighbouring panels line up (Tim, 28.12.2026).
+export const PanelHeader: FunctionComponent<{ title: ReactNode; children?: ReactNode; className?: string }> = ({ title, children, className }) => (
+    <div className={cn("flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-5 py-1.5", className)}>
+        <PanelLabel>{title}</PanelLabel>
+        {children}
+    </div>
 );
 
-const FIELD_CLASS_NAME =
-    "w-full rounded-md border border-input bg-white px-2.5 py-1.5 text-sm text-foreground outline-none transition-colors hover:border-bb-grau-hell focus:border-ink focus:ring-2 focus:ring-ink/10 disabled:opacity-60";
+export const PANEL_CLASS_NAME = "rounded-xl border border-border bg-white shadow-panel";
+
+// A white panel. With a title it gets the title row, and its content starts at the same edge as the title.
+export const Panel: FunctionComponent<{ children: ReactNode; title?: ReactNode; actions?: ReactNode; className?: string; bodyClassName?: string }> = ({
+    children,
+    title,
+    actions,
+    className,
+    bodyClassName,
+}) => (
+    <section className={cn(PANEL_CLASS_NAME, className)}>
+        {title !== undefined && <PanelHeader title={title}>{actions}</PanelHeader>}
+        <div className={cn("flex flex-col gap-3 px-5 py-4", bodyClassName)}>{children}</div>
+    </section>
+);
+
+// The label above a field.
+export const FieldLabel: FunctionComponent<{ children: ReactNode; className?: string }> = ({ children, className }) => (
+    <span className={cn("text-xs leading-4 text-muted-foreground", className)}>{children}</span>
+);
+
+// Every control of one line (text, number, list, button, switch) is 36 px high and has its text at the same edge, so fields next to and
+// below each other line up (Tim, 28.12.2026).
+export const FIELD_CLASS_NAME =
+    "block min-h-9 w-full rounded-md border border-input bg-white px-3 py-[7px] text-sm leading-5 text-foreground outline-none transition-colors placeholder:text-bb-grau-dunkel/70 hover:border-bb-grau-dunkel/50 focus:border-ink focus:ring-2 focus:ring-ink/10 disabled:opacity-60";
+
+// The columns of the quote: customer, positions and total share them, so their fields stand below each other.
+export const QUOTE_GRID_CLASS_NAME = "grid items-start gap-x-4 gap-y-3 sm:grid-cols-2 xl:grid-cols-4";
+
+// A switch of a few choices next to each other, as high as a field.
+export const SEGMENTS_CLASS_NAME = "inline-flex h-9 items-stretch gap-0.5 rounded-md border border-input bg-white p-[3px] text-sm";
+export const segmentClassName = (isActive: boolean): string =>
+    cn(
+        "inline-flex cursor-pointer items-center justify-center rounded-[5px] px-2.5 whitespace-nowrap transition-colors disabled:cursor-default",
+        isActive ? "bg-ink font-semibold text-white" : "text-muted-foreground hover:bg-surface hover:text-ink",
+    );
 
 // Grows a text area with its text, so a field always shows the whole text (Tim, 30.11.2026: rather scroll longer than cut text).
 // It measures again when the text changes and when the field gets wider or narrower.
@@ -124,7 +164,12 @@ export const useAutoHeight = (ref: RefObject<HTMLTextAreaElement | null>, text: 
             }
         });
         observer.observe(element);
-        return () => observer.disconnect();
+        // The brand font arrives after the first drawing and breaks the lines differently.
+        document.fonts.addEventListener("loadingdone", resize);
+        return () => {
+            observer.disconnect();
+            document.fonts.removeEventListener("loadingdone", resize);
+        };
     }, [ref, text]);
 };
 
@@ -132,14 +177,14 @@ const LINE_BREAKS = /[\r\n]+/g;
 
 // Two text areas shown as one field (the description and its addition): the box draws the border, the areas inside have none.
 export const JOINED_BOX_CLASS_NAME =
-    "rounded-md border border-input bg-white transition-colors focus-within:border-ink focus-within:ring-2 focus-within:ring-ink/10 hover:border-bb-grau-hell";
+    "rounded-md border border-input bg-white transition-colors focus-within:border-ink focus-within:ring-2 focus-within:ring-ink/10 hover:border-bb-grau-dunkel/50";
 export const JOINED_FIELD_CLASS_NAME = "rounded-none border-0 bg-transparent focus:ring-0";
 
 // A text area that is always as high as its text.
 export const AutoTextarea: FunctionComponent<TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }> = ({ className, rows = 1, ...props }) => {
     const ref = useRef<HTMLTextAreaElement>(null);
     useAutoHeight(ref, props.value);
-    return <textarea ref={ref} rows={rows} {...props} className={cn(FIELD_CLASS_NAME, "resize-none overflow-hidden leading-snug", className)} />;
+    return <textarea ref={ref} rows={rows} {...props} className={cn(FIELD_CLASS_NAME, "resize-none overflow-hidden", className)} />;
 };
 
 interface TextFieldProps {
@@ -179,8 +224,8 @@ export const TextField: FunctionComponent<TextFieldProps> = (props) => {
     };
 
     return (
-        <label className={cn("flex min-w-0 flex-col gap-1", className)}>
-            {label !== undefined && <span className="text-xs text-muted-foreground">{label}</span>}
+        <label className={cn("flex min-w-0 flex-col gap-1.5", className)}>
+            {label !== undefined && <FieldLabel>{label}</FieldLabel>}
             <AutoTextarea
                 value={text}
                 rows={rows ?? (multiline ? 2 : 1)}
@@ -249,8 +294,8 @@ export const NumberField: FunctionComponent<NumberFieldProps> = (props) => {
     };
 
     return (
-        <label className={cn("flex min-w-0 flex-col gap-1", className)}>
-            {label !== undefined && <span className="text-xs text-muted-foreground">{label}</span>}
+        <label className={cn("flex min-w-0 flex-col gap-1.5", className)}>
+            {label !== undefined && <FieldLabel>{label}</FieldLabel>}
             <input
                 inputMode="decimal"
                 value={text}
@@ -271,6 +316,25 @@ export const NumberField: FunctionComponent<NumberFieldProps> = (props) => {
     );
 };
 
+// A list to choose from. It draws its own arrow: the browser's one moves the text away from the edge the other fields have.
+export const SelectBox: FunctionComponent<SelectHTMLAttributes<HTMLSelectElement> & { options: { value: string; label: string }[]; boxClassName?: string }> = ({
+    options,
+    className,
+    boxClassName,
+    ...props
+}) => (
+    <span className={cn("relative flex min-w-0", boxClassName)}>
+        <select {...props} className={cn(FIELD_CLASS_NAME, "cursor-pointer appearance-none pr-9 text-ellipsis disabled:cursor-default", className)}>
+            {options.map((option) => (
+                <option key={option.value} value={option.value}>
+                    {option.label}
+                </option>
+            ))}
+        </select>
+        <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2" />
+    </span>
+);
+
 interface SelectFieldProps {
     value: string;
     options: { value: string; label: string }[];
@@ -281,15 +345,15 @@ interface SelectFieldProps {
 }
 
 export const SelectField: FunctionComponent<SelectFieldProps> = ({ value, options, onChange, label, className, disabled }) => (
-    <label className={cn("flex min-w-0 flex-col gap-1", className)}>
-        {label !== undefined && <span className="text-xs text-muted-foreground">{label}</span>}
-        <select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} className={cn(FIELD_CLASS_NAME, "pr-7")}>
-            {options.map((option) => (
-                <option key={option.value} value={option.value}>
-                    {option.label}
-                </option>
-            ))}
-        </select>
+    <label className={cn("flex min-w-0 flex-col gap-1.5", className)}>
+        {label !== undefined && <FieldLabel>{label}</FieldLabel>}
+        <SelectBox
+            value={value}
+            options={options}
+            disabled={disabled}
+            title={options.find((option) => option.value === value)?.label}
+            onChange={(event) => onChange(event.target.value)}
+        />
     </label>
 );
 
@@ -308,7 +372,7 @@ export const ActionButton: FunctionComponent<{
         disabled={disabled}
         title={title}
         className={cn(
-            "inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3.5 text-sm font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
+            "inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md px-3.5 text-sm font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
             variant === "primary" && "bg-ink text-white hover:bg-ink/85",
             variant === "outline" && "border border-input bg-white text-ink hover:border-ink",
             variant === "ghost" && "text-ink hover:bg-surface",
@@ -384,9 +448,9 @@ export const ComboField: FunctionComponent<{
     };
 
     return (
-        <div className={cn("relative flex min-w-0 flex-col gap-1", className)}>
-            {label !== undefined && <span className="text-xs text-muted-foreground">{label}</span>}
-            <div className="flex">
+        <div className={cn("relative flex min-w-0 flex-col gap-1.5", className)}>
+            {label !== undefined && <FieldLabel>{label}</FieldLabel>}
+            <div className="relative">
                 <AutoTextarea
                     value={text}
                     rows={1}
@@ -423,7 +487,7 @@ export const ComboField: FunctionComponent<{
                             setFilter(null);
                         }
                     }}
-                    className={cn("rounded-r-none", inputClassName)}
+                    className={cn("pr-9", inputClassName)}
                 />
                 <button
                     type="button"
@@ -433,7 +497,7 @@ export const ComboField: FunctionComponent<{
                     // Keeps the focus in the text, so opening the list does not save it half typed.
                     onMouseDown={(event) => event.preventDefault()}
                     onClick={() => (isOpen && filter === null ? setIsOpen(false) : open(true))}
-                    className="flex w-8 shrink-0 cursor-pointer items-center justify-center rounded-r-md border border-l-0 border-input bg-white text-ink hover:bg-surface disabled:cursor-default disabled:opacity-40 [&_svg]:size-4"
+                    className="absolute top-px right-px flex h-[34px] w-[34px] cursor-pointer items-center justify-center rounded-r-[5px] text-ink hover:bg-surface disabled:cursor-default disabled:opacity-40 [&_svg]:size-4"
                 >
                     <ChevronDown />
                 </button>
@@ -447,7 +511,7 @@ export const ComboField: FunctionComponent<{
                                 onMouseDown={(event) => event.preventDefault()}
                                 onMouseEnter={() => setMarked(index)}
                                 onClick={() => commit(option)}
-                                className={cn("w-full cursor-pointer px-2.5 py-1.5 text-left", index === marked && "bg-surface", option === value && "font-semibold")}
+                                className={cn("w-full cursor-pointer px-3 py-1.5 text-left", index === marked && "bg-surface", option === value && "font-semibold")}
                             >
                                 {option}
                                 {aliases?.[option] !== undefined && <span className="ml-1.5 text-xs text-muted-foreground">{aliases[option]}</span>}
@@ -493,7 +557,7 @@ const closestOptions = (options: string[], typed: string, aliases?: Record<strin
 
 // Quantities the shop does not sell like this (minimum quantity of the article or a print technique), Tim 02.12.2026: warn.
 export const ShopWarning: FunctionComponent<{ text: string }> = ({ text }) => (
-    <span className="order-last flex w-full items-start gap-1.5 rounded bg-bb-gelb-50 px-2 py-1 text-xs [&_svg]:mt-px [&_svg]:size-3.5 [&_svg]:shrink-0">
+    <span className="flex w-full items-start gap-2 rounded-md bg-bb-gelb-50 px-3 py-2 text-xs leading-4 [&_svg]:mt-px [&_svg]:size-3.5 [&_svg]:shrink-0">
         <TriangleAlert />
         <span>{text.split("; ").join(" · ")}</span>
     </span>

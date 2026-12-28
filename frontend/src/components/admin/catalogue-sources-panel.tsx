@@ -1,9 +1,9 @@
 import { useState } from "react";
-import type { FunctionComponent, ReactNode } from "react";
-import { LoaderCircleIcon, RefreshCwIcon, ShoppingBagIcon } from "lucide-react";
+import type { FunctionComponent } from "react";
+import { LoaderCircleIcon, RefreshCwIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { AdminSection } from "@/components/admin/admin-section";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { catalogueImportService } from "@/services/catalogue-import";
 
 interface SourceState {
@@ -49,76 +49,36 @@ export const CatalogueSourcesPanel: FunctionComponent<Props> = (props: Props) =>
         }
     };
 
-    return (
-        <section aria-labelledby="sources-title" className="flex flex-col gap-4">
-            <h2 id="sources-title" className="text-xl font-bold">
-                {t("admin.sources.title")}
-            </h2>
-            <div className="grid gap-4 md:grid-cols-2">
-                <SourceCard
-                    icon={<ShoppingBagIcon />}
-                    tileClassName="bg-bb-blau"
-                    title={t("admin.sources.shop.title")}
-                    text={t("admin.sources.shop.text")}
-                    runningText={t("admin.sources.shop.running")}
-                    state={shop}
-                    isDisabled={shop.isRunning}
-                    onRun={() => void importShop()}
-                />
-            </div>
-        </section>
-    );
-};
-
-interface SourceCardProps {
-    icon: ReactNode;
-    tileClassName: string;
-    title: string;
-    text: string;
-    runningText: string;
-    state: SourceState;
-    isDisabled: boolean;
-    onRun: () => void;
-}
-
-const SourceCard: FunctionComponent<SourceCardProps> = (props: SourceCardProps) => {
-    const { icon, tileClassName, title, text, runningText, state, isDisabled, onRun } = props;
-    const { t } = useTranslation();
-    const hiddenWarnings = state.warnings.length - MAX_WARNINGS_SHOWN;
+    const hiddenWarnings = shop.warnings.length - MAX_WARNINGS_SHOWN;
 
     return (
-        <div className="flex flex-col gap-4 rounded-lg border border-border bg-card p-5">
-            <div className="flex items-start gap-4">
-                <span aria-hidden="true" className={cn("flex size-11 shrink-0 items-center justify-center rounded-md text-ink [&_svg]:size-5", tileClassName)}>
-                    {icon}
-                </span>
-                <div className="flex min-w-0 flex-col gap-1">
-                    <h3 className="text-base font-bold">{title}</h3>
-                    <p className="text-sm text-muted-foreground">{text}</p>
-                </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-                <Button variant="outline" disabled={isDisabled} onClick={onRun}>
-                    {state.isRunning ? <LoaderCircleIcon aria-hidden="true" className="animate-spin" /> : <RefreshCwIcon />}
-                    {state.isRunning ? runningText : t("admin.sources.run")}
+        <AdminSection
+            id="sources-title"
+            title={t("admin.sources.shop.title")}
+            text={t("admin.sources.shop.text")}
+            actions={
+                <Button variant="outline" disabled={shop.isRunning} onClick={() => void importShop()}>
+                    {shop.isRunning ? <LoaderCircleIcon aria-hidden="true" className="animate-spin" /> : <RefreshCwIcon />}
+                    {shop.isRunning ? t("admin.sources.shop.running") : t("admin.sources.run")}
                 </Button>
-            </div>
-            {state.summary !== null && (
-                <div role="status" className="flex flex-col gap-1 rounded-md bg-bb-gruen-25 px-3 py-2 text-sm">
-                    <span>{state.summary}</span>
-                    {state.warnings.slice(0, MAX_WARNINGS_SHOWN).map((warning) => (
-                        <span key={warning} className="text-xs text-bb-grau-dunkel">
+            }
+        >
+            {shop.summary !== null && (
+                <div role="status" className="flex flex-col gap-1 rounded-md bg-bb-gruen-25 px-3 py-2 text-sm leading-5">
+                    <span>{shop.summary}</span>
+                    {shop.warnings.slice(0, MAX_WARNINGS_SHOWN).map((warning) => (
+                        <span key={warning} className="text-xs leading-4 text-bb-grau-dunkel">
                             {warning}
                         </span>
                     ))}
-                    {hiddenWarnings > 0 && <span className="text-xs text-bb-grau-dunkel">{t("admin.sources.moreWarnings", { count: hiddenWarnings })}</span>}
+                    {hiddenWarnings > 0 && <span className="text-xs leading-4 text-bb-grau-dunkel">{t("admin.sources.moreWarnings", { count: hiddenWarnings })}</span>}
                 </div>
             )}
-            {state.error !== null && (
-                <div role="alert" className="rounded-md bg-bb-rot-25 px-3 py-2 text-sm">
-                    {state.error}
+            {shop.error !== null && (
+                <div role="alert" className="rounded-md bg-bb-rot-25 px-3 py-2 text-sm leading-5">
+                    {shop.error}
                 </div>
             )}
-        </div>
+        </AdminSection>
     );
 };

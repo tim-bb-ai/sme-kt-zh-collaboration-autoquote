@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { SectionLabel } from "@/components/ui/section-label";
 import { useDocuments } from "@/hooks/useDocuments";
 import { formatUnitPriceInput, normalizeProductInput, validateProductInput } from "@/lib/products";
@@ -58,13 +59,13 @@ export const ProductDialog: FunctionComponent<Props> = (props: Props) => {
                         <DialogDescription>{t("admin.productDialog.description")}</DialogDescription>
                     </div>
                     <DialogClose asChild>
-                        <Button variant="ghost" size="icon" aria-label={t("common.close")}>
+                        <Button variant="ghost" size="icon" className="-mt-1 -mr-2" aria-label={t("common.close")}>
                             <XIcon />
                         </Button>
                     </DialogClose>
                 </div>
 
-                <div className="flex flex-col gap-4.5">
+                <div className="flex flex-col gap-4">
                     <div className="flex flex-col gap-2">
                         <Label htmlFor="product-reference">{t("admin.productDialog.reference")}</Label>
                         <Input
@@ -76,14 +77,20 @@ export const ProductDialog: FunctionComponent<Props> = (props: Props) => {
                     </div>
                     <div className="flex flex-col gap-2">
                         <Label htmlFor="product-description">{t("admin.productDialog.productDescription")}</Label>
-                        <Input id="product-description" value={editedProductInput.description} onChange={(e) => updateProductInput({ description: e.target.value })} />
+                        <Textarea
+                            id="product-description"
+                            rows={1}
+                            className="min-h-9"
+                            value={editedProductInput.description}
+                            onChange={(e) => updateProductInput({ description: e.target.value })}
+                        />
                     </div>
-                    <div className="flex flex-wrap gap-3">
-                        <div className="flex min-w-0 flex-[1_1_130px] flex-col gap-2">
+                    <div className="grid items-start gap-4 sm:grid-cols-2">
+                        <div className="flex min-w-0 flex-col gap-2">
                             <Label htmlFor="product-unit">{t("admin.productDialog.unit")}</Label>
                             <Input id="product-unit" value={editedProductInput.unit} onChange={(e) => updateProductInput({ unit: e.target.value })} />
                         </div>
-                        <div className="flex min-w-0 flex-[1_1_170px] flex-col gap-2">
+                        <div className="flex min-w-0 flex-col gap-2">
                             <Label htmlFor="product-unit-price">{t("admin.productDialog.unitPrice")}</Label>
                             <Input
                                 id="product-unit-price"
@@ -94,7 +101,7 @@ export const ProductDialog: FunctionComponent<Props> = (props: Props) => {
                                 value={unitPriceText}
                                 onChange={(e) => setUnitPriceText(e.target.value)}
                             />
-                            <span className="text-[0.8rem] text-muted-foreground">{t("admin.productDialog.unitPriceHelp")}</span>
+                            <span className="text-xs leading-4 text-muted-foreground">{t("admin.productDialog.unitPriceHelp")}</span>
                         </div>
                     </div>
                     {specEntries.length > 0 && (

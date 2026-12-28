@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
 import type { DragEvent, FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw, Upload } from "lucide-react";
+import { ChevronDown, RefreshCw, Upload } from "lucide-react";
 import { cn } from "cn";
-import { ActionButton, Panel, PanelLabel } from "@/components/offer/fields";
+import { ActionButton, Panel } from "@/components/offer/fields";
 import { MAIL_FILE_TYPES, isMailFile } from "@/lib/mail-file";
 import { AttachmentCategories, quoteDraftService } from "@/services/quote-draft";
 import type { AttachmentCategory, ReceivedAttachment } from "@/services/quote-draft";
@@ -70,8 +70,7 @@ export const InboxPanel: FunctionComponent<Props> = ({ workspace }) => {
     const categoryOptions = Object.values(AttachmentCategories).map((category) => ({ value: category, label: t(`offer.inbox.categories.${category}`) }));
 
     return (
-        <Panel className="flex flex-col gap-3">
-            <PanelLabel>{t("offer.inbox.label")}</PanelLabel>
+        <Panel title={t("offer.inbox.label")}>
             <div
                 role="button"
                 tabIndex={0}
@@ -84,24 +83,28 @@ export const InboxPanel: FunctionComponent<Props> = ({ workspace }) => {
                 onDragLeave={() => setIsDragging(false)}
                 onDrop={onDrop}
                 className={cn(
-                    "flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border border-dashed border-bb-grau-hell bg-canvas px-3 py-5 text-center transition-colors",
+                    "flex cursor-pointer items-start gap-2.5 rounded-lg border border-dashed border-bb-grau-hell bg-canvas p-2.5 transition-colors hover:border-bb-grau-dunkel",
                     isDragging && "border-ink bg-bb-blau-25",
                     isBusy && "cursor-wait opacity-60",
                 )}
             >
-                <Upload className="size-5" />
-                <span className="text-sm font-semibold">{mails.length === 0 ? t("offer.inbox.dropTitle") : t("offer.inbox.dropFurther")}</span>
-                <span className="text-xs text-muted-foreground">{t("offer.inbox.dropHint")}</span>
+                <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-md border border-border bg-white">
+                    <Upload className="size-4" />
+                </span>
+                <span className="flex min-w-0 flex-col gap-1">
+                    <span className="text-sm leading-5 font-semibold">{mails.length === 0 ? t("offer.inbox.dropTitle") : t("offer.inbox.dropFurther")}</span>
+                    <span className="text-xs leading-4 text-muted-foreground">{t("offer.inbox.dropHint")}</span>
+                </span>
                 <input ref={fileInput} type="file" accept={MAIL_FILE_TYPES} className="hidden" onChange={(event) => takeFiles(event.target.files)} />
             </div>
             {fileError !== null && <p className="text-xs text-destructive">{fileError}</p>}
             {mails.map((mail, mailIndex) => (
                 <div key={mail.id} className="flex flex-col gap-1.5">
-                    <div className="flex items-start gap-2 rounded-md bg-bb-blau-25 px-2 py-1.5">
-                        <span className="mt-0.5 rounded bg-ink px-1.5 py-0.5 text-[0.65rem] font-bold text-white">{extensionOf(mail.file_name)}</span>
-                        <div className="min-w-0 flex-1">
-                            <div className="text-sm font-medium [overflow-wrap:anywhere]">{mail.subject || mail.file_name}</div>
-                            <div className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
+                    <div className="flex items-start gap-2.5 rounded-md bg-bb-blau-25 p-2.5">
+                        <FileTag name={mail.file_name} />
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <div className="text-sm leading-5 font-medium [overflow-wrap:anywhere]">{mail.subject || mail.file_name}</div>
+                            <div className="text-xs leading-4 [overflow-wrap:anywhere] text-muted-foreground">
                                 {mailIndex === 0 ? t("offer.inbox.firstMail") : t("offer.inbox.furtherMail", { number: mailIndex + 1 })} · {mail.sender_name || mail.sender_email}
                             </div>
                         </div>
@@ -121,7 +124,7 @@ export const InboxPanel: FunctionComponent<Props> = ({ workspace }) => {
                 </div>
             ))}
             {hiddenImages > 0 && (
-                <div className="flex items-center justify-between gap-2 px-2 text-xs text-muted-foreground">
+                <div className="flex items-end justify-between gap-3 text-xs leading-4 text-muted-foreground">
                     <span>{t(showSignatureImages ? "offer.inbox.shownImages" : "offer.inbox.hiddenImages", { count: hiddenImages })}</span>
                     <button type="button" onClick={() => setShowSignatureImages((shown) => !shown)} className="cursor-pointer underline underline-offset-2 hover:text-ink">
                         {showSignatureImages ? t("offer.inbox.hideImages") : t("offer.inbox.showImages")}
@@ -129,9 +132,9 @@ export const InboxPanel: FunctionComponent<Props> = ({ workspace }) => {
                 </div>
             )}
             {attachmentsChanged && (
-                <div className="flex flex-col gap-2 rounded-md bg-bb-gelb-25 p-2.5 text-xs">
+                <div className="flex flex-col gap-2.5 rounded-md bg-bb-gelb-25 p-2.5 text-xs leading-4">
                     <span>{t("offer.inbox.changedHint")}</span>
-                    <ActionButton onClick={() => void workspace.reextract()} disabled={isBusy} className="self-start">
+                    <ActionButton onClick={() => void workspace.reextract()} disabled={isBusy}>
                         <RefreshCw />
                         {t("offer.inbox.reextract")}
                     </ActionButton>
@@ -152,31 +155,42 @@ interface AttachmentRowProps {
 const AttachmentRow: FunctionComponent<AttachmentRowProps> = ({ attachment, href, options, disabled, onChange }) => {
     const { t } = useTranslation();
     return (
-        <div className={cn("flex items-start gap-2 rounded-md px-2 py-1.5", CATEGORY_CLASS_NAMES[attachment.category])}>
-            <span className="mt-0.5 rounded bg-ink px-1.5 py-0.5 text-[0.65rem] font-bold text-white">{extensionOf(attachment.file_name)}</span>
-            <a
-                href={href}
-                target="_blank"
-                rel="noreferrer"
-                className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere] hover:underline"
-                title={`${attachment.file_name}${attachment.reason ? ` · ${attachment.reason}` : ""}`}
-            >
-                {attachment.file_name}
-            </a>
-            <select
-                value={attachment.category}
-                disabled={disabled}
-                aria-label={t("offer.inbox.categoryLabel")}
-                title={attachment.category_source === "salesperson" ? t("offer.inbox.bySalesperson") : attachment.reason}
-                onChange={(event) => onChange(event.target.value as AttachmentCategory)}
-                className="max-w-[7.5rem] shrink-0 cursor-pointer rounded border border-transparent bg-white/70 px-1 py-0.5 text-xs font-medium hover:border-input"
-            >
-                {options.map((option) => (
-                    <option key={option.value} value={option.value}>
-                        {option.label}
-                    </option>
-                ))}
-            </select>
+        <div className={cn("flex items-start gap-2.5 rounded-md p-2.5", CATEGORY_CLASS_NAMES[attachment.category])}>
+            <FileTag name={attachment.file_name} />
+            {/* The type stands below the name, at the same edge: the name has the whole width and does not break after a few letters. */}
+            <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+                <a
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="max-w-full text-sm leading-5 [overflow-wrap:anywhere] hover:underline"
+                    title={`${attachment.file_name}${attachment.reason ? ` · ${attachment.reason}` : ""}`}
+                >
+                    {attachment.file_name}
+                </a>
+                <span className="relative inline-flex">
+                    <select
+                        value={attachment.category}
+                        disabled={disabled}
+                        aria-label={t("offer.inbox.categoryLabel")}
+                        title={attachment.category_source === "salesperson" ? t("offer.inbox.bySalesperson") : attachment.reason}
+                        onChange={(event) => onChange(event.target.value as AttachmentCategory)}
+                        className="field-sizing-content cursor-pointer appearance-none rounded-sm bg-transparent pr-4.5 text-xs leading-4 font-medium text-bb-grau-dunkel hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-default"
+                    >
+                        {options.map((option) => (
+                            <option key={option.value} value={option.value}>
+                                {option.label}
+                            </option>
+                        ))}
+                    </select>
+                    <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-0 size-3.5 -translate-y-1/2" />
+                </span>
+            </div>
         </div>
     );
 };
+
+// The kind of file; all of them equally wide, so the names below each other start at one edge.
+const FileTag: FunctionComponent<{ name: string }> = ({ name }) => (
+    <span className="grid h-5 w-10 shrink-0 place-items-center rounded bg-ink text-[0.65rem] leading-none font-bold text-white">{extensionOf(name)}</span>
+);

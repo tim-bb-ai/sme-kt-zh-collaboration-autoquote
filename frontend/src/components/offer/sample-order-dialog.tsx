@@ -5,7 +5,7 @@ import { LoaderCircle } from "lucide-react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { AutoTextarea } from "@/components/offer/fields";
+import { AutoTextarea, FieldLabel } from "@/components/offer/fields";
 import type { QuoteWorkspace } from "@/hooks/useQuoteWorkspace";
 import { quoteDraftService, SampleShippings } from "@/services/quote-draft";
 import type { SampleRequest, SampleRow, SampleShipping } from "@/services/quote-draft";
@@ -63,10 +63,10 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
 
     const choiceClassName = (isActive: boolean) =>
         cn(
-            "cursor-pointer rounded-md border px-3 py-2 text-left text-sm disabled:cursor-default disabled:opacity-50",
+            "flex cursor-pointer flex-col justify-start rounded-md border px-3 py-2 text-left text-sm leading-5 transition-colors disabled:cursor-default disabled:opacity-50",
             isActive ? "border-ink bg-ink font-semibold text-white" : "border-input hover:border-ink",
         );
-    const hintClassName = (isActive: boolean) => cn("mt-0.5 text-xs font-normal", isActive ? "text-white/80" : "text-muted-foreground");
+    const hintClassName = (isActive: boolean) => cn("mt-0.5 text-xs leading-4 font-normal", isActive ? "text-white/80" : "text-muted-foreground");
 
     return (
         <Dialog open onOpenChange={(isOpen) => !isOpen && onClose()}>
@@ -85,7 +85,7 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
                 {request !== null && !request.template_found && <div className="rounded-md bg-bb-rot-25 px-3 py-2 text-sm">{t("offer.samples.noTemplate")}</div>}
                 {request !== null && request.template_found && (
                     <div className="flex flex-col gap-4">
-                        <div className={cn("rounded-md px-3 py-2 text-sm", request.requested ? "bg-bb-blau-25" : "bg-muted")}>
+                        <div className={cn("rounded-md px-3 py-2 text-sm leading-5", request.requested ? "bg-bb-blau-25" : "bg-muted")}>
                             {request.requested ? t("offer.samples.requested", { reason: request.reason }) : t("offer.samples.notRequested")}
                         </div>
                         <div className="grid gap-2 sm:grid-cols-2" role="radiogroup">
@@ -106,8 +106,8 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
                             </button>
                         </div>
                         {isFilled && rows.length > 0 && (
-                            <div className="flex flex-col gap-2">
-                                <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t("offer.samples.shipping")}</div>
+                            <div className="flex flex-col gap-1.5">
+                                <FieldLabel>{t("offer.samples.shipping")}</FieldLabel>
                                 <div className="grid gap-2 sm:grid-cols-3" role="radiogroup">
                                     {SampleShippings.map((option) => (
                                         <button
@@ -124,17 +124,17 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
                                     ))}
                                 </div>
                                 {request.shipping_reason !== "" && (
-                                    <div className="text-xs text-muted-foreground">{t("offer.samples.urgent", { reason: request.shipping_reason })}</div>
+                                    <div className="text-xs leading-4 text-muted-foreground">{t("offer.samples.urgent", { reason: request.shipping_reason })}</div>
                                 )}
                             </div>
                         )}
                         {isFilled && rows.length > 0 && (
                             <div className="overflow-x-auto rounded-md border border-border">
-                                <table className="w-full text-xs">
+                                <table className="w-full text-xs leading-4">
                                     <thead className="bg-muted text-left">
                                         <tr>
                                             {ROW_FIELDS.map((key) => (
-                                                <th key={key} className="px-2 py-1.5 font-semibold">
+                                                <th key={key} className="px-[11px] py-2 font-semibold">
                                                     {t(`offer.samples.columns.${key}`)}
                                                 </th>
                                             ))}
@@ -151,7 +151,7 @@ export const SampleOrderDialog: FunctionComponent<Props> = ({ workspace, onClose
                                                             placeholder={field === "link" ? t("offer.samples.noLink") : undefined}
                                                             value={row[field]}
                                                             onChange={(event) => changeRow(index, field, event.target.value)}
-                                                            className={cn("px-1.5 py-1 text-xs break-all", FIELD_WIDTHS[field])}
+                                                            className={cn("min-h-0 px-1.5 py-1 text-xs leading-4 break-all", FIELD_WIDTHS[field])}
                                                         />
                                                     </td>
                                                 ))}

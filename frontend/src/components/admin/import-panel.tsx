@@ -75,13 +75,13 @@ export const ImportPanel: FunctionComponent<Props> = (props: Props) => {
     };
 
     return (
-        <section aria-labelledby="import-title" className="flex flex-col gap-5 rounded-lg border border-border bg-card p-6">
+        <section aria-labelledby="import-title" className="flex flex-col gap-5 rounded-xl border border-border bg-card p-6 shadow-panel">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex max-w-2xl flex-col gap-1">
-                    <h2 id="import-title" className="text-xl font-bold">
+                    <h2 id="import-title" className="text-lg leading-7 font-bold">
                         {isXlsx ? t("admin.importPanel.xlsxTitle") : t("admin.importPanel.jsonTitle")}
                     </h2>
-                    <p className="text-[0.95rem] text-muted-foreground">{isXlsx ? t("admin.importPanel.xlsxHelp") : t("admin.importPanel.jsonHelp")}</p>
+                    <p className="text-sm leading-5 text-muted-foreground">{isXlsx ? t("admin.importPanel.xlsxHelp") : t("admin.importPanel.jsonHelp")}</p>
                 </div>
                 <Tabs value={fileFormat} onValueChange={handleFileFormatChange}>
                     <TabsList aria-label={t("admin.importPanel.formatLabel")}>
@@ -93,7 +93,7 @@ export const ImportPanel: FunctionComponent<Props> = (props: Props) => {
 
             {isXlsx ? (
                 <div className="overflow-x-auto rounded-lg">
-                    <table aria-label={t("admin.importPanel.sampleLabel")} className="w-full min-w-[960px] border-separate border-spacing-px bg-highlight text-sm">
+                    <table aria-label={t("admin.importPanel.sampleLabel")} className="w-full min-w-[760px] border-separate border-spacing-px bg-highlight text-sm">
                         <thead>
                             <tr>
                                 {CONFIGURATION_FILE_COLUMNS.map((column) => (
@@ -120,7 +120,7 @@ export const ImportPanel: FunctionComponent<Props> = (props: Props) => {
                 </pre>
             )}
 
-            <div className="flex flex-wrap items-end gap-6">
+            <div className="flex flex-wrap items-end gap-x-6 gap-y-4">
                 <div className="flex max-w-md min-w-0 flex-[1_1_280px] flex-col gap-2">
                     <Label htmlFor="import-mode">{t("admin.importPanel.modeLabel")}</Label>
                     <Select value={mode} onValueChange={handleModeChange}>
@@ -136,8 +136,8 @@ export const ImportPanel: FunctionComponent<Props> = (props: Props) => {
                         </SelectContent>
                     </Select>
                 </div>
-                <div className="ml-auto flex flex-wrap items-center gap-3">
-                    <span className="text-sm text-muted-foreground">{selectedFile?.name ?? t("admin.importPanel.noFileChosen")}</span>
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                    <span className="mr-1 text-sm leading-5 text-muted-foreground">{selectedFile?.name ?? t("admin.importPanel.noFileChosen")}</span>
                     <input ref={fileInputRef} type="file" accept={`.${fileFormat}`} onChange={handleFileChange} className="hidden" />
                     <Button variant="text" onClick={onClose}>
                         {t("common.cancel")}

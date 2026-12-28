@@ -99,7 +99,7 @@ export const app: typeof englishApp = {
             period: "Zeitraum",
             periods: { day: "Tag", week: "Woche", month: "Monat" },
             week: "KW {{week}} ({{from}} bis {{to}})",
-            byModel: "Nach Modell (gesamt)",
+            byModel: "Nach Modell, gesamt",
             columns: {
                 period: "Zeitraum",
                 runs: "Offerten",
@@ -235,6 +235,14 @@ export const app: typeof englishApp = {
                 required: "Pflicht",
                 description: "Beschreibung",
             },
+        },
+        fieldTypes: {
+            text: "Text",
+            integer: "Ganze Zahl",
+            number: "Zahl",
+            date: "Datum",
+            enum: "Auswahl",
+            boolean: "Ja / Nein",
         },
         fieldDialog: {
             sectionLabel: "Angabe bearbeiten",
@@ -376,8 +384,8 @@ export const app: typeof englishApp = {
                 },
                 marginSteps: {
                     label: "Margen-Obergrenze nach Positionswert",
-                    upTo: "bis CHF",
-                    limit: "Obergrenze",
+                    upTo: "bis Positionswert CHF",
+                    limit: "Obergrenze in %",
                     add: "Stufe hinzufügen",
                     remove: "Stufe entfernen",
                     save: "Stufen speichern",

@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type { FunctionComponent } from "react";
 import { useTranslation } from "react-i18next";
-import { FileText, LoaderCircle, Mail, PackageOpen, Palette, Plus, RotateCcw, Send, X } from "lucide-react";
+import { Check, FileText, LoaderCircle, Mail, PackageOpen, Palette, Plus, RotateCcw, Send, X } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { ActionButton, PanelLabel, formatChf } from "@/components/offer/fields";
+import { ActionButton, PanelLabel, SEGMENTS_CLASS_NAME, formatChf, segmentClassName } from "@/components/offer/fields";
 import { ClosingSection } from "@/components/offer/closing-section";
 import { CustomerBlock } from "@/components/offer/customer-block";
 import { InboxPanel } from "@/components/offer/inbox-panel";
@@ -56,7 +56,9 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
     const reviewCount = draft !== null ? openReviewCount(draft, calculation) : 0;
     const positions = draft?.positions.filter((position) => !position.closing) ?? [];
     const firstMail = extraction?.mails?.[0];
-    const customerLine = [draft?.customer.company, draft?.customer.contact].filter((part) => part !== undefined && part.trim() !== "").join(" · ");
+    const quoteLine = [draft?.number ? t("offer.toolbar.number", { number: draft.number }) : "", draft?.customer.company, draft?.customer.contact]
+        .filter((part) => part !== undefined && part.trim() !== "")
+        .join(" · ");
     const hasQuote = draft !== null && draft.positions.length > 0;
     // A quote started empty has nothing the model wrote: no positions to rebuild from, and no mail to answer before it has a position.
     const hasModelQuote = extraction !== null && (extraction.quote !== null || extraction.adjustments.length > 0);
@@ -74,34 +76,31 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
     }
 
     return (
-        <div className="-mt-8 flex flex-col gap-5">
-            <header className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-border bg-canvas/95 px-4 py-4 backdrop-blur sm:-mx-10 sm:px-10">
-                {/* The title keeps a readable width; the buttons move to the next line instead of squeezing it. */}
-                <div className="min-w-0 flex-[1_1_22rem]">
-                    <div className="flex flex-wrap items-baseline gap-x-3">
-                        <h1 className="text-2xl font-bold">{draft?.title || firstMail?.subject || t("offer.title")}</h1>
-                        {draft !== null && draft.number !== "" && <span className="text-sm text-muted-foreground">{t("offer.toolbar.number", { number: draft.number })}</span>}
-                    </div>
-                    {customerLine !== "" && <div className="text-sm text-muted-foreground">{customerLine}</div>}
-                    {lastHandover !== undefined && (
-                        <div className="truncate text-xs text-muted-foreground" title={lastHandover.folder}>
-                            {t("offer.erp.handedOver", { date: formatHandoverTime(lastHandover.created_at), total: formatChf(lastHandover.total) })}
+        <div className="-mt-8 flex flex-col gap-6">
+            {/* The bar runs over the whole width of the page, its content keeps the edges of the panels below. */}
+            <header className="sticky top-0 isolate z-20 flex flex-col gap-4 py-5 before:absolute before:inset-y-0 before:left-1/2 before:-z-10 before:w-screen before:-translate-x-1/2 before:border-b before:border-border before:bg-canvas/95 before:backdrop-blur">
+                <div className="flex items-start justify-between gap-6">
+                    <div className="min-w-0">
+                        <h1 className="text-2xl leading-8 font-bold">{draft?.title || firstMail?.subject || t("offer.title")}</h1>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm leading-5 text-muted-foreground">
+                            {quoteLine !== "" && <span>{quoteLine}</span>}
+                            {lastHandover !== undefined && (
+                                <span className="inline-flex items-center gap-1.5 rounded bg-bb-gruen-50 px-2 py-0.5 text-xs leading-4 text-ink" title={lastHandover.folder}>
+                                    <Check aria-hidden="true" className="size-3.5 shrink-0" />
+                                    {t("offer.erp.handedOver", { date: formatHandoverTime(lastHandover.created_at), total: formatChf(lastHandover.total) })}
+                                </span>
+                            )}
                         </div>
+                    </div>
+                    {(isSaving || task !== null) && (
+                        <span className="flex h-8 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                            <LoaderCircle className="size-3.5 animate-spin" />
+                            {t("offer.toolbar.saving")}
+                        </span>
                     )}
                 </div>
-                {(isSaving || task !== null) && (
-                    <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <LoaderCircle className="size-3.5 animate-spin" />
-                        {t("offer.toolbar.saving")}
-                    </span>
-                )}
                 <div className="flex flex-wrap items-center gap-2">
-                    <div
-                        className="flex rounded-md border border-input p-0.5 text-xs"
-                        role="group"
-                        aria-label={t("offer.toolbar.language")}
-                        title={t("offer.toolbar.languageHint")}
-                    >
+                    <div className={cn(SEGMENTS_CLASS_NAME, "text-xs")} role="group" aria-label={t("offer.toolbar.language")} title={t("offer.toolbar.languageHint")}>
                         {LANGUAGE_OPTIONS.map((option) => {
                             const isActive = (draft?.language ?? QuoteLanguages.GERMAN) === option.language;
                             return (
@@ -111,10 +110,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                                     aria-pressed={isActive}
                                     disabled={draft === null || task !== null}
                                     onClick={() => !isActive && void workspace.setLanguage(option.language)}
-                                    className={cn(
-                                        "cursor-pointer rounded px-2 py-1 disabled:cursor-default",
-                                        isActive ? "bg-ink font-semibold text-white" : "text-muted-foreground hover:text-ink",
-                                    )}
+                                    className={cn(segmentClassName(isActive), "px-2")}
                                 >
                                     {option.label}
                                 </button>
@@ -122,12 +118,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                         })}
                     </div>
                     {/* CHF, EUR, GBP or USD for the PDF (Tim, 01.12. and 02.12.2026): everything is calculated in CHF, the PDF converts with bb's quote rates. */}
-                    <div
-                        className="flex rounded-md border border-input p-0.5 text-xs"
-                        role="group"
-                        aria-label={t("offer.toolbar.currency")}
-                        title={t("offer.toolbar.currencyHint")}
-                    >
+                    <div className={cn(SEGMENTS_CLASS_NAME, "text-xs")} role="group" aria-label={t("offer.toolbar.currency")} title={t("offer.toolbar.currencyHint")}>
                         {QuoteCurrencies.map((currency) => {
                             const isActive = (draft?.currency ?? "CHF") === currency;
                             return (
@@ -137,43 +128,43 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                                     aria-pressed={isActive}
                                     disabled={draft === null || task !== null}
                                     onClick={() => !isActive && void workspace.updateDraft({ currency })}
-                                    className={cn(
-                                        "cursor-pointer rounded px-2 py-1 disabled:cursor-default",
-                                        isActive ? "bg-ink font-semibold text-white" : "text-muted-foreground hover:text-ink",
-                                    )}
+                                    className={cn(segmentClassName(isActive), "px-2")}
                                 >
                                     {currency}
                                 </button>
                             );
                         })}
                     </div>
-                    <ActionButton onClick={() => void workspace.openPdf()} disabled={!hasQuote}>
-                        <FileText />
-                        {t("offer.toolbar.pdf")}
-                    </ActionButton>
-                    <ActionButton onClick={() => void workspace.downloadLayoutProject()} title={t("offer.layout.hint")}>
-                        <Palette />
-                        {t("offer.layout.button")}
-                    </ActionButton>
-                    <ActionButton onClick={() => setIsOrderingSamples(true)} title={t("offer.samples.hint")}>
-                        <PackageOpen />
-                        {t("offer.samples.button")}
-                    </ActionButton>
-                    <ActionButton onClick={() => void workspace.downloadReplyMail()} disabled={!hasReply} title={hasReply ? undefined : t("offer.toolbar.noReply")}>
-                        <Mail />
-                        {t("offer.toolbar.replyMail")}
-                    </ActionButton>
-                    <ActionButton variant="primary" disabled={!hasQuote || task !== null} onClick={() => setIsHandingOver(true)}>
-                        <Send />
-                        {t("offer.toolbar.erp")}
-                    </ActionButton>
+                    {/* On a wide window right in the same row, else a row of their own below. */}
+                    <div className="flex flex-wrap items-center gap-2 min-[1340px]:ml-auto">
+                        <ActionButton onClick={() => void workspace.openPdf()} disabled={!hasQuote}>
+                            <FileText />
+                            {t("offer.toolbar.pdf")}
+                        </ActionButton>
+                        <ActionButton onClick={() => void workspace.downloadLayoutProject()} title={t("offer.layout.hint")}>
+                            <Palette />
+                            {t("offer.layout.button")}
+                        </ActionButton>
+                        <ActionButton onClick={() => setIsOrderingSamples(true)} title={t("offer.samples.hint")}>
+                            <PackageOpen />
+                            {t("offer.samples.button")}
+                        </ActionButton>
+                        <ActionButton onClick={() => void workspace.downloadReplyMail()} disabled={!hasReply} title={hasReply ? undefined : t("offer.toolbar.noReply")}>
+                            <Mail />
+                            {t("offer.toolbar.replyMail")}
+                        </ActionButton>
+                        <ActionButton variant="primary" disabled={!hasQuote || task !== null} onClick={() => setIsHandingOver(true)}>
+                            <Send />
+                            {t("offer.toolbar.erp")}
+                        </ActionButton>
+                    </div>
                 </div>
             </header>
 
             {error !== null && (
-                <div role="alert" className="flex items-start gap-3 rounded-lg bg-bb-rot-25 px-4 py-3 text-sm">
+                <div role="alert" className="flex items-start gap-3 rounded-lg bg-bb-rot-25 px-5 py-3 text-sm leading-5">
                     <span className="flex-1">{t("offer.error", { message: error })}</span>
-                    <button type="button" onClick={workspace.dismissError} aria-label={t("common.dismiss")} className="cursor-pointer">
+                    <button type="button" onClick={workspace.dismissError} aria-label={t("common.dismiss")} className="mt-0.5 cursor-pointer">
                         <X className="size-4" />
                     </button>
                 </div>
@@ -184,7 +175,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                     <InboxPanel workspace={workspace} />
                     <PipelinePanel workspace={workspace} openReviewCount={reviewCount} />
                     <ReviewPanel workspace={workspace} />
-                    <ActionButton onClick={onNewRun} className="self-start">
+                    <ActionButton onClick={onNewRun}>
                         <Plus />
                         {t("offer.newRun")}
                     </ActionButton>
@@ -193,8 +184,8 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                 <div className="flex min-w-0 flex-col gap-4">
                     <CustomerBlock workspace={workspace} />
                     {hasQuote && <InstructionPanel workspace={workspace} />}
-                    <div className="flex items-center justify-between gap-3 pt-3">
-                        <PanelLabel>{t("offer.positions.label")}</PanelLabel>
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
+                        <PanelLabel className="text-lg">{t("offer.positions.label")}</PanelLabel>
                         <div className="flex gap-2">
                             {hasQuote && hasModelQuote && (
                                 <ActionButton variant="ghost" onClick={() => setIsConfirmingReset(true)} title={t("offer.positions.resetHint")}>
@@ -209,7 +200,7 @@ export const OfferView: FunctionComponent<Props> = ({ extractionId, onRunCreated
                         </div>
                     </div>
                     {positions.length === 0 && (
-                        <div className="rounded-lg border border-dashed border-bb-grau-hell px-5 py-8 text-center text-sm text-muted-foreground">
+                        <div className="rounded-xl border-[1.5px] border-dashed border-bb-grau-hell px-5 py-8 text-center text-sm text-balance text-muted-foreground">
                             {t(isWithoutRequest ? "offer.positions.emptyByHand" : "offer.positions.empty")}
                         </div>
                     )}
