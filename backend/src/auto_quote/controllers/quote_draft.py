@@ -37,6 +37,7 @@ from auto_quote.errors import ConflictError, NotFoundError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
 from auto_quote.mail.addresses import is_no_reply_address, is_own_address
 from auto_quote.mail.attachments import is_image
+from auto_quote.mail.logo_size import MIN_LOGO_SIDE, too_small_logos
 from auto_quote.models.extraction import Extraction, ExtractionDatabase, PictureArticle
 from auto_quote.models.product import Product
 from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
@@ -146,6 +147,10 @@ REVIEW_NO_REQUEST = (
 REVIEW_OTHER_MAIL = "Die Mail ist vermutlich keine Offertanfrage. Bitte lesen, was der Kunde möchte."
 REVIEW_UNREADABLE = (
     "Anhang «{name}» ist nicht lesbar (z. B. mit Passwort geschützt oder eingescannt). Bitte öffnen und prüfen, was darin steht."
+)
+REVIEW_SMALL_LOGO = (
+    "«{name}» ist für den Druck zu klein: {width} x {height} Pixel, die längere Seite braucht mindestens {least}. Die Antwortmail "
+    "bittet um vektorisierte Daten."
 )
 REVIEW_PICTURE = "Anhang «{name}» ist ein Bild. Bitte anschauen, welcher Artikel gemeint ist."
 REVIEW_PICTURE_ARTICLE = "Foto «{name}»: {description}"
@@ -388,17 +393,19 @@ class QuoteDraftController:
             else ErpHeaderOptions()
         )
         members = self.staff_directory.members() if self.staff_directory is not None else []
+        sales_reps, handlers = self.staff_directory.assigned_people() if self.staff_directory is not None else (set(), set())
 
-        def names_in(areas: list[str]) -> list[str]:
+        # The people of the areas, and whoever the assignments name from another one.
+        def names_in(areas: list[str], assigned: set[str]) -> list[str]:
             wanted = {area.casefold() for area in areas}
-            names = sorted({member.name for member in members if member.area.casefold() in wanted}, key=str.casefold)
+            names = sorted({member.name for member in members if member.area.casefold() in wanted} | assigned, key=str.casefold)
             return names or options.staff
 
         codes = {member.code: member.name for member in members if member.code} | options.staff_codes
         return options.model_copy(
             update={
-                "sales_reps": names_in(options.sales_rep_areas),
-                "handlers": names_in(options.handler_areas),
+                "sales_reps": names_in(options.sales_rep_areas, sales_reps),
+                "handlers": names_in(options.handler_areas, handlers),
                 "people": sorted({member.name for member in members}, key=str.casefold),
                 "staff_codes": codes,
             }
@@ -1581,6 +1588,12 @@ class QuoteDraftController:
                 texts.append(REVIEW_UNREADABLE.format(name=attachment.file_name))
             elif without_quote and attachment.file_name not in described:
                 texts.append(REVIEW_PICTURE.format(name=attachment.file_name))
+        if not kind_without_quote:
+            texts += [
+                REVIEW_SMALL_LOGO.format(name=logo.file_name, width=logo.pixels[0], height=logo.pixels[1], least=MIN_LOGO_SIDE)
+                for logo in too_small_logos(attachment for mail in extraction.mails for attachment in mail.attachments)
+                if logo.pixels is not None
+            ]
         earlier = earlier_order(extraction.message) if without_quote and not kind_without_quote else None
         if earlier is not None:
             texts.append(REVIEW_EARLIER_NUMBER.format(number=earlier) if earlier and silent else REVIEW_EARLIER_ORDER)

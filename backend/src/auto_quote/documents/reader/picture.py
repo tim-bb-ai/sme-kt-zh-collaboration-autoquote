@@ -1,0 +1,57 @@
+import io
+import re
+
+from auto_quote.utils.untrusted import MAX_IMAGE_PIXELS
+
+
+# What the reader program needs for pictures (see worker.py). Kept free of other imports, as the program starts anew for each file.
+# Only the decoders for these are used, whatever the file really holds.
+PICTURE_FORMATS = ("PNG", "JPEG", "GIF", "BMP", "WEBP")
+# The commands of a PDF page that draw a line, an area, a shading or text.
+DRAWING = re.compile(rb"(?:^|[\s\])>])(?:S|s|f\*?|F|B\*?|b\*?|sh|Tj|TJ|'|\")(?=\s|$)")
+MAX_FORM_DEPTH = 5
+
+
+# Pillow opens the double pictures of some phones (MPO) as JPEG; «MPO» in the list above made it refuse every GIF, BMP and WebP.
+def open_picture(data: bytes):
+    from PIL import Image, WebPImagePlugin  # noqa: F401
+
+    image = Image.open(io.BytesIO(data), formats=PICTURE_FORMATS)
+    if image.width * image.height > MAX_IMAGE_PIXELS:
+        raise ValueError(f"{image.width} x {image.height} pixels")
+    return image
+
+
+# Only the head of the file is read, not the picture itself.
+def picture_size(data: bytes) -> tuple[int, int]:
+    return open_picture(data).size
+
+
+# The largest picture of a PDF whose first page holds nothing but pictures; None when it draws lines, areas or text itself.
+def pdf_picture_size(data: bytes) -> tuple[int, int] | None:
+    from pypdf import PdfReader
+
+    pages = PdfReader(io.BytesIO(data)).pages
+    if not pages:
+        return None
+    contents = pages[0].get_contents()
+    sizes = _only_pictures(contents.get_data() if contents is not None else b"", pages[0].get("/Resources"), MAX_FORM_DEPTH)
+    return max(sizes, key=max) if sizes else None
+
+
+# The sizes of all pictures the page or one of its forms shows; None as soon as something else is drawn.
+def _only_pictures(content: bytes, resources, depth: int) -> list[tuple[int, int]] | None:
+    if DRAWING.search(content) or depth == 0:
+        return None
+    sizes = []
+    objects = resources.get_object().get("/XObject") if resources is not None else None
+    for item in (objects.get_object() if objects is not None else {}).values():
+        item = item.get_object()
+        if item.get("/Subtype") == "/Image":
+            sizes.append((int(item["/Width"]), int(item["/Height"])))
+        elif item.get("/Subtype") == "/Form":
+            inner = _only_pictures(item.get_data(), item.get("/Resources"), depth - 1)
+            if inner is None:
+                return None
+            sizes += inner
+    return sizes

@@ -162,6 +162,13 @@ class StaffDirectory:
         designer = self._find(assignment.grafik) if assignment is not None else None
         return designer or next(iter(self.graphic_designers()), None)
 
+    # The salespeople and the order handlers the assignments name, whatever their area: the head of a team can work as either too.
+    def assigned_people(self) -> tuple[set[str], set[str]]:
+        assignments = self._assignments()
+        sales_reps = {member.name for assignment in assignments if (member := self._find(assignment.vk)) is not None}
+        handlers = {member.name for assignment in assignments if (member := self._find(assignment.abw)) is not None}
+        return sales_reps, handlers
+
     # Everyone of the graphics team, or only the short signs a local file lists (grafik.json: {"kuerzel": [...]}).
     def graphic_designers(self) -> list[StaffMember]:
         members = self.members()
@@ -185,18 +192,22 @@ class StaffDirectory:
             logger.warning(f"{file.name} could not be read: {e}")
             return []
 
-    # Read on every call, so a changed file counts at once.
     def _assignment(self, sales_rep: str) -> StaffAssignment | None:
         person = self.member(sales_rep)
-        file = self.folder / ASSIGNMENTS_FILE
-        if person is None or not file.is_file():
+        if person is None:
             return None
+        return next((assignment for assignment in self._assignments() if self._find(assignment.vk) == person), None)
+
+    # Read on every call, so a changed file counts at once.
+    def _assignments(self) -> list[StaffAssignment]:
+        file = self.folder / ASSIGNMENTS_FILE
+        if not file.is_file():
+            return []
         try:
-            assignments = StaffAssignments.model_validate_json(file.read_text(encoding="utf-8")).zuteilungen
+            return StaffAssignments.model_validate_json(file.read_text(encoding="utf-8")).zuteilungen
         except ValueError as e:
             logger.warning(f"{file.name} could not be read: {e}")
-            return None
-        return next((assignment for assignment in assignments if self._find(assignment.vk) == person), None)
+            return []
 
     # A person by name or short sign. A sign two people share fits nobody: the file has to give the name then.
     def _find(self, entry: str) -> StaffMember | None:

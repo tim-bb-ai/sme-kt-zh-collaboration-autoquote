@@ -1,5 +1,4 @@
 import colorsys
-import io
 import json
 import re
 from pathlib import Path
@@ -7,16 +6,14 @@ from pathlib import Path
 from loguru import logger
 
 from auto_quote.documents.reader.isolated import DocumentReadError, read_isolated
+from auto_quote.documents.reader.picture import open_picture
 from auto_quote.documents.reader.worker import PICTURE
-from auto_quote.utils.untrusted import MAX_IMAGE_PIXELS
 
 
 # Counts the print colours of a logo picture (PNG, JPG, GIF, BMP, WebP): the tool then quotes a print with that many colours instead
 # of guessing one (Tim, 10.12.2026, R01: both logos red and black, quoted 1-farbig). SVG files are read for their fill and stroke
 # colours (Tim, 11.12.2026, R03: a linked SVG logo, 2-farbig in the ERP); other vector files (AI, EPS, PDF) are not read.
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
-# Only the decoders for these are used, whatever the file really holds.
-PICTURE_FORMATS = ("PNG", "JPEG", "MPO", "GIF", "BMP", "WEBP")
 SVG_EXTENSION = ".svg"
 MAX_SIDE = 600
 # How much ink a pixel needs (0 paper, 1 full colour); lighter pixels are soft edges and are skipped.
@@ -60,12 +57,7 @@ def count_logo_colours(file_name: str, data: bytes) -> tuple[int, list[str]] | N
 
 # Runs in the reader program, see documents/reader/worker.py.
 def count_picture_colours(data: bytes) -> tuple[int, list[str]] | None:
-    from PIL import Image
-
-    image = Image.open(io.BytesIO(data), formats=PICTURE_FORMATS)
-    if image.width * image.height > MAX_IMAGE_PIXELS:
-        raise ValueError(f"{image.width} x {image.height} pixels")
-    image = image.convert("RGBA")
+    image = open_picture(data).convert("RGBA")
     image.thumbnail((MAX_SIDE, MAX_SIDE))
     width, height = image.size
     pixels = image.load()
