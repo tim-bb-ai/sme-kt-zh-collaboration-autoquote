@@ -22,7 +22,7 @@ from auto_quote.mail.addresses import is_no_reply_address, is_own_address
 from auto_quote.mail.attachments import SMALL_IMAGE_BYTES, classify_by_rule, is_image, read_attachment_text, safe_file_name
 from auto_quote.mail.logo_colours import count_logo_colours, logo_colours_line
 from auto_quote.mail.logo_links import download_logo, find_logo_links
-from auto_quote.mail.logo_size import logo_pixels, too_small_logos, with_vector_request
+from auto_quote.mail.logo_size import logos_unfit_for_print, measured_logo, with_print_data_note
 from auto_quote.mail.placeholders import person_details
 from auto_quote.mail.reader import IncomingMail, MailReadError, read_mail
 from auto_quote.mail.reply import Signature, build_reply_eml, signature_from_lines, signature_from_mail, signature_from_template
@@ -230,7 +230,7 @@ class MailRequestController:
                         update={"category": category, "category_source": CategorySource.SALESPERSON, "reason": "vom Verkauf gesetzt"}
                     )
                 attachments.append(attachment)
-            attachments = await asyncio.to_thread(_with_logo_pixels, self.requests_folder / mail.id, attachments)
+            attachments = await asyncio.to_thread(_with_measured_logos, self.requests_folder / mail.id, attachments)
             mails.append(mail.model_copy(update={"attachments": attachments}))
         if not found:
             raise NotFoundError("Attachment", attachment_id)
@@ -298,12 +298,12 @@ class MailRequestController:
             kind = QUOTE_FILE_NAMES[language]
             name = f"{kind}_{quote.number}.pdf" if quote.number else f"{kind}.pdf"
             attachments.append(OutgoingAttachment(file_name=name, content_type=PDF_MEDIA_TYPE, data=pdf))
-        # Logos too small to print: the customer is asked for vector data (Tim, 29.12.2026). Added here and not by the model, so the words
-        # stay the company's own.
-        logos = await asyncio.to_thread(self._too_small_logos, extraction.mails)
+        # Logos that cannot be printed as they are: the mail tells which data an order needs (Tim, 29.12.2026). Added here and not by the
+        # model, so the words stay the company's own.
+        logos = await asyncio.to_thread(self._logos_unfit_for_print, extraction.mails)
         if logos:
             mail_words = language if quote is not None else mail_language(extraction)
-            body = with_vector_request(body, len(logos), mail_words, before_closing=follow_up.type == FollowUpType.QUOTE)
+            body = with_print_data_note(body, len(logos), mail_words, before_closing=follow_up.type == FollowUpType.QUOTE)
         # The salesperson's name stands right below the closing greeting (Tim, 21.12.2026), above the signature.
         sales_rep = draft.header.sales_rep.strip() if draft is not None else ""
         member = self.staff_directory.member(sales_rep) if self.staff_directory is not None and sales_rep else None
@@ -326,10 +326,10 @@ class MailRequestController:
         number = f"_{quote.number}" if quote is not None and quote.number else ""
         return f"{kind}{number}_{date.today():%Y-%m-%d}.eml", eml
 
-    # The names of the logos to ask for again, each once. Mails from before 29.12.2026 are measured now.
-    def _too_small_logos(self, mails: list[ReceivedMail]) -> set[str]:
-        attachments = [item for mail in mails for item in _with_logo_pixels(self.requests_folder / mail.id, mail.attachments)]
-        return {attachment.file_name for attachment in too_small_logos(attachments)}
+    # The names of the logos an order needs in another form, each once. Mails from before 29.12.2026 are measured now.
+    def _logos_unfit_for_print(self, mails: list[ReceivedMail]) -> set[str]:
+        attachments = [item for mail in mails for item in _with_measured_logos(self.requests_folder / mail.id, mail.attachments)]
+        return {attachment.file_name for attachment in logos_unfit_for_print(attachments)}
 
     # The customer's mail as it came in, with its formatting and pictures; None when its file is gone.
     def _original(self, mail: ReceivedMail) -> IncomingMail | None:
@@ -671,7 +671,7 @@ class MailRequestController:
             )
         attachments += await self._linked_logos(incoming, folder, len(attachments), {item.file_name for item in attachments})
         attachments = await self._classify(incoming, attachments, texts)
-        attachments = await asyncio.to_thread(_with_logo_pixels, folder, attachments)
+        attachments = await asyncio.to_thread(_with_measured_logos, folder, attachments)
         return ReceivedMail(
             id=mail_id,
             file_name=file_name,
@@ -845,13 +845,18 @@ class MailRequestController:
 SALES_ANSWERS_HEADING = "=== Angaben des Verkaufs"
 
 
-# The attachments with the pixels of each logo that has none yet.
-def _with_logo_pixels(folder: Path, attachments: list[ReceivedAttachment]) -> list[ReceivedAttachment]:
+# The attachments with the size and fonts of each logo that was not measured yet.
+def _with_measured_logos(folder: Path, attachments: list[ReceivedAttachment]) -> list[ReceivedAttachment]:
     measured = []
     for attachment in attachments:
         path = folder / attachment.stored_name
-        if attachment.category == AttachmentCategory.LOGO and attachment.pixels is None and path.is_file():
-            attachment = attachment.model_copy(update={"pixels": logo_pixels(attachment.file_name, path.read_bytes())})
+        if (
+            attachment.category == AttachmentCategory.LOGO
+            and attachment.pixels is None
+            and attachment.live_fonts is None
+            and path.is_file()
+        ):
+            attachment = measured_logo(attachment, path.read_bytes())
         measured.append(attachment)
     return measured
 

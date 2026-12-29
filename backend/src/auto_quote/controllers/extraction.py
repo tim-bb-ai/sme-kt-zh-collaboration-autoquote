@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from loguru import logger
 from pydantic import BaseModel, ValidationError
 
-from auto_quote.controllers.customer_directory import CustomerDirectory
+from auto_quote.controllers.customer_directory import LIST_EVIDENCE, CustomerDirectory
 from auto_quote.controllers.onlineshop import without_link_variants
 from auto_quote.controllers.quote import QuoteController
 from auto_quote.controllers.quote_draft import (
@@ -401,7 +401,7 @@ class ExtractionController:
             **dict.fromkeys(STREET_FIELD_KEYS, found.street),
             **dict.fromkeys(POSTAL_CITY_FIELD_KEYS, found.postal_city),
         }
-        evidence = f"Kundenliste, Kunde {found.number}"
+        evidence = f"{LIST_EVIDENCE} {found.number}"
         return [
             field.model_copy(update={"value": known[field.key], "status": FieldStatus.FOUND, "evidence": evidence})
             if field.status in MISSING_STATUSES and known.get(field.key)

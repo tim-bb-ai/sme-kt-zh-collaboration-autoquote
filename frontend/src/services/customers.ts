@@ -1,6 +1,6 @@
 import { ApiClient } from "@/services/api";
 
-// A customer of bb's customer list (enventa export, local only in the backend's data/kunden folder).
+// A customer of bb's customer list (local only, in the backend's data/kunden folder).
 export interface Customer {
     number: string;
     company: string;
@@ -21,6 +21,9 @@ export interface Customer {
     language: string;
     // Currency of the customer (CHF, EUR, USD, GBP); empty when the list does not say.
     currency: string;
+    status: string;
+    // Set when the status is one the salesperson has to know about before the quote goes out.
+    status_note: string;
 }
 
 class CustomersService extends ApiClient {

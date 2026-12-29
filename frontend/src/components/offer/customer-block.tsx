@@ -189,6 +189,7 @@ export const CustomerBlock: FunctionComponent<{ workspace: QuoteWorkspace }> = (
                             >
                                 <span className="font-semibold">
                                     {found.number} · {found.company}
+                                    {found.status_note !== "" && <span className="ml-2 rounded bg-bb-gelb-50 px-2 py-0.5 text-xs font-normal">{found.status}</span>}
                                 </span>
                                 <span className="text-xs text-muted-foreground">
                                     {[found.street, [found.postal_code, found.city].filter((part) => part !== "").join(" ")].filter((part) => part !== "").join(", ")}

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from auto_quote.controllers.customer_directory import CustomerDirectory, is_customer_address
+from auto_quote.controllers.customer_directory import LIST_EVIDENCE, Customer, CustomerDirectory, is_customer_address
 from auto_quote.controllers.onlineshop import (
     FINISHING_SEPARATOR,
     FINISHING_TEXT_PREFIX,
@@ -37,7 +37,7 @@ from auto_quote.errors import ConflictError, NotFoundError
 from auto_quote.llm.llm import LLM, LLMMessage, LLMRole
 from auto_quote.mail.addresses import is_no_reply_address, is_own_address
 from auto_quote.mail.attachments import is_image
-from auto_quote.mail.logo_size import MIN_LOGO_SIDE, too_small_logos
+from auto_quote.mail.logo_size import MIN_LOGO_SIDE, logos_unfit_for_print
 from auto_quote.models.extraction import Extraction, ExtractionDatabase, PictureArticle
 from auto_quote.models.product import Product
 from auto_quote.models.quote import Quote, QuoteLine, QuoteLineType
@@ -149,8 +149,12 @@ REVIEW_UNREADABLE = (
     "Anhang «{name}» ist nicht lesbar (z. B. mit Passwort geschützt oder eingescannt). Bitte öffnen und prüfen, was darin steht."
 )
 REVIEW_SMALL_LOGO = (
-    "«{name}» ist für den Druck zu klein: {width} x {height} Pixel, die längere Seite braucht mindestens {least}. Die Antwortmail "
-    "bittet um vektorisierte Daten."
+    "«{name}» genügt für die Offerte, ist für den Druck aber zu klein: {width} x {height} Pixel, die längere Seite braucht mindestens "
+    "{least}. Die Antwortmail sagt, welche Daten es beim Auftrag braucht."
+)
+REVIEW_LIVE_FONTS = (
+    "«{name}» genügt für die Offerte, für den Druck sind die Schriften aber nicht vektorisiert. Die Antwortmail sagt, welche Daten es "
+    "beim Auftrag braucht."
 )
 REVIEW_PICTURE = "Anhang «{name}» ist ein Bild. Bitte anschauen, welcher Artikel gemeint ist."
 REVIEW_PICTURE_ARTICLE = "Foto «{name}»: {description}"
@@ -203,6 +207,14 @@ MAX_SHOWN_COLOURS = 12
 MAX_SIMILAR_NUMBERS = 3
 REVIEW_MISSING_PRODUCT = "Kein Shopartikel gefunden für «{description}»"
 REVIEW_SENDER = "Absender prüfen: {email} ist beim Kunden {company} ({number}) nicht hinterlegt, erkannt nur am Firmennamen"
+REVIEW_CUSTOMER_DOMAIN = (
+    "Kunde prüfen: {email} ist in der Kundenliste nicht hinterlegt. Erkannt nur an der Mail-Domain: {customer}. "
+    "Es kann auch eine andere Firma mit derselben Domain sein."
+)
+REVIEW_CUSTOMER_CHOICE = "Kunde wählen: Zur Anfrage passen {count} Kunden der Kundenliste: {customers}. Bitte die Kundennummer eintragen."
+REVIEW_CUSTOMER_POSSIBLE = "Kunde prüfen: Zur Mail-Domain passt nur {customer}, die Anfrage nennt aber «{company}». Darum nicht übernommen."
+REVIEW_CUSTOMER_STATUS = "Kunde {customer} ist in der Kundenliste als «{status}» geführt. {note}"
+MAX_SHOWN_CUSTOMERS = 4
 REVIEW_CUSTOMER_QUESTION = "{question}"
 REVIEW_EMPTY_LINE = "Leere Zeile «{description}» ohne Artikel und ohne Preis weggelassen; bitte prüfen, ob sie in die Offerte gehört"
 REVIEW_GRAPHIC_LINE = (
@@ -514,12 +526,21 @@ class QuoteDraftController:
     # A draft without customer number takes the customer of the list that fits the request (CustomerDirectory.match), as choosing it in
     # the customer field does: number, company and address from the list; e-mail and phone of the request stay, they are the contact's.
     # Header fields only where the draft has none yet; currency and language stay as the request has them.
-    def _with_known_customer(self, draft: QuoteDraft) -> QuoteDraft:
-        if self.customer_directory is None or draft.customer.number:
+    # The company the request itself names decides how sure that is, not one the list filled in.
+    def _with_known_customer(self, draft: QuoteDraft, extraction: Extraction) -> QuoteDraft:
+        if self.customer_directory is None:
             return draft
-        found = self.customer_directory.match(draft.customer.email, draft.customer.company or draft.customer_name)
+        if draft.customer.number:
+            return self._with_customer_points(draft, _status_points(self.customer_directory.find(draft.customer.number)))
+        email = draft.customer.email
+        is_from_list = any(
+            field.key in COMPANY_FIELD_KEYS and (field.evidence or "").startswith(LIST_EVIDENCE) for field in extraction.fields
+        )
+        company = "" if is_from_list else draft.customer.company or draft.customer_name
+        match = self.customer_directory.recognise(email, company)
+        found = match.customer
         if found is None:
-            return draft
+            return self._with_customer_points(draft, _choice_points(match.candidates, company))
         customer = draft.customer.model_copy(
             update={
                 key: value
@@ -535,10 +556,11 @@ class QuoteDraftController:
                 if value
             }
         )
-        handler = self.get_header_options().staff_codes.get(found.handler, "")
         # A house account of the list is no VK: the field stays empty and is asked for.
         is_person = self.staff_directory is None or not self.staff_directory.lacks_sales_rep(found.sales_rep)
         sales_rep = found.sales_rep if is_person else ""
+        # An ABW the list names by a sign nobody has is the one who works with the VK.
+        handler = self.get_header_options().staff_codes.get(found.handler, "") or self._handler_for(sales_rep)
         header = draft.header.model_copy(
             update={
                 key: value
@@ -549,13 +571,22 @@ class QuoteDraftController:
         logger.info(
             f"Customer {found.number} taken from the customer list for the request of {draft.customer.email or draft.customer.company}"
         )
-        review_items = list(draft.review_items)
-        email = draft.customer.email
+        points = _status_points(found)
+        if match.only_domain:
+            points.append(REVIEW_CUSTOMER_DOMAIN.format(email=email, customer=_customer_line(found)))
         # Anyone can write a known company's name into a mail, so sales looks at the sender before the quote goes out.
-        if email and not is_own_address(email, self.own_mail_domains) and not is_customer_address(found, email):
-            text = REVIEW_SENDER.format(company=found.company, number=found.number, email=email)
-            review_items.append(ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=text))
-        return draft.model_copy(update={"customer": customer, "header": header, "review_items": review_items})
+        elif email and not is_own_address(email, self.own_mail_domains) and not is_customer_address(found, email):
+            points.append(REVIEW_SENDER.format(company=found.company, number=found.number, email=email))
+        return self._with_customer_points(draft.model_copy(update={"customer": customer, "header": header}), points)
+
+    def _with_customer_points(self, draft: QuoteDraft, points: list[str]) -> QuoteDraft:
+        known = {item.text for item in draft.review_items}
+        items = [
+            ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=text, about_customer=True)
+            for text in points
+            if text not in known
+        ]
+        return draft.model_copy(update={"review_items": [*draft.review_items, *items]}) if items else draft
 
     async def get_draft(self, extraction_id: str) -> QuoteDraft:
         extraction = await self.extraction_database.get_extraction_by_id(extraction_id)
@@ -592,7 +623,7 @@ class QuoteDraftController:
                     else draft.reply_articles,
                 }
             )
-        return await self._save(extraction_id, self._with_known_customer(self._with_creator(draft, extraction.created_by)))
+        return await self._save(extraction_id, self._with_known_customer(self._with_creator(draft, extraction.created_by), extraction))
 
     # Makes the draft again from the latest quote of the model; customer number, e-mail, phone and the ERP handovers stay.
     async def reset_draft(self, extraction_id: str) -> QuoteDraft:
@@ -606,6 +637,11 @@ class QuoteDraftController:
         changes = draft_update.model_dump(exclude_none=True, exclude={"customer", "header"})
         if draft_update.customer is not None:
             changes["customer"] = draft.customer.model_copy(update=draft_update.customer.model_dump(exclude_none=True))
+            if self.customer_directory is not None and changes["customer"].number != draft.customer.number:
+                # The salesperson chose the customer: the points about the one before are answered.
+                others = [item for item in draft.review_items if not item.about_customer]
+                points = _status_points(self.customer_directory.find(changes["customer"].number))
+                changes["review_items"] = self._with_customer_points(draft.model_copy(update={"review_items": others}), points).review_items
         if draft_update.header is not None:
             header_changes = draft_update.header.model_dump(exclude_none=True)
             if "delivery_text_1" in header_changes:
@@ -1590,9 +1626,10 @@ class QuoteDraftController:
                 texts.append(REVIEW_PICTURE.format(name=attachment.file_name))
         if not kind_without_quote:
             texts += [
-                REVIEW_SMALL_LOGO.format(name=logo.file_name, width=logo.pixels[0], height=logo.pixels[1], least=MIN_LOGO_SIDE)
-                for logo in too_small_logos(attachment for mail in extraction.mails for attachment in mail.attachments)
-                if logo.pixels is not None
+                REVIEW_LIVE_FONTS.format(name=logo.file_name)
+                if logo.pixels is None
+                else REVIEW_SMALL_LOGO.format(name=logo.file_name, width=logo.pixels[0], height=logo.pixels[1], least=MIN_LOGO_SIDE)
+                for logo in logos_unfit_for_print(attachment for mail in extraction.mails for attachment in mail.attachments)
             ]
         earlier = earlier_order(extraction.message) if without_quote and not kind_without_quote else None
         if earlier is not None:
@@ -2070,6 +2107,28 @@ def _titled_articles(positions: list[DraftPosition]) -> list[str]:
 
 def _question_items(texts: list[str]) -> list[ReviewItem]:
     return [ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=text) for text in dict.fromkeys(texts) if text]
+
+
+def _customer_line(customer: Customer) -> str:
+    return f"{customer.number} {customer.company}, {customer.city}" if customer.city else f"{customer.number} {customer.company}"
+
+
+def _status_points(customer: Customer | None) -> list[str]:
+    if customer is None or not customer.status_note:
+        return []
+    return [REVIEW_CUSTOMER_STATUS.format(customer=_customer_line(customer), status=customer.status, note=customer.status_note)]
+
+
+# No customer was taken from the list: the ones it could be, for the salesperson to choose.
+def _choice_points(candidates: list[Customer], company: str) -> list[str]:
+    if not candidates:
+        return []
+    if len(candidates) == 1:
+        return [REVIEW_CUSTOMER_POSSIBLE.format(customer=_customer_line(candidates[0]), company=company.strip())]
+    shown = "; ".join(_customer_line(customer) for customer in candidates[:MAX_SHOWN_CUSTOMERS])
+    if len(candidates) > MAX_SHOWN_CUSTOMERS:
+        shown = f"zum Beispiel {shown}"
+    return [REVIEW_CUSTOMER_CHOICE.format(count=len(candidates), customers=shown)]
 
 
 def _open_missing(draft: QuoteDraft) -> list[ReviewItem]:

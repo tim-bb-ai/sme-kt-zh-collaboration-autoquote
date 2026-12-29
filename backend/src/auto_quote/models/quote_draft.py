@@ -51,6 +51,8 @@ class ReviewItem(BaseModel):
     resolved: bool = False
     # Goes to QuoteDraft.customer_notes when a position answers the point (see MissingProduct.customer_note).
     customer_note: str = ""
+    # The point is about which customer the quote is for; another customer number answers it.
+    about_customer: bool = False
 
 
 class DraftCustomer(BaseModel):

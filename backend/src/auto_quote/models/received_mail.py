@@ -38,6 +38,8 @@ class ReceivedAttachment(BaseModel):
     has_text: bool = False
     # Width and height of a logo picture; None for vector files, other attachments and mails from before 29.12.2026.
     pixels: tuple[int, int] | None = None
+    # Whether a PDF logo still has fonts instead of outlines; None as long as the logo was not measured.
+    live_fonts: bool | None = None
     # File name in the run's folder.
     stored_name: str
 
