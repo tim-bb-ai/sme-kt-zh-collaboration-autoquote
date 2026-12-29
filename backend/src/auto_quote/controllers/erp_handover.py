@@ -160,7 +160,9 @@ class ErpHandoverController:
                 shutil.copyfile(source, folder / document.file)
         # The JSON file comes last and appears at once (written under another name, then renamed), so the robot never reads half a file.
         partial = folder / f"{PACKAGE_FILE_NAME}.part"
-        partial.write_text(json.dumps(typed_safely(package.model_dump(mode="json")), ensure_ascii=False, indent=2), encoding="utf-8")
+        # What the Liefertext was picked for only concerns the tool.
+        content = package.model_dump(mode="json", exclude={"header": {"delivery_text_basis"}})
+        partial.write_text(json.dumps(typed_safely(content), ensure_ascii=False, indent=2), encoding="utf-8")
         partial.rename(folder / PACKAGE_FILE_NAME)
         logger.info(f"Quote {draft.number} handed over to the ERP in {folder}")
 

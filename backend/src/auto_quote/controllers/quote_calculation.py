@@ -532,6 +532,8 @@ class QuoteCalculationController:
         components: list[CalculatedComponent] | None = None
         note = ""
         cost_complete = True
+        price_hints: list[str] = []
+        shop_info = ""
         if article is not None and article.components:
             components = [
                 component.model_copy(update={"source": component.source or ERP_SOURCE})
@@ -551,10 +553,13 @@ class QuoteCalculationController:
             components = shop_calculation.components
             note = shop_calculation.note
             cost_complete = shop_calculation.cost_complete
+            price_hints = shop_calculation.price_hints
+            shop_info = shop_calculation.shop_info
         elif reference and self.price_list_controller is not None:
             components = self.price_list_controller.calculate(reference, line.quantity, line.finishing, line.finishing_sides)
             note = self.price_list_controller.provisional_note(reference)
-        return self.complete_line(line, components or [], edits, note, cost_complete, without_ancillary, position)
+        calculation = self.complete_line(line, components or [], edits, note, cost_complete, without_ancillary, position)
+        return calculation.model_copy(update={"checks": [*price_hints, *calculation.checks], "shop_info": shop_info})
 
 
 def _other_setup_article(rule: SetupArticleRule, settings: PkonfigArticles, known: set[str]) -> str:

@@ -278,7 +278,7 @@ class QuoteController:
             product = by_reference.get(line.product_reference or "")
             if not order.tier or product is None:
                 continue
-            text = _variant_text(line)
+            text = line.variant_text
             alone = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, text)
             together = self._price_line(product, line.quantity, line.finishing, line.finishing_sides, text, order)
             if not alone or together is None:
@@ -320,7 +320,7 @@ class QuoteController:
         for article in dict.fromkeys(colour.article for colour, order in zip(colours, orders, strict=True) if order.tier):
             members = [index for index, colour in enumerate(colours) if colour.article == article]
             reference = lines[members[0]].product_reference or ""
-            minimum = max(shop.minimum_quantity(reference, _variant_text(lines[index])) for index in members)
+            minimum = max(shop.minimum_quantity(reference, lines[index].variant_text) for index in members)
             wanted = [lines[index].quantity for index in members]
             if not shop.counts_colours_together(reference) or min(wanted) >= minimum:
                 continue
@@ -405,7 +405,7 @@ class QuoteController:
                 lines.append(line)
                 continue
             title = _line_title(line)
-            variant_text = _variant_text(line)
+            variant_text = line.variant_text
             of_order = colour_quantities[index] if index < len(colour_quantities) else None
             # Without a quantity in the request, one the model wrote is made up.
             quantity = 0 if quantity_missing else line.quantity
@@ -586,11 +586,6 @@ class QuoteController:
 # least is the smallest total of a position when the minimum stays below it, 0 when the finishing needs more pieces.
 def _line_title(line: QuoteLine) -> str:
     return line.description.strip().splitlines()[0] if line.description.strip() else line.product_reference or ""
-
-
-# The text that picks the variant of a shop article: its colour and its details.
-def _variant_text(line: QuoteLine) -> str:
-    return f"Artikelfarbe {line.colour}\n{line.details}" if line.colour else line.details
 
 
 def _francs(amount: float) -> str:

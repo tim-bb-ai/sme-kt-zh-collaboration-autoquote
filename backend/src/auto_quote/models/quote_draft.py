@@ -86,6 +86,8 @@ class DraftHeader(BaseModel):
     # positions until the salesperson chooses a text. The note says why, so nobody has to look it up in the shop.
     delivery_text_auto: bool = False
     delivery_text_note: str = ""
+    # The positions the pick was made for: the text changes with them, not with the day the quote is opened. Empty in older quotes.
+    delivery_text_basis: str = ""
 
 
 # A Liefertext for delivery times up to a number of days (calendar days, as the shop counts them); the first rule that fits wins.

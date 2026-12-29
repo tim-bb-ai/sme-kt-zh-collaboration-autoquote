@@ -459,10 +459,10 @@ class ExtractionController:
                     questions.append(SIZES_PRICE.format(sizes=", ".join(prices[0][1]), others=others))
                     break
         wish = next((str(field.value) for field in fields if field.key in WISH_DATE_FIELD_KEYS and field.value), "")
-        days = shop.order_delivery_days(lines) if shop is not None and wish else 0
-        late = late_wish(wish, _mail_day(message), days, date.today())
-        if late is not None:
-            notes.append(LATE_WISH_NOTE.format(wish=wish, earliest=f"{late[1]:%d.%m.%Y}"))
+        # Only a date the shop shows the customer too, for every article of the request (Tim, 29.12.2026).
+        delivery = shop.quote_delivery(quote) if shop is not None and wish else None
+        if delivery is not None and delivery.shown and late_wish(wish, _mail_day(message), delivery.time.earliest, date.today()):
+            notes.append(LATE_WISH_NOTE.format(wish=wish, earliest=f"{delivery.time.earliest:%d.%m.%Y}"))
         return questions, notes
 
     async def _extract_fields(self, extraction_configuration: ExtractionConfiguration, message: str) -> list[ExtractedField]:

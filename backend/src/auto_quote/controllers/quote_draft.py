@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 import re
@@ -13,6 +14,7 @@ from auto_quote.controllers.onlineshop import (
     FINISHING_SEPARATOR,
     FINISHING_TEXT_PREFIX,
     OnlineshopController,
+    OrderDelivery,
     picture_variant_numbers,
     split_finishing_codes,
     variant_colour_text,
@@ -77,7 +79,6 @@ from auto_quote.utils.request_checks import (
     FINISHING_KINDS,
     PRINT_INCLUDED,
     earlier_order,
-    earliest_delivery,
     is_other_finishing,
     late_wish,
     names_article,
@@ -175,10 +176,19 @@ REVIEW_SIZES = (
 )
 REVIEW_WISH_PAST = "Wunschtermin {wish} liegt in der Vergangenheit. Bitte beim Kunden nachfragen."
 REVIEW_WISH_LATE = (
-    "Wunschtermin {wish} reicht nicht: Gemäss Shop dauert es ab Bestellung {days}, also bis {earliest}. Die Antwortmail nennt dem "
-    "Kunden diesen Termin."
+    "Wunschtermin {wish} reicht nicht: Gemäss Shop ist die Lieferung ca. {earliest} bis {latest} möglich, wenn der Kunde heute bestellt."
 )
-REVIEW_WISH_OPEN = "Wunschtermin des Kunden: «{wish}». Gemäss Shop dauert es ab Bestellung {days}. Bitte prüfen, ob das reicht."
+# DraftHeader.delivery_text_basis of a pick made while the shop could not be read.
+UNREAD_BASIS = "export"
+# Part of every DraftHeader.delivery_text_basis: a new number lets the tool pick again where it picked by an older rule.
+DELIVERY_RULE = "ohne Zuschlag"
+WISH_IN_MAIL = " Die Antwortmail nennt dem Kunden den {earliest}."
+# Only a date the shop shows the customer too goes into the mail (Tim, 29.12.2026).
+WISH_NOT_IN_MAIL = " Die Antwortmail nennt keinen Termin, weil der Shop nicht für alle Artikel einen zeigt. Bitte den Termin selbst klären."
+REVIEW_WISH_OPEN = (
+    "Wunschtermin des Kunden: «{wish}». Gemäss Shop ist die Lieferung ca. {earliest} bis {latest} möglich, wenn der Kunde heute bestellt. "
+    "Bitte prüfen, ob das reicht."
+)
 REVIEW_SAMPLE = "Der Kunde wünscht ein Muster. Die Mail ans Musterlager erstellt der Knopf «Muster bestellen» oben."
 SAMPLE_QUESTION = re.compile(r"muster|sample|échantillon|campion", re.IGNORECASE)
 FINISHING_QUESTION = re.compile(r"veredel|technik", re.IGNORECASE)
@@ -416,6 +426,9 @@ class QuoteDraftController:
             return header
         # (days, reason) of every article; None where its delivery time is not known.
         times: list[tuple[DraftPosition, tuple[int, str] | None]] = []
+        # What the times rest on, see DraftHeader.delivery_text_basis.
+        basis: list[tuple] = [(DELIVERY_RULE,)]
+        read_live = True
         for position in draft.positions:
             if position.type != QuoteLineType.PRODUCT or position.closing or position.ancillary_for:
                 continue
@@ -423,9 +436,20 @@ class QuoteDraftController:
                 if self.onlineshop_controller is None:
                     continue
                 time = self.onlineshop_controller.delivery_time(
-                    position.product_reference, position.quantity, position.finishing, position.finishing_sides
+                    position.product_reference,
+                    position.quantity,
+                    position.finishing,
+                    position.finishing_sides,
+                    position.variant_text,
                 )
-                times.append((position, (time.days, _shop_reason(time, position)) if time is not None else None))
+                # The rules count calendar days. Not those until today's date in the shop: a quote opened later would change its text.
+                # Nor the days the shop adds at the moment, while suppliers are on holiday (Tim, 29.12.2026); the note names them.
+                days = _calendar_days(time.days - time.extra_days) if time is not None else 0
+                times.append((position, (days, _shop_reason(time, position)) if time is not None else None))
+                basis.append(
+                    (position.product_reference, position.quantity, position.finishing, position.finishing_sides, position.variant_text)
+                )
+                read_live &= time is None or time.read_at is not None
             else:
                 # A supplier's own delivery time (offer, URL) where it gives one (Tim, 14.12.2026: «wenn man es sieht direkt diese
                 # nehmen wenn nicht bitte leerlassen und hinweisen»).
@@ -436,6 +460,7 @@ class QuoteDraftController:
                     days = options.production_time_min_days
                     reason += ", nur Produktionszeit"
                 times.append((position, (days, reason) if days is not None else None))
+                basis.append((position.product_reference, given))
         if not times:
             return header.model_copy(update={"delivery_text_note": ""})
         unknown = [position for position, time in times if time is None]
@@ -453,7 +478,19 @@ class QuoteDraftController:
         note = f"{reason}{duration} → «{rule.text}»"
         if header.delivery_text_1 and not header.delivery_text_auto:
             return header.model_copy(update={"delivery_text_note": note})
-        return header.model_copy(update={"delivery_text_1": rule.text, "delivery_text_auto": True, "delivery_text_note": note})
+        text, key = rule.text, hashlib.sha256(repr(basis).encode()).hexdigest()[:16]
+        if header.delivery_text_1 and header.delivery_text_basis in ("", key):
+            # The customer may have the quote already: opened on a later day it keeps its text, the note says what the shop shows now.
+            text = header.delivery_text_1
+            if not read_live and header.delivery_text_note:
+                note = header.delivery_text_note
+            elif text != rule.text:
+                note = f"Text vom Erstellen der Offerte. Heute gilt: {note}"
+        elif not read_live:
+            # Without the shop the time is a guess from the export, picked again as soon as the shop can be read.
+            key = UNREAD_BASIS
+        changes = {"delivery_text_1": text, "delivery_text_auto": True, "delivery_text_note": note, "delivery_text_basis": key}
+        return header.model_copy(update=changes)
 
     # The person who started the run is the VK, with the ABW who works with them (Tim, 15.12.2026); this comes before the VK and ABW of
     # the customer list. Without a person the fields stay as they are.
@@ -1189,6 +1226,8 @@ class QuoteDraftController:
                 }
             )
         draft = draft.model_copy(update={"positions": await self._postage_line(draft)})
+        # The Liefertext is saved with the positions it was picked for, so it stays when the quote is opened on a later day.
+        draft = draft.model_copy(update={"header": self._with_delivery_suggestion(draft, self.get_header_options())})
         extraction = await self.extraction_database.save_draft(extraction_id, draft)
         assert extraction.draft is not None
         return self._with_header_defaults(extraction.draft)
@@ -1477,7 +1516,7 @@ class QuoteDraftController:
         review_items = [
             *self._checks_of_mail(extraction, values, asked, [product.description for product in quote.missing_products]),
             *[ReviewItem(id=generate_id(), kind=ReviewKind.QUESTION_FOR_SALES, text=question) for question in questions],
-            *self._checks_of_positions(extraction, values, list(zip(lines, positions, strict=True)), asked),
+            *self._checks_of_positions(extraction, values, list(zip(lines, positions, strict=True)), asked, quote),
             *[
                 await self._missing_product_item(product.description, product.quantity, product.customer_note)
                 for product in quote.missing_products
@@ -1558,7 +1597,7 @@ class QuoteDraftController:
     # Where the positions differ from what the request wants: colour, finishing, sizes, delivery date and samples. What the model already
     # asks (asked) is not said twice.
     def _checks_of_positions(
-        self, extraction: Extraction, values: dict[str, str], pairs: list[tuple[QuoteLine, DraftPosition]], asked: str
+        self, extraction: Extraction, values: dict[str, str], pairs: list[tuple[QuoteLine, DraftPosition]], asked: str, quote: Quote
     ) -> list[ReviewItem]:
         shop = self.onlineshop_controller
         if shop is None:
@@ -1586,7 +1625,8 @@ class QuoteDraftController:
                 texts.append(self._finishing_check(position, title, wanted))
         if self.quote_controller.sizes_open(extraction.fields, [line for line, _ in shop_pairs]):
             texts += self._size_checks([position for _, position in shop_pairs])
-        texts += [self._wish_date_check(extraction, _first(values, WISH_DATE_FIELD_KEYS), [position for _, position in shop_pairs])]
+        wish = _first(values, WISH_DATE_FIELD_KEYS)
+        texts += [self._wish_date_check(extraction, wish, shop.quote_delivery(quote) if wish else None)]
         if _first(values, SAMPLE_FIELD_KEYS).casefold() == "true" and not SAMPLE_QUESTION.search(asked):
             texts.append(REVIEW_SAMPLE)
         return _question_items(texts)
@@ -1607,25 +1647,27 @@ class QuoteDraftController:
             return ""
         return REVIEW_OTHER_FINISHING.format(title=title, wanted=wanted, technique=", ".join(chosen), options=options)
 
-    # The wished date against the longest delivery time of the shop articles, counted from today; «morgen» counts from the day of the mail.
-    def _wish_date_check(self, extraction: Extraction, wish: str, positions: list[DraftPosition]) -> str:
-        shop, today = self.onlineshop_controller, date.today()
-        if not wish or shop is None:
+    # The wished date against the delivery date of the slowest shop article, for an order of today; «morgen» counts from the day of the mail.
+    def _wish_date_check(self, extraction: Extraction, wish: str, delivery: OrderDelivery | None) -> str:
+        today = date.today()
+        if not wish:
             return ""
-        days = shop.order_delivery_days([position.to_quote_line() for position in positions])
+        shop_dates = (
+            {"earliest": f"{delivery.time.earliest:%d.%m.%Y}", "latest": f"{delivery.time.latest:%d.%m.%Y}"} if delivery is not None else {}
+        )
         sent = next((mail.sent_at[:10] for mail in reversed(extraction.mails) if mail.sent_at), "")
         sent_day = date.fromisoformat(sent) if sent else None
         wished = wish_date(wish, sent_day or today)
         if wished is None:
-            return REVIEW_WISH_OPEN.format(wish=wish, days=_days(days)) if days else ""
+            return REVIEW_WISH_OPEN.format(wish=wish, **shop_dates) if shop_dates else ""
         shown = f"{wished:%d.%m.%Y}"
         if not wish.strip().startswith(wished.isoformat()):
             shown = f"«{wish}» ({shown})"
         if wished < today:
             return REVIEW_WISH_PAST.format(wish=shown)
-        if late_wish(wish, sent_day, days, today) is None:
+        if delivery is None or not late_wish(wish, sent_day, delivery.time.earliest, today):
             return ""
-        return REVIEW_WISH_LATE.format(wish=shown, days=_days(days), earliest=f"{earliest_delivery(days, today):%d.%m.%Y}")
+        return (REVIEW_WISH_LATE + (WISH_IN_MAIL if delivery.shown else WISH_NOT_IN_MAIL)).format(wish=shown, **shop_dates)
 
     # The sizes the customer did not name, once per article, with the prices of the sizes where they differ.
     def _size_checks(self, positions: list[DraftPosition]) -> list[str]:
@@ -2231,15 +2273,25 @@ def _customer_from_quote(quote: Quote) -> DraftCustomer:
     )
 
 
-# Why Liefertext 1 is what the tool picked, in the shop's terms, e.g. «Gemäss Shop (<article>, 250 Stk.): Lieferfrist 20 Tage +
-# Transport 3 Tage + Druck 5 Tage = 28 Tage (ca. 4 Wochen) → «…»».
+# Why Liefertext 1 is what the tool picked, in the shop's terms, e.g. «Gemäss Shop live (<article>, 250 Stk.): 16 Arbeitstage
+# (Transport 16), ohne den Zuschlag von 10 Arbeitstagen, den der Shop im Moment rechnet (dort ca. 05.02.2027 bis 08.02.2027)».
 def _shop_reason(time: ShopDeliveryTime, position: DraftPosition) -> str:
-    parts = [f"{'Shop-Standard' if time.default else 'Lieferfrist'} {_days(time.article_days)}"]
-    if time.transport_days:
-        parts.append(f"Transport {_days(time.transport_days)}")
-    if time.print_days:
-        parts.append(f"Druck {_days(time.print_days)}")
-    return f"Gemäss Shop ({position.product_reference}, {position.quantity:g} Stk.): {' + '.join(parts)}"
+    parts = [("Shop-Standard" if time.default else "Lieferfrist", time.article_days), ("Transport", time.transport_days)]
+    parts += [("Direktversand", time.dropshipping_days), ("Druck", time.print_days)]
+    counted = " + ".join(f"{name} {days}" for name, days in parts if days).replace("+ Direktversand -", "− Direktversand ")
+    source = "Gemäss Shop live" if time.read_at is not None else "Shop nicht lesbar, gemäss PIM-Export"
+    dates = f"ca. {time.earliest:%d.%m.%Y} bis {time.latest:%d.%m.%Y}"
+    reason = (
+        f"{source} ({position.product_reference}, {position.quantity:g} Stk.): {_working_days(time.days - time.extra_days)} ({counted})"
+    )
+    if time.extra_days:
+        added = _working_days(time.extra_days).replace("Arbeitstage", "Arbeitstagen")
+        return f"{reason}, ohne den Zuschlag von {added}, den der Shop im Moment rechnet (dort {dates})"
+    return f"{reason}, {dates}" if time.read_at is not None else reason
+
+
+def _working_days(days: int) -> str:
+    return f"{days} {'Arbeitstag' if days == 1 else 'Arbeitstage'}"
 
 
 def _supplier_reason(given: str, position: DraftPosition) -> str:
@@ -2274,10 +2326,15 @@ def supplier_delivery_days(text: str, today: date) -> int | None:
         if word.startswith(("woche", "week")):
             found.append(number * DAYS_PER_WEEK)
         elif word.startswith(("arbeitstag", "werktag", "working", "business")):
-            found.append(math.ceil(number * DAYS_PER_WEEK / WORKING_DAYS_PER_WEEK))
+            found.append(_calendar_days(number))
         else:
             found.append(number)
     return max(found) if found else None
+
+
+# Working days as calendar days, five to a week.
+def _calendar_days(working_days: int) -> int:
+    return math.ceil(working_days * DAYS_PER_WEEK / WORKING_DAYS_PER_WEEK)
 
 
 def _days(days: int) -> str:

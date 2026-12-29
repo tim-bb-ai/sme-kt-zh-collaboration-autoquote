@@ -110,8 +110,10 @@ class LineCalculation(BaseModel):
     quoted_margin_percent: float | None = None
     # The Memo field of the P-Konfig, filled live by the local extensions (e.g. the CO2 of the calculation); handed over to the ERP.
     memo: str = ""
-    # Points to check for this calculation (from the local extensions), shown under «Zu prüfen» until marked done.
+    # Points to check for this calculation (doubtful prices, the local extensions), shown under «Zu prüfen» until marked done.
     checks: list[str] = []
+    # Stock and delivery date of a shop article as the shop shows them today, on the salesperson's screen only.
+    shop_info: str = ""
 
 
 class QuoteCalculation(BaseModel):

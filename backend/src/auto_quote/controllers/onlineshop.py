@@ -3,8 +3,8 @@ import json
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from math import ceil
 from pathlib import Path
 
@@ -12,10 +12,10 @@ from loguru import logger
 
 from auto_quote.errors import ConfigurationFileError
 from auto_quote.models.product import Product, ProductDatabase, ProductInput
-from auto_quote.models.quote import QuoteLine, ShopAlternative
+from auto_quote.models.quote import Quote, QuoteLineType, ShopAlternative
 from auto_quote.models.quote_calculation import CalculatedComponent, CalculationComponent
 from auto_quote.onlineshop.catalogue import build_shop_product, format_finishings, is_shop_product
-from auto_quote.onlineshop.live import LiveShopPrices
+from auto_quote.onlineshop.live import LiveArticle, LiveShopPrices
 from auto_quote.onlineshop.models import (
     ExchangeRates,
     ImportedShopFile,
@@ -27,6 +27,7 @@ from auto_quote.onlineshop.models import (
     ShopIndex,
     ShopVariant,
 )
+from auto_quote.onlineshop.price_checks import PreviousPrices, compare_exports, pieces
 from auto_quote.onlineshop.pricing import (
     ShopPricing,
     article_supplier,
@@ -38,6 +39,7 @@ from auto_quote.onlineshop.pricing import (
     sales_exchange_rate,
     stock_text,
     tier_for,
+    with_live_stock,
 )
 from auto_quote.onlineshop.reader import read_shop_export
 from auto_quote.onlineshop.search import (
@@ -52,6 +54,7 @@ from auto_quote.onlineshop.search import (
 )
 from auto_quote.price_lists.calculation import calculate_components, decimal, round_cent
 from auto_quote.price_lists.catalogue import is_price_list_product
+from auto_quote.utils.delivery_dates import delivery_window
 from auto_quote.utils.finishing_text import finishing_lines, finishing_text_lines, with_finishing_lines
 from auto_quote.utils.offer_text import finishing_parts
 from auto_quote.utils.product_reference import normalize_product_reference
@@ -78,6 +81,10 @@ ALTERNATIVE_COUNT = 2
 MAX_BUDGET_QUANTITY = 1_000_000
 ALTERNATIVE_CANDIDATES = 20
 SHOP_DEFAULT_DELIVERY_DAYS = 20
+# Beside the index: the prices of the export before that changed a lot (see onlineshop/price_checks.py).
+PREVIOUS_PRICES_FILE = "preise_vorher.json"
+# How many alternatives are looked up in the shop for their stock of today; each takes a second or two.
+LIVE_ALTERNATIVES = 4
 FINISHING_TEXT_PREFIX = "Veredelung: "
 UNNAMED_TECHNIQUE = "Druck"
 _FINISHING_PART = re.compile(r"veredelung\s*\d*\s*:", re.IGNORECASE)
@@ -122,6 +129,18 @@ class ShopLineCalculation:
     components: list[CalculatedComponent]
     note: str
     cost_complete: bool
+    # Points to check: prices that are probably typing errors in the PIM.
+    price_hints: list[str] = field(default_factory=list)
+    # Stock and delivery date as the shop shows them today.
+    shop_info: str = ""
+
+
+# How long the shop articles of an order take: the slowest one decides.
+@dataclass
+class OrderDelivery:
+    time: ShopDeliveryTime
+    # The shop shows the customer the date of every article.
+    shown: bool
 
 
 class OnlineshopController:
@@ -136,12 +155,16 @@ class OnlineshopController:
         self.source_folder = source_folder
         self.data_file = data_file
         self.config_file = config_file
+        # References of the lines that are no articles (postage, ancillary costs; see QuoteTemplate), set where the template is loaded.
+        self.service_line_prefixes: list[str] = []
         self._index: ShopIndex | None = None
         self._index_mtime: float | None = None
         self._covered: set[str] = set()
         # Supplier article numbers (without separators) -> (shop article, variant or "" for the article number alone).
         self._numbers: dict[str, list[tuple[str, str]]] = {}
         self._live: LiveShopPrices | None = None
+        self._previous: PreviousPrices | None = None
+        self._previous_mtime: float | None = None
         self._search: ShopSearch | None = None
         self._supplier_name_index: ShopIndex | None = None
         self._supplier_name_cache: dict[str, str] = {}
@@ -175,6 +198,7 @@ class OnlineshopController:
                 kept += 1
         removed = [product.id for key, product in existing.items() if is_shop_product(product.spec) and key not in seen]
         await self.product_database.apply_product_changes(created=created, updated=updated, deleted=removed)
+        await asyncio.to_thread(self._save_previous_prices, index)
         await asyncio.to_thread(self._save, index)
         self.get_config()
         return ShopImportResult(
@@ -207,6 +231,34 @@ class OnlineshopController:
             self._numbers = _supplier_numbers(self._index)
         return self._index
 
+    @property
+    def _previous_prices_file(self) -> Path:
+        return self.data_file.parent / PREVIOUS_PRICES_FILE
+
+    # The prices of the export before that changed a lot, for the points to check; empty without them.
+    def _previous_prices(self) -> PreviousPrices:
+        path = self._previous_prices_file
+        mtime = path.stat().st_mtime if path.is_file() else None
+        if self._previous is None or self._previous_mtime != mtime:
+            self._previous = PreviousPrices()
+            self._previous_mtime = mtime
+            if mtime is not None:
+                try:
+                    self._previous = PreviousPrices.model_validate_json(path.read_bytes())
+                except ValueError as e:
+                    logger.warning(f"Previous shop prices not readable ({path}): {e}")
+        return self._previous
+
+    # Before the new index replaces the old one. The same export again keeps the comparison there is.
+    def _save_previous_prices(self, index: ShopIndex) -> None:
+        before = self.get_index()
+        if not before.articles or before.source_files == index.source_files:
+            return
+        self._previous_prices_file.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self._previous_prices_file.with_suffix(".tmp")
+        temporary.write_text(compare_exports(index, before).model_dump_json(), encoding="utf-8")
+        temporary.replace(self._previous_prices_file)
+
     # Search by words for the salesperson and for alternatives; the words are built once per shop index (about a second).
     async def search(self, query: str, quantity: float, limit: int, exclude: set[str] | None = None) -> list[ShopSearchResult]:
         search = await self._get_search()
@@ -231,9 +283,14 @@ class OnlineshopController:
 
         def fits(result: ShopSearchResult) -> bool:
             below_minimum = bool(result.min_quantity) and 0 < quantity < (result.min_quantity or 0)
-            return not below_minimum and not self.stock_shortage(result.product_reference, quantity)
+            return not below_minimum and not self.stock_shortage(result.product_reference, quantity, live=False)
 
-        chosen = [result for result in found if fits(result)][:limit]
+        # The stock of the export narrows the many candidates down, the shop's stock of today decides about the closest of them.
+        fitting = [result for result in found if fits(result)]
+        first = fitting[:LIVE_ALTERNATIVES]
+        short = await asyncio.gather(*(asyncio.to_thread(self.stock_shortage, result.product_reference, quantity) for result in first))
+        chosen = [result for result, shortage in zip(first, short, strict=True) if not shortage][:limit]
+        chosen += fitting[LIVE_ALTERNATIVES:][: limit - len(chosen)]
         chosen += [result for result in found if result not in chosen][: limit - len(chosen)]
         return [
             ShopAlternative(
@@ -250,26 +307,43 @@ class OnlineshopController:
 
     # More than the supplier has, where the PIM keeps the stock: stock plus the next incoming quantity of the variant the text names
     # (else of the colour, else of the best variant) below the quantity. The stock text, or "" when there is enough or no stock is kept.
-    def stock_shortage(self, product_reference: str, quantity: float, colour: str = "", text: str = "") -> str:
+    # The shop's stock of today, with live=False (or without the shop) the one of the export.
+    def stock_shortage(self, product_reference: str, quantity: float, colour: str = "", text: str = "", live: bool = True) -> str:
         article = self.find_article(product_reference)
         if article is None or quantity <= 0 or not article.variants:
             return ""
         named = self.numbered_variant(product_reference, text) if text else None
         coloured = [variant for variant in article.variants if colour and variant.colour.casefold() == colour.strip().casefold()]
         variants = [named] if named is not None else coloured or article.variants
+        today = self._live_article(article) if live else None
+        if today is not None:
+            variants = [with_live_stock(variant, today.variants.get(variant.sku)) for variant in variants]
         if any(variant.stock is None for variant in variants):
             return ""
         best = max(variants, key=lambda variant: (variant.stock or 0) + (variant.stock_incoming or 0))
         if (best.stock or 0) + (best.stock_incoming or 0) >= quantity:
             return ""
-        return stock_text(self.get_index(), best)
+        return stock_text(self.get_index(), best, read_at=_read_at(today, best))
 
     # The stock of the variant with the most pieces (in stock and incoming), where the PIM keeps the stock.
     def _stock_of(self, product_reference: str) -> str:
         article = self.find_article(product_reference)
-        kept = [variant for variant in article.variants if variant.stock is not None] if article is not None else []
+        if article is None:
+            return ""
+        today = self._live_article(article)
+        variants = article.variants
+        if today is not None:
+            variants = [with_live_stock(variant, today.variants.get(variant.sku)) for variant in variants]
+        kept = [variant for variant in variants if variant.stock is not None]
         best = max(kept, key=lambda variant: (variant.stock or 0) + (variant.stock_incoming or 0), default=None)
-        return stock_text(self.get_index(), best) if best is not None else ""
+        return stock_text(self.get_index(), best, read_at=_read_at(today, best)) if best is not None else ""
+
+    # What the shop shows of the article today; None when it cannot be read or the live prices are switched off.
+    def _live_article(self, article: ShopArticle) -> LiveArticle | None:
+        config = self.get_config()
+        if not config.live_prices or not article.variants:
+            return None
+        return self._live_prices(config).get_article(article, _choose_variant(article, ""), config.live_cache_minutes)
 
     async def _get_search(self) -> ShopSearch:
         index = self.get_index()
@@ -688,32 +762,91 @@ class OnlineshopController:
         together = self._price(product_reference, tier_quantity, finishing, finishing_sides, details)
         return [warning for warning in pricing.warnings if together is None or warning in together.warnings]
 
-    # The delivery time the shop's configurator shows (Tim, 14.12.2026: the tool picks the Liefertext, the salesperson confirms):
-    # the supplier's longest time reached by the quantity plus the transport, the shop's default when that is under 3 days,
-    # then the longest print time reached by the quantity of the chosen techniques.
-    # The longest delivery time of the shop articles, 0 without one.
-    def order_delivery_days(self, lines: Iterable[QuoteLine]) -> int:
-        times = [self.delivery_time(line.product_reference or "", line.quantity, line.finishing, line.finishing_sides) for line in lines]
-        return max((time.days for time in times if time is not None), default=0)
-
-    def delivery_time(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int) -> ShopDeliveryTime | None:
-        article = self.find_article(product_reference)
-        if article is None:
+    # The delivery of the shop articles of a quote, the slowest one decides; None without one. An article that is not in the shop has no
+    # date there.
+    def quote_delivery(self, quote: Quote) -> OrderDelivery | None:
+        times = [
+            self.delivery_time(line.product_reference or "", line.quantity, line.finishing, line.finishing_sides, line.variant_text)
+            for line in quote.lines
+            if line.type == QuoteLineType.PRODUCT and not (line.product_reference or "").startswith(tuple(self.service_line_prefixes))
+        ]
+        known = [time for time in times if time is not None]
+        if not known:
             return None
-        transport = int(article.transport_days or 0)
-        article_days = _days_for(article.lead_times, quantity)
+        slowest = max(known, key=lambda time: (time.earliest, time.latest))
+        shown = not quote.missing_products and len(known) == len(times) and all(time.shown for time in known)
+        return OrderDelivery(time=slowest, shown=shown)
+
+    # «Onlineshop live: 34'548 Stk. an Lager, Lieferung ca. 05.02.2027 bis 08.02.2027 (Stand 29.12.2026 09:15)».
+    def _shop_info(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str) -> str:
+        article = self.find_article(product_reference)
+        time = self.delivery_time(product_reference, quantity, finishing, finishing_sides, details)
+        if article is None or time is None:
+            return ""
+        variant = _choose_variant(article, details)
+        today = self._live_article(article) if time.read_at is not None else None
+        stock = with_live_stock(variant, today.variants.get(variant.sku) if today is not None else None).stock
+        parts = []
+        if stock is not None:
+            parts.append(f"{pieces(stock)} Stk. an Lager" if stock > 0 else "nicht an Lager")
+        elif time.read_at is not None:
+            parts.append("meistens ab Lager lieferbar")
+        if time.read_at is None:
+            # The export does not know what the shop adds to every order, so its date would be too early.
+            return f"Onlineshop nicht lesbar, Stand PIM-Export: {parts[0]}" if parts else "Onlineshop nicht lesbar"
+        # More than there is in stock cannot be ordered in the shop, so it names no date for it.
+        if stock is None or 0 < quantity <= stock:
+            parts.append(f"Lieferung ca. {time.earliest:%d.%m.%Y} bis {time.latest:%d.%m.%Y}")
+        else:
+            parts.append(f"für {pieces(quantity)} Stk. kein Liefertermin im Shop")
+        return f"Onlineshop live: {', '.join(parts)} (Stand {time.read_at:%d.%m.%Y %H:%M})"
+
+    # The delivery time the shop's configurator shows (Tim, 14.12.2026: the tool picks the Liefertext, the salesperson confirms), read
+    # from the shop like the prices (Tim, 29.12.2026), else from the export. The shop's rule (its script of 22.12.2026): the supplier's
+    # longest time reached by the quantity plus the transport, the shop's default when that is under 3 days, less for an article the
+    # supplier sends itself, plus what the shop adds to every order at the moment, plus the longest print time reached by the quantity of
+    # the chosen techniques; all of it in working days without holidays. details name the variant.
+    def delivery_time(
+        self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str = ""
+    ) -> ShopDeliveryTime | None:
+        article = self.find_article(product_reference)
+        if article is None or not article.variants:
+            return None
+        variant = _choose_variant(article, details)
+        config = self.get_config()
+        live = self._live_prices(config).get(article, variant, config.live_cache_minutes) if config.live_prices else None
+        today = live.variant if live is not None else None
+        techniques = self.get_index().techniques
+        print_days, printed_live = 0, True
+        for code in _technique_codes(finishing, finishing_sides):
+            live_technique = live.techniques.get(code) if live is not None else None
+            printed_live &= live_technique is not None
+            technique = live_technique or techniques.get(code)
+            print_days = max(print_days, _days_for(technique.lead_times, quantity) if technique is not None else 0)
+        article_days = _days_for(today.lead_times if today is not None else article.lead_times, quantity)
+        transport = today.transport_days if today is not None else int(article.transport_days or 0)
         default = article_days + transport < SHOP_MINIMUM_DELIVERY_DAYS
         if default:
             article_days, transport = SHOP_DEFAULT_DELIVERY_DAYS, 0
-        techniques = self.get_index().techniques
-        codes = _technique_codes(finishing, finishing_sides)
-        print_days = max((_days_for(techniques[code].lead_times, quantity) for code in codes if code in techniques), default=0)
+        days = article_days + transport
+        dropshipping = 0
+        if live is not None and live.article is not None and today is not None and today.dropshipping:
+            dropshipping = max(1, days + live.article.dropshipping_days) - days
+        extra = today.extra_days if today is not None else 0
+        days += dropshipping + extra + print_days
+        earliest, latest = delivery_window(days, date.today(), live.article.holidays if live is not None and live.article else ())
         return ShopDeliveryTime(
-            days=article_days + transport + print_days,
+            days=days,
             article_days=article_days,
             transport_days=transport,
+            dropshipping_days=dropshipping,
+            extra_days=extra,
             print_days=print_days,
             default=default,
+            earliest=earliest,
+            latest=latest,
+            read_at=live.fetched_at if live is not None and today is not None else None,
+            shown=today is not None and printed_live and 0 < quantity <= (today.stock if today.stock is not None else quantity),
         )
 
     def calculate(
@@ -741,7 +874,13 @@ class OnlineshopController:
         note = "; ".join(pricing.notes)
         if not pricing.cost_complete:
             note += "; Einkaufspreis in Fremdwährung ohne Kurs (exchange_rates in der Shop-Konfiguration), DB nicht berechenbar"
-        return ShopLineCalculation(components=calculate_components(components, quantity), note=note, cost_complete=pricing.cost_complete)
+        return ShopLineCalculation(
+            components=calculate_components(components, quantity),
+            note=note,
+            cost_complete=pricing.cost_complete,
+            price_hints=pricing.price_hints,
+            shop_info=self._shop_info(product_reference, quantity, finishing, finishing_sides, details),
+        )
 
     def _price(self, product_reference: str, quantity: float, finishing: str, finishing_sides: int, details: str) -> ShopPricing | None:
         article = self.find_article(product_reference)
@@ -752,7 +891,15 @@ class OnlineshopController:
         live = self._live_prices(config).get(article, variant, config.live_cache_minutes) if config.live_prices else None
         codes = _technique_codes(finishing, finishing_sides)
         return price_configuration(
-            self.get_index(), config, article, variant, quantity, codes, live=live, position_texts=_finishing_texts(details, len(codes))
+            self.get_index(),
+            config,
+            article,
+            variant,
+            quantity,
+            codes,
+            live=live,
+            position_texts=_finishing_texts(details, len(codes)),
+            previous=self._previous_prices(),
         )
 
     def _live_prices(self, config: ShopConfig) -> LiveShopPrices:
@@ -850,6 +997,11 @@ def _finishing_texts(details: str, count: int) -> list[str]:
 
 
 # The longest of the working days whose quantity the order reaches (the shop takes the maximum, not the last tier).
+# When the stock of the variant was read in the shop; None when it is the export's.
+def _read_at(live: LiveArticle | None, variant: ShopVariant) -> datetime | None:
+    return live.fetched_at if live is not None and variant.sku in live.variants else None
+
+
 def _days_for(lead_times: list[LeadTime], quantity: float) -> int:
     return max((int(lead_time.days) for lead_time in lead_times if quantity >= lead_time.from_quantity), default=0)
 

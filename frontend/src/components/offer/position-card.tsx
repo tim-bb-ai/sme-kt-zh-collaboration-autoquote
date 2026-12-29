@@ -78,24 +78,30 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
         // instruction field in Blau 50 % (Tim, 09.12.2026).
         // A position without a price is red until sales sets one (Tim, 02.12.2026).
         <article className={cn("rounded-xl border shadow-panel", hasNoPrice ? "border-bb-rot bg-bb-rot-25" : cn("border-border", number % 2 === 0 ? "bg-bb-blau-25" : "bg-white"))}>
-            <div className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-5 py-2">
-                <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-ink px-1.5 text-xs font-bold text-white tabular-nums">{number}</span>
-                {position.product_reference !== null && <span className="text-sm font-semibold tabular-nums">{position.product_reference}</span>}
-                <span className="text-xs text-muted-foreground">{t("offer.positions.sourceLabel")}</span>
-                <SourceTabs active={tabOfSource(position.source)} onSelect={setSourceDialog} compact />
-                {position.source === PositionSources.MANUAL && (
-                    <span className="rounded bg-bb-gelb-50 px-2 py-0.5 text-xs leading-4">{t(`offer.positions.sources.${position.source}`)}</span>
-                )}
-                <div className="-mr-2 ml-auto flex items-center gap-0.5">
-                    <IconButton title={t("offer.positions.moveUp")} disabled={isFirst} onClick={() => void workspace.movePosition(position.id, -1)}>
-                        <ArrowUp />
-                    </IconButton>
-                    <IconButton title={t("offer.positions.moveDown")} disabled={isLast} onClick={() => void workspace.movePosition(position.id, 1)}>
-                        <ArrowDown />
-                    </IconButton>
-                    <IconButton title={t("offer.positions.delete")} onClick={() => void workspace.deletePosition(position.id)}>
-                        <Trash2 />
-                    </IconButton>
+            {/* The source stands in the middle of the card without a label (Tim, 29.12.2026), on narrow cards in a row of its own. */}
+            <div className="@container border-b border-border">
+                <div className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-5 py-2 @2xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                        <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-ink px-1.5 text-xs font-bold text-white tabular-nums">{number}</span>
+                        {position.product_reference !== null && <span className="min-w-0 text-sm font-semibold break-words tabular-nums">{position.product_reference}</span>}
+                        {position.source === PositionSources.MANUAL && (
+                            <span className="rounded bg-bb-gelb-50 px-2 py-0.5 text-xs leading-4">{t(`offer.positions.sources.${position.source}`)}</span>
+                        )}
+                    </div>
+                    <div className="order-last col-span-full justify-self-center @2xl:order-none @2xl:col-span-1">
+                        <SourceTabs active={tabOfSource(position.source)} onSelect={setSourceDialog} compact />
+                    </div>
+                    <div className="-mr-2 flex items-center gap-0.5 justify-self-end">
+                        <IconButton title={t("offer.positions.moveUp")} disabled={isFirst} onClick={() => void workspace.movePosition(position.id, -1)}>
+                            <ArrowUp />
+                        </IconButton>
+                        <IconButton title={t("offer.positions.moveDown")} disabled={isLast} onClick={() => void workspace.movePosition(position.id, 1)}>
+                            <ArrowDown />
+                        </IconButton>
+                        <IconButton title={t("offer.positions.delete")} onClick={() => void workspace.deletePosition(position.id)}>
+                            <Trash2 />
+                        </IconButton>
+                    </div>
                 </div>
             </div>
 
@@ -103,6 +109,8 @@ export const PositionCard: FunctionComponent<Props> = ({ position, number, calcu
             <div className="flex flex-col gap-1 px-5 py-4">
                 <h3 className="text-lg leading-6 font-semibold">{title || "–"}</h3>
                 {position.note !== "" && <p className="text-xs leading-4 text-muted-foreground">{position.note}</p>}
+                {/* Stock and delivery date as the shop shows them today (Tim, 29.12.2026). */}
+                {calculation !== undefined && calculation.shop_info !== "" && <p className="text-xs leading-4 text-muted-foreground">{calculation.shop_info}</p>}
                 {position.warning !== "" && (
                     <div className="pt-1.5">
                         <ShopWarning text={position.warning} />

@@ -1,9 +1,10 @@
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 from auto_quote.models.quote_calculation import CalculationComponent, ComponentGroup
-from auto_quote.onlineshop.live import LivePrices, LiveTechnique
+from auto_quote.onlineshop.live import LivePrices, LiveTechnique, LiveVariant
 from auto_quote.onlineshop.models import (
     PriceTier,
     PrintPosition,
@@ -14,6 +15,7 @@ from auto_quote.onlineshop.models import (
     ShopIndex,
     ShopVariant,
 )
+from auto_quote.onlineshop.price_checks import PreviousPrices, article_price_hint, finishing_price_hint, pieces
 from auto_quote.price_lists.calculation import EXCHANGE_RATE_LABEL, SUPPLIER_FACTOR_LABEL, decimal, round_cent
 
 
@@ -78,6 +80,8 @@ class ShopPricing:
     notes: list[str] = field(default_factory=list)
     # Quantities the shop does not sell (minimum quantity of the article or of a print technique); shown as a warning (Tim, 02.12.2026).
     warnings: list[str] = field(default_factory=list)
+    # Prices that are probably typing errors in the PIM (see price_checks.py), as points to check.
+    price_hints: list[str] = field(default_factory=list)
 
 
 # The one-off setup of a finishing, not its handling.
@@ -85,20 +89,29 @@ def is_setup(component: CalculationComponent) -> bool:
     return component.flat and component.reference.endswith(SETUP_REFERENCE_SUFFIX)
 
 
-# «Lager 328 Stk. (Schwarz) laut Export vom 11.12.2026; Eingang 1'000 Stk. am 22.01.2027».
-def stock_text(index: ShopIndex, variant: ShopVariant, with_colour: bool = True) -> str:
+# «Lager 328 Stk. (Schwarz) laut Shop, Stand 29.12.2026 09:15; Eingang 1'000 Stk. am 22.01.2027»; read_at is when the shop was read,
+# None for the stock of the export («laut Export vom 11.12.2026»).
+def stock_text(index: ShopIndex, variant: ShopVariant, with_colour: bool = True, read_at: datetime | None = None) -> str:
     colour = f" ({variant.colour})" if variant.colour and with_colour else ""
     found = _EXPORT_DATE.search(" ".join(index.source_files))
-    text = f"Lager {_pieces(variant.stock or 0)} Stk.{colour}" + (f" laut Export vom {found[3]}.{found[2]}.{found[1]}" if found else "")
+    source = f" laut Export vom {found[3]}.{found[2]}.{found[1]}" if found else ""
+    if read_at is not None:
+        source = f" laut Shop, Stand {read_at:%d.%m.%Y %H:%M}"
+    text = f"Lager {pieces(variant.stock or 0)} Stk.{colour}{source}"
     if variant.stock_incoming:
         date = variant.stock_incoming_date
         when = f" am {date[8:10]}.{date[5:7]}.{date[:4]}" if len(date) == 10 else ""
-        text += f"; Eingang {_pieces(variant.stock_incoming)} Stk.{when}"
+        text += f"; Eingang {pieces(variant.stock_incoming)} Stk.{when}"
     return text
 
 
-def _pieces(value: float) -> str:
-    return f"{value:,.0f}".replace(",", "'")
+# The variant with the stock the shop shows today; unchanged when the shop could not be read.
+def with_live_stock(variant: ShopVariant, live: LiveVariant | None) -> ShopVariant:
+    if live is None:
+        return variant
+    return variant.model_copy(
+        update={"stock": live.stock, "stock_incoming": live.stock_incoming, "stock_incoming_date": live.stock_incoming_date}
+    )
 
 
 def price_configuration(
@@ -111,8 +124,11 @@ def price_configuration(
     live: LivePrices | None = None,
     # The text of each finishing in order (e.g. «Siebdruck auf Rücken»): picks the print position it names.
     position_texts: list[str] | None = None,
+    # The prices of the export before, for the points to check.
+    previous: PreviousPrices | None = None,
 ) -> ShopPricing:
     quantity_decimal = decimal(quantity) if quantity > 0 else Decimal(1)
+    previous = previous or PreviousPrices()
     notes: list[str] = []
     warnings: list[str] = []
     cost_complete = True
@@ -128,10 +144,15 @@ def price_configuration(
     if quantity < minimum:
         notes.append(f"Mindestmenge im Shop {minimum:g} Stk., Preis der ersten Staffel")
         warnings.append(f"Artikel im Shop erst ab {minimum:g} Stk. bestellbar")
-    # The supplier's stock on the day of the export, where the PIM keeps it: more than in stock may take longer (Tim, 11.12.2026).
-    stock_note = stock_text(index, variant, with_colour=False) if variant.stock is not None else ""
-    if variant.stock is not None and quantity > variant.stock:
-        warnings.append(f"Mehr bestellt als an Lager: {stock_text(index, variant)}")
+    price_hints = [article_price_hint(article, variant, sales_tiers, quantity, previous.variants.get(variant.sku))]
+    # The supplier's stock, where the PIM keeps it: more than in stock may take longer (Tim, 11.12.2026). Today's from the shop (Tim,
+    # 29.12.2026), else the one of the export.
+    live_variant = live.variant if live is not None else None
+    stocked = with_live_stock(variant, live_variant)
+    read_at = live.fetched_at if live is not None and live_variant is not None else None
+    stock_note = stock_text(index, stocked, with_colour=False, read_at=read_at) if stocked.stock is not None else ""
+    if stocked.stock is not None and quantity > stocked.stock:
+        warnings.append(f"Mehr bestellt als an Lager: {stock_text(index, stocked, read_at=read_at)}")
     # The cost price as the shop's «eNVenta Offerte» computes it: the export's purchase price less the Einkaufsabschlag (test cases
     # 08.12.2026: for some suppliers the export price is the list price, the real cost price lower). Only the cost, not the sales price.
     discount = purchase_discount(article, variant, config)
@@ -185,6 +206,10 @@ def price_configuration(
         if quantity < technique_minimum:
             notes.append(f"{technique.label}: im Shop erst ab {technique_minimum:g} Stk. bestellbar, Preis der ersten Staffel")
             warnings.append(f"Veredelung {number} ({technique.label}) im Shop erst ab {technique_minimum:g} Stk. bestellbar")
+        print_tiers = live_technique.tiers if live_technique is not None else technique.sales_tiers
+        price_hints.append(
+            finishing_price_hint(technique.label, technique.purchase_tiers, print_tiers, quantity, previous.techniques.get(code))
+        )
         print_purchase, complete = _purchase_in_chf(technique_purchase, config)
         technique_source = LIVE_SOURCE if live_technique is not None else EXPORT_SOURCE
         cost_complete &= complete
@@ -330,6 +355,7 @@ def price_configuration(
         cost_complete=cost_complete,
         notes=notes,
         warnings=warnings,
+        price_hints=[hint for hint in dict.fromkeys(price_hints) if hint],
     )
 
 

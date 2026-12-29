@@ -196,6 +196,8 @@ export interface LineCalculation {
     memo: string;
     // Points to check for this calculation (local extensions), shown under «Zu prüfen» until marked done.
     checks: string[];
+    // Stock and delivery date of a shop article as the shop shows them today.
+    shop_info: string;
 }
 
 export interface QuoteCalculation {

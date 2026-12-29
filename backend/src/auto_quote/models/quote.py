@@ -54,6 +54,11 @@ class QuoteLine(BaseModel):
     # The total of the colours finished alike, which share one setup (Tim, 21.12.2026: the setup counts once per print colour).
     setup_quantity: float = 0
 
+    # The text that picks the variant of a shop article: its colour and its details.
+    @property
+    def variant_text(self) -> str:
+        return f"Artikelfarbe {self.colour}\n{self.details}" if self.colour else self.details
+
 
 # A product the customer asks for that is not in the catalogue; the salesperson looks for it (see QuoteDraft.review_items).
 class MissingProduct(BaseModel):

@@ -3,6 +3,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable
+from functools import lru_cache
 
 from auto_quote.models.product import Product
 
@@ -28,6 +29,16 @@ FUZZY_CUTOFF = 0.85
 _WORD = re.compile(r"\d+(?:[.,]\d+)+|[\w.]+", re.UNICODE)
 # A brand written together with a number ("Leuchtturm1917") also counts as the brand alone.
 _NAME_WITH_NUMBER = re.compile(r"([^\W\d_]{3,})\d+")
+# What tells one article from the next of its kind: volume, capacity, power, grammage and paper format («22 Liter», «0,5 l», «10'000 mAh»,
+# «160 g/m²», «A5»). A capital L after a number is a size of a textile, no volume.
+_MEASURE = re.compile(
+    r"(?<![\w.,'’])(\d{1,3}(?:['’]\d{3})+|\d+(?:[.,]\d+)?)\s?(ml|cl|dl|l|[Ll]itern?|[Ll]tr|m[Aa][Hh]|GB|g/m[²2]|[Zz]oll|W|[Ww]att)(?!\w)"
+)
+_PAPER_FORMAT = re.compile(r"\b[Aa][3-7]\b")
+_MILLILITRES = {"ml": 1, "cl": 10, "dl": 100, "l": 1000, "liter": 1000, "litern": 1000, "ltr": 1000}
+_MEASURE_UNITS = {"mah": "mah", "gb": "gb", "g/m²": "g/m²", "g/m2": "g/m²", "zoll": "zoll", "w": "watt", "watt": "watt"}
+# «Rucksäcke» and «Notizbücher» are found under «Rucksack» and «Notizbuch».
+_UMLAUTS = str.maketrans("äöü", "aou")
 # Words every product shares, and the words of a greeting or of the prompt around the request; they say nothing about the product.
 _COMMON_WORDS = {
     *("und", "mit", "der", "die", "das", "für", "von", "pro", "stk", "aus", "auf", "the", "and", "with", "for"),
@@ -40,7 +51,7 @@ _COMMON_WORDS = {
 def select_products(products: list[Product], request: str, is_price_list_product: Callable[[Product], bool]) -> list[Product]:
     always = [product for product in products if not is_price_list_product(product)]
     candidates = [
-        (product, _words(_product_text(product)), _words(product.spec.get("Modell", "")))
+        (product, _product_words(_product_text(product)), _product_words(product.spec.get("Modell", "")))
         for product in products
         if is_price_list_product(product)
     ]
@@ -81,6 +92,12 @@ def with_close_matches(words: set[str], vocabulary: set[str]) -> set[str]:
     return _with_close_matches(words, vocabulary)
 
 
+# The words of the whole catalogue take seconds, and its texts change only with an import.
+@lru_cache(maxsize=20_000)
+def _product_words(text: str) -> frozenset[str]:
+    return frozenset(_words(text))
+
+
 def _product_text(product: Product) -> str:
     spec_values = [value for key, value in product.spec.items() if key not in _IGNORED_SPEC_KEYS]
     return " ".join([product.product_reference, product.description, *spec_values])
@@ -89,7 +106,17 @@ def _product_text(product: Product) -> str:
 def _words(text: str) -> set[str]:
     words = {word.strip(".").casefold() for word in _WORD.findall(text)}
     words |= {match.group(1) for word in words if (match := _NAME_WITH_NUMBER.fullmatch(word))}
-    return {_stem(word) for word in words if len(word) >= MIN_WORD_LENGTH and word not in _COMMON_WORDS and not _is_quantity(word)}
+    kept = [word for word in words if len(word) >= MIN_WORD_LENGTH and word not in _COMMON_WORDS and not _is_quantity(word)]
+    return {_stem(word.translate(_UMLAUTS)) for word in kept} | _measures(text)
+
+
+# The measures of a text in one unit each, so «0,5 l» finds «500 ml».
+def _measures(text: str) -> set[str]:
+    measures = {match.casefold() for match in _PAPER_FORMAT.findall(text)}
+    for number, unit in _MEASURE.findall(text):
+        value, unit = float(re.sub("['’]", "", number).replace(",", ".")), unit.casefold()
+        measures.add(f"{value * _MILLILITRES[unit]:g} ml" if unit in _MILLILITRES else f"{value:g} {_MEASURE_UNITS[unit]}")
+    return measures
 
 
 def _with_close_matches(words: set[str], vocabulary: set[str]) -> set[str]:

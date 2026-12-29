@@ -1,3 +1,4 @@
+from datetime import date, datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, field_validator
@@ -241,12 +242,21 @@ class ShopImportResult(BaseModel):
     warnings: list[str]
 
 
-# The delivery time the shop shows for an article, in days: the supplier's time for the quantity plus the transport, then the longest
-# print time for the quantity. The shop adds them to tomorrow's date skipping only holidays, so they count as calendar days. «default»
-# when the PIM has no usable time and the shop's default applies.
+# The delivery time the shop shows for an article, in working days: the supplier's time for the quantity plus the transport (less for an
+# article the supplier sends itself), what the shop adds to every order at the moment and the longest print time for the quantity.
+# «default» when the PIM has no usable time and the shop's default applies. earliest and latest are the shop's range for an order of
+# today (see utils/delivery_dates.py).
 class ShopDeliveryTime(BaseModel):
     days: int
     article_days: int
     transport_days: int = 0
+    dropshipping_days: int = 0
+    extra_days: int = 0
     print_days: int = 0
     default: bool = False
+    earliest: date
+    latest: date
+    # When the shop was read; None for a time from the export, which does not know what the shop adds at the moment.
+    read_at: datetime | None = None
+    # The shop shows the customer this date: read live, and not more than it has in stock.
+    shown: bool = False

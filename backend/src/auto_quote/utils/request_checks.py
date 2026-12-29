@@ -175,19 +175,10 @@ def money(text: str) -> tuple[float, str] | None:
     return (amount, currency) if amount > 0 else None
 
 
-# The first day the shop can deliver an order of today: it counts its days from tomorrow on and delivers on no weekend.
-def earliest_delivery(days: int, today: date) -> date:
-    day = today + timedelta(days=days + 1)
-    return day + timedelta(days={5: 2, 6: 1}.get(day.weekday(), 0))
-
-
-# The wished day and the earliest possible one, when the wish cannot be met; None when it can, lies in the past or names no day.
-def late_wish(wish: str, sent: date | None, days: int, today: date) -> tuple[date, date] | None:
-    wished = wish_date(wish, sent or today) if wish and days > 0 else None
-    if wished is None or wished < today:
-        return None
-    earliest = earliest_delivery(days, today)
-    return (wished, earliest) if earliest > wished else None
+# Whether the wished day comes before the first day the shop can deliver; not when it lies in the past or the wish names no day.
+def late_wish(wish: str, sent: date | None, earliest: date, today: date) -> bool:
+    wished = wish_date(wish, sent or today) if wish else None
+    return wished is not None and today <= wished < earliest
 
 
 # The number of an earlier order the text names, "" when it names one without a number, None when it names none.

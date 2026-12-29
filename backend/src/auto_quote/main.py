@@ -180,6 +180,7 @@ if quote_template_file.is_file():
     quote_template_controller = QuoteTemplateController(template=quote_template, template_folder=QUOTE_TEMPLATE_FOLDER)
     quote_completer = quote_template_controller.complete_quote
     closing_line_prefixes = quote_template.closing_line_prefixes
+    onlineshop_controller.service_line_prefixes = [*quote_template.closing_line_prefixes, *quote_template.article_cost_prefixes]
     number_provider = quote_template_controller.next_number
     own_mail_domains = quote_template.own_mail_domains
 else:

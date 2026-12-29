@@ -26,6 +26,8 @@ PRICE_CLASS_FACTOR = 2.0
 PRICE_DISTANCE_WEIGHT = 0.3
 # Articles the customer cannot order in the requested quantity (below the minimum) count less.
 BELOW_MINIMUM_FACTOR = 0.5
+# So many letters at the end of two compounds are the same thing («Regenschirm», «Stockschirm»).
+MIN_KIND_LENGTH = 6
 
 
 class ShopSearchResult(BaseModel):
@@ -102,6 +104,10 @@ class ShopSearch:
         self.words: dict[str, tuple[set[str], set[str]]] = {
             reference: _article_words(article, products.get(reference)) for reference, article in index.articles.items()
         }
+        # A colour in a name («Tasse mit schwarzer Aussenseite») says less than the article type anywhere in the text: with the weight of a
+        # name, «Regenschirme schwarz» would find cups.
+        self.colour_words = text_words(" ".join({variant.colour for article in index.articles.values() for variant in article.variants}))
+        self.name_words = Counter(word for names, _ in self.words.values() for word in names - self.colour_words)
         self.vocabulary: set[str] = set().union(*(all_words for _, all_words in self.words.values())) if self.words else set()
 
     def search(self, query: str, quantity: float, limit: int, exclude: set[str] | None = None) -> list[ShopSearchResult]:
@@ -114,6 +120,7 @@ class ShopSearch:
         query_words = with_close_matches(text_words(query), self.vocabulary)
         if not query_words:
             return []
+        query_words |= self._same_kind(query_words)
         frequency = Counter(word for _, all_words in self.words.values() for word in all_words & query_words)
         weight = {word: math.log((len(self.words) + 1) / (count + 1)) + 1 for word, count in frequency.items()}
         scored = []
@@ -123,7 +130,7 @@ class ShopSearch:
             matched = all_words & query_words
             if not matched:
                 continue
-            in_name = names & matched
+            in_name = (names & matched) - self.colour_words
             score = NAME_WEIGHT * sum(weight[word] for word in in_name) + sum(weight[word] for word in matched - in_name)
             if not _orderable(self.index.articles[reference], quantity):
                 score *= BELOW_MINIMUM_FACTOR
@@ -132,6 +139,19 @@ class ShopSearch:
         return [
             _result(self.index.articles[reference], quantity, "passt zu: " + ", ".join(words[:4])) for _, reference, words in scored[:limit]
         ]
+
+    # What the shop calls by another compound: «Regenschirme» are its «Stockschirme» and «Taschenschirme», «Caps» its «Baseballcaps».
+    # Only for words no name has; the end of a German compound says what the thing is. A short word ends unrelated ones too («Airscape»),
+    # so it stands for the most frequent only.
+    def _same_kind(self, query_words: set[str]) -> set[str]:
+        found = set()
+        for word in query_words - self.name_words.keys() - self.colour_words:
+            if not word.isalpha():
+                continue
+            kind = word.removesuffix("s") if len(word) <= MIN_KIND_LENGTH else word[-MIN_KIND_LENGTH:]
+            names = [name for name in self.name_words if name.endswith(kind)]
+            found |= set(names) if len(kind) == MIN_KIND_LENGTH else set(sorted(names, key=lambda name: (-self.name_words[name], name))[:1])
+        return found
 
     # Articles of the same type (deepest shop category) in the same price class; the most words in common with the article (names
     # weigh more) and the closest price first (Tim, 14.12.2026: the two most similar articles, not only the closest price).
