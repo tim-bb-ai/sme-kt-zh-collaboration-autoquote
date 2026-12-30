@@ -36,24 +36,37 @@ class PreviousPrices(BaseModel):
     techniques: dict[str, PreviousTiers] = {}
 
 
-def compare_exports(index: ShopIndex, previous: ShopIndex) -> PreviousPrices:
+# earlier is the comparison made when the export before came in: what it found stays as long as the price has not changed since.
+def compare_exports(index: ShopIndex, previous: ShopIndex, earlier: PreviousPrices | None = None) -> PreviousPrices:
+    if earlier is None or earlier.source_files != previous.source_files:
+        earlier = PreviousPrices()
     before = {variant.sku: variant for article in previous.articles.values() for variant in article.variants}
     found = PreviousPrices(source_files=index.source_files, previous_files=previous.source_files)
     for article in index.articles.values():
         for variant in article.variants:
-            tiers = _changed(variant, before.get(variant.sku))
+            tiers = _tiers_before(variant, before.get(variant.sku), earlier.variants.get(variant.sku))
             if tiers is not None:
                 found.variants[variant.sku] = tiers
     for code, technique in index.techniques.items():
-        tiers = _changed(technique, previous.techniques.get(code))
+        tiers = _tiers_before(technique, previous.techniques.get(code), earlier.techniques.get(code))
         if tiers is not None:
             found.techniques[code] = tiers
     return found
 
 
-def _changed(current, before) -> PreviousTiers | None:
+# A price changed again, however little, was looked at: only an unchanged one keeps the steps of the earlier comparison.
+def _tiers_before(current, before, earlier: PreviousTiers | None) -> PreviousTiers | None:
     if before is None:
         return None
+    changed = _changed(current, before)
+    if earlier is None:
+        return changed
+    purchase = earlier.purchase if current.purchase_tiers == before.purchase_tiers else changed.purchase if changed else []
+    sales = earlier.sales if current.sales_tiers == before.sales_tiers else changed.sales if changed else []
+    return PreviousTiers(purchase=purchase, sales=sales) if purchase or sales else None
+
+
+def _changed(current, before) -> PreviousTiers | None:
     purchase = any(change_since(current.purchase_tiers, before.purchase_tiers, tier.from_quantity) for tier in current.purchase_tiers)
     sales = any(change_since(current.sales_tiers, before.sales_tiers, tier.from_quantity) for tier in current.sales_tiers)
     if not purchase and not sales:
@@ -101,7 +114,7 @@ def _findings(name: str, tiers: list[PriceTier], quantity: float, before: list[P
         )
     factor = change_since(tiers, before, tiers[number].from_quantity)
     if factor is not None:
-        found.append(f"{name} ab {pieces(tiers[number].from_quantity)} Stk. {change_text(factor)} im letzten PIM-Export")
+        found.append(f"{name} ab {pieces(tiers[number].from_quantity)} Stk. {change_text(factor)} in einem früheren PIM-Export")
     return found
 
 

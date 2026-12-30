@@ -249,14 +249,14 @@ class OnlineshopController:
                     logger.warning(f"Previous shop prices not readable ({path}): {e}")
         return self._previous
 
-    # Before the new index replaces the old one. The same export again keeps the comparison there is.
+    # Before the new index replaces the old one. The same export again keeps the comparison there is, a new one what still holds of it.
     def _save_previous_prices(self, index: ShopIndex) -> None:
         before = self.get_index()
         if not before.articles or before.source_files == index.source_files:
             return
         self._previous_prices_file.parent.mkdir(parents=True, exist_ok=True)
         temporary = self._previous_prices_file.with_suffix(".tmp")
-        temporary.write_text(compare_exports(index, before).model_dump_json(), encoding="utf-8")
+        temporary.write_text(compare_exports(index, before, self._previous_prices()).model_dump_json(), encoding="utf-8")
         temporary.replace(self._previous_prices_file)
 
     # Search by words for the salesperson and for alternatives; the words are built once per shop index (about a second).
